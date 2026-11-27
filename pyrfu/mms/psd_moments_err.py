@@ -403,11 +403,32 @@ def psd_moments_err(
     then exact for the density and particle flux, and linearised for the
     bulk velocity, pressure, temperature and heat flux.
 
-    The linearisation holds for well-sampled distributions. On FPI-DIS burst
-    distributions of about 400 counts (2017-07-11), the errors of the bulk
-    velocity and temperature are 15 to 35 % below the spread of Poisson
-    resamplings through `psd_moments` (10 % with 4000 counts, within the
-    resampling noise with 40000 and for FPI-DES distributions of 20000).
+    The errors are those of the counting statistics only. They do not
+    include the uncertainties of the calibration (geometric factors,
+    efficiencies, energy and angular responses), of the spacecraft potential
+    and of the background, nor the error of the integration over the bins of
+    the instrument.
+
+    The variance of a bin is taken from its observed counts N (the plug-in
+    estimate of the Poisson variance): right on average, but zero in a bin
+    without counts, even where particles are expected. With few counts, the
+    errors of one distribution then vary with its counts, and the
+    linearisation underestimates those of the temperature. On FPI-DIS burst
+    distributions, compared with the spread of the moments of Poisson draws
+    with the mean counts of each bin over 40 distributions:
+
+    * in the magnetosheath (about 13000 counts per distribution, MMS1,
+      2015-10-16 13:06), all the errors are within 7 % of the spread;
+    * in the tenuous plasma sheet (about 400 counts, MMS3, 2017-07-11 22:34,
+      where 93 % of the bins with particles have no count in a given
+      distribution), the linearised errors of the temperature are 22 % below
+      the spread (those of the density and velocity within 6 %), and the
+      error of the density of one distribution is 0.3 to 1.4 times the
+      spread (10th to 90th percentile; 0.74 in the median, right in the mean
+      square).
+
+    For distributions of few counts, the errors of one distribution are then
+    an order of magnitude rather than a confidence interval.
 
     The FPI fast survey distributions are lossy compressed (attribute
     ``compressionloss`` of `get_dist`): their counts are not Poisson where
