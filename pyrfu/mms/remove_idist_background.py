@@ -44,6 +44,14 @@ def remove_idist_background(vdf, def_bg):
     (`vdf_convert`). As irfu-matlab mms.remove_ion_penetrating_radiation_bg,
     the values that become negative are set to 0.
 
+    With sparse counts, where the background is a fraction of a count per
+    bin (e.g. the tenuous plasma sheet), the bins without counts stay at 0
+    and those with counts lose a small part of one count: the background is
+    then not removed on average (0.4 % of it on 2017-07-11 22:30, MMS3, the
+    density of `psd_moments` unchanged). Remove it from the moments instead
+    (`remove_imoms_background`), or leave out the channels where it
+    dominates (see `psd_moments`).
+
     References
     ----------
     .. [1]  Gershman, D. J., Dorelli, J. C., Avanov,L. A., Gliese, U.,

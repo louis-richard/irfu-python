@@ -704,9 +704,14 @@ def psd_moments(
     ``en_channels=mms.get_data("partidxi_fpi_brst_l2", tint, mms_id)`` to
     compare the ion moments with them, also across files with different
     indices (within 4 % on the magnetopause, magnetosheath, bow shock, solar
-    wind and plasma sheet intervals tested). The penetrating-radiation
-    background (`remove_idist_background`) is another correction, which is
-    small there.
+    wind and plasma sheet intervals tested). The counts of these channels
+    are mostly background: on 2017-07-11 22:30 (MMS3), about 2 counts per
+    channel and distribution from 2 to 80 eV, often several at one azimuth
+    on adjacent anodes (penetrating radiation or crosstalk), 4 to 5 times
+    the background of the FPI files (``defbgi_fpi_brst_l2``), so that the
+    channels below index 11 hold two thirds of the density of all the
+    channels (0.40 cm^-3, 0.13 from index 11 as FPI).
+    `remove_idist_background` barely changes them (see its Notes).
 
     Examples
     --------

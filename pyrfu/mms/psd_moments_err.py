@@ -539,6 +539,18 @@ def psd_moments_err(
     the density equal. It takes 0.1 to 0.2 s of processor time per FPI burst
     distribution with 1000 draws, shared out between the threads.
 
+    The errors are lower bounds of the scatter of the measured moments.
+    Between consecutive FPI burst distributions of the same energy table in
+    a steady tenuous plasma sheet (MMS3, 2017-07-11 22:30:00 to 22:31:10,
+    the magnetic field steady to 2 % over 10 s), the moments scatter 1.0 to
+    1.5 times their errors for the ions (about 550 counts per distribution)
+    and 1.15 to 1.65 times for the electrons (about 20000 counts),
+    independently of the time between the distributions (0.06 to 1.5 s). The
+    counts of each bin are Poisson, but those of the bins of an energy
+    channel are correlated: background counts on several anodes at once
+    (ions, see `psd_moments`), or variations of the flux faster than the
+    distributions.
+
     The FPI fast survey distributions are lossy compressed (attribute
     ``compressionloss`` of `get_dist`): their counts are not Poisson where
     they are low, and do not go below a floor of about 2 per bin (Barrie et
