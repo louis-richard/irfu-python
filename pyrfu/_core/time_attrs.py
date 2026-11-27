@@ -3,6 +3,7 @@
 
 # 3rd party imports
 import numpy as np
+import xarray as xr
 
 # Per-time global attributes, shared by time_clip, resample and ts_append.
 # The tables follow the MMS attribute names of the distributions
@@ -52,3 +53,25 @@ def _is_time_attr(key, attr, n_t):
         return attr.ndim == _TIME_ATTRS[key] and attr.shape[0] == n_t
 
     return attr.shape[0] == n_t
+
+
+def _isel_time(inp, index):
+    r"""`inp` at the times `index` (a slice or indices), with the per-time
+    attributes of a Dataset selected likewise (Dataset.isel keeps them whole
+    and shares the attributes dictionary with inp)."""
+    out = inp.isel(time=index)
+
+    if isinstance(inp, xr.Dataset):
+        attrs = {}
+
+        for key in sorted(inp.attrs):
+            attr = inp.attrs[key]
+
+            if _is_time_attr(key, attr, len(inp.time)):
+                attrs[key] = attr[index, ...]
+            else:
+                attrs[key] = attr
+
+        out.attrs = attrs
+
+    return out

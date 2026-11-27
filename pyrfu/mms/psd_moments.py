@@ -15,6 +15,7 @@ from pyrfu.mms._internal.vdf_bins import (
     _bin_pitch_angles,
     _charge,
     _charge_sign,
+    _check_time_attrs,
     _mass,
     _phi_edges,
     _speed,
@@ -374,6 +375,8 @@ def _bin_selection(
 ):
     r"""The bins of the moments of `vdf` with the options of `psd_moments`
     (shared with `psd_moments_err`), checked."""
+
+    _check_time_attrs(vdf)
 
     channels = _energy_mask(vdf, vdf.energy.data, energy_range, en_channels)
 

@@ -5174,6 +5174,44 @@ class PsdMomentsTestCase(unittest.TestCase):
             for res, exp in zip(result, single):
                 _assert_close_to_scale(res.data[i], exp.data[0], 1e-10)
 
+    def test_psd_moments_isel_subset(self):
+        # A distribution cut with isel keeps the per-time attributes of all
+        # the times: a clear error pointing to time_clip, in psd_moments,
+        # psd_moments_err and reduce (and in the bin edges of the others),
+        # instead of a broadcast error or widths silently not used
+        vdf, sc_pot = self._drifting_maxwellian(1.0, 1000.0, [200.0, 150.0, 0.0], n_t=6)
+        subset = vdf.isel(time=slice(0, 3))
+        sc_sub = sc_pot.isel(time=slice(0, 3))
+        calls = [
+            lambda: mms.psd_moments(subset, sc_sub),
+            lambda: mms.psd_moments_err(subset, subset, sc_sub),
+            lambda: mms.reduce(subset, np.eye(3), "1d", n_mc=2, verbose=False),
+            lambda: sys.modules["pyrfu.mms._internal.vdf_bins"]._energy_edges(subset),
+        ]
+        for call in calls:
+            with self.assertRaisesRegex(ValueError, "time_clip"):
+                call()
+
+        clipped = pyrf.time_clip(vdf, vdf.time.data[[0, 2]])
+        self.assertEqual(len(mms.psd_moments(clipped, sc_pot)[0]), 3)
+
+    def test_energy_edges_channel_widths_two_tables(self):
+        # Widths per channel (energy,) cannot serve two alternating tables:
+        # the edges are the midpoints between the channels of each table
+        ratio = (3e4 / 10.0) ** (1 / 31)
+        energy1 = 10.0 * ratio ** (np.arange(32) + 0.5)
+        vdf, _ = self._drifting_maxwellian(
+            1.0, 1000.0, [0.0, 0.0, 0.0], n_t=4, energy1=energy1
+        )
+        vdf.attrs["delta_energy_minus"] = np.full(32, 1.0)
+        vdf.attrs["delta_energy_plus"] = np.full(32, 1.0)
+        lower, upper = sys.modules["pyrfu.mms._internal.vdf_bins"]._energy_edges(vdf)
+
+        energy = vdf.energy.data
+        middle = (energy[:, 1:] + energy[:, :-1]) / 2
+        np.testing.assert_allclose(upper[:, :-1], middle)
+        np.testing.assert_allclose(lower[:, 1:], middle)
+
     @staticmethod
     def _drifting_maxwellian(n, t_ev, v_kms, n_t=2, energy1=None):
         # Isotropic proton Maxwellian on an FPI-like burst skymap (32

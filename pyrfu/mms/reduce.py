@@ -11,7 +11,7 @@ import xarray as xr
 
 # Local imports
 from pyrfu.mms._internal.psd_units import _factor, _is_relativistic, _mass_ratio
-from pyrfu.mms._internal.vdf_bins import _charge, _mass, _speed
+from pyrfu.mms._internal.vdf_bins import _charge, _check_time_attrs, _mass, _speed
 from pyrfu.mms.vdf_convert import vdf_convert
 from pyrfu.pyrf.datetime642iso8601 import datetime642iso8601
 from pyrfu.pyrf.int_sph_dist import _speed_bin_edges, int_sph_dist
@@ -224,6 +224,8 @@ def reduce(
     # Note: irfu-matlab does the rotation matrix first and then time clip but
     # here we do time clip first to save computation time if the time interval
     # is smaller than the VDF time series.
+    _check_time_attrs(vdf)
+
     vdf_time = vdf.time
     if tint is None:
         tint = list(datetime642iso8601(vdf_time.data[[0, -1]]))
