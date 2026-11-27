@@ -5774,8 +5774,8 @@ class PsdMomentsTestCase(unittest.TestCase):
                 mms.psd_moments(vdf, sc_pot, **kwargs)
 
     def test_psd_moments_burst_speed_widths(self):
-        # One energy table in burst mode: (time, energy) widths, not tiled to
-        # (time^2, energy)
+        # One energy table in burst mode: energy weights (time, 4, energy) of
+        # the (time, energy) speed widths, not tiled to (time^2, energy)
         vdf, sc_pot = self._drifting_maxwellian(1.0, 1000.0, [200.0, 150.0, 0.0], n_t=6)
         module = sys.modules["pyrfu.mms.psd_moments"]
         moms = module._moments
@@ -5783,7 +5783,7 @@ class PsdMomentsTestCase(unittest.TestCase):
         with mock.patch.object(module, "_moments", side_effect=moms) as mocked:
             mms.psd_moments(vdf, sc_pot)
 
-        self.assertEqual(mocked.call_args.args[2].shape, (6, 32))
+        self.assertEqual(mocked.call_args.args[1].shape, (6, 4, 32))
 
     def test_psd_moments_partial_moments_mask(self):
         vdf, sc_pot = self._drifting_maxwellian(1.0, 1000.0, [200.0, 150.0, -250.0])
@@ -16335,6 +16335,12 @@ def _err_derived_reference(m, mass):
     )
 
 
+def _err_b_xyz(vdf):
+    # Constant magnetic field along (1, 0.2, 0) at the times of vdf
+    n_t = len(vdf.time)
+    return pyrf.ts_vec_xyz(vdf.time.data, np.tile([1.0, 0.2, 0.0], (n_t, 1)))
+
+
 class PsdMomentsErrTestCase(unittest.TestCase):
     # Counting-statistics errors of the moments against psd_moments, finite
     # differences, Poisson resampling and the attributes of the skymap
@@ -16365,28 +16371,157 @@ class PsdMomentsErrTestCase(unittest.TestCase):
         sc_pot = pyrf.ts_scalar(vdf.time.data, np.full(n_t, sc_pot_v))
         return vdf, err, sc_pot, c_e, lam, grid
 
+    def _options(self, vdf):
+        # The options of psd_moments, one by one; none first
+        n_t = len(vdf.time)
+        e_range = np.tile([30.0, 3000.0], (n_t, 1))
+        e_range[-1] = [1e5, 2e5]  # no channel at the last time: NaN
+        first = pyrf.ts_scalar(vdf.time.data, np.arange(n_t, dtype=float) + 2)
+        rng = np.random.default_rng(5)
+        return [
+            {},
+            {"energy_range": [30.0, 3000.0]},
+            {"energy_range": e_range},
+            {"en_channels": [3, 25]},
+            {"en_channels": first},
+            {"no_sc_pot": True},
+            {"partial_moments": (rng.random(vdf.data.shape) > 0.3).astype(int)},
+            {"angle_integration": "exact"},
+            {"pitch_angle_range": [0.0, 60.0], "b_xyz": _err_b_xyz(vdf)},
+            {
+                "pitch_angle_range": [30.0, 120.0],
+                "b_xyz": _err_b_xyz(vdf),
+                "pitch_angle_weight": "fraction",
+            },
+        ]
+
     def test_raw_moments_equal_psd_moments(self):
+        # Without and with each option of psd_moments, the raw moments of the
+        # errors are those of psd_moments (NaN at the same times), and so is
+        # the heat flux from them
         for species, two_tables, sc_pot_v in [
             ("ions", False, 0.0),
             ("ions", True, 3.0),
             ("electrons", False, 5.0),
         ]:
-            vdf, err, sc_pot, *_ = self._case(species, two_tables, sc_pot_v=sc_pot_v)
+            vdf, err, sc_pot, *_ = self._case(
+                species, two_tables, n_t=3, sc_pot_v=sc_pot_v
+            )
             mass = _ERR_MOD._mass(vdf)
-            moments, _ = _ERR_MOD._moments_cov(
-                vdf, err, _ERR_MOD._sc_pot_energy(vdf, sc_pot)
-            )
-            n, v, _, p2, _, q = mms.psd_moments(vdf, sc_pot)
-            np.testing.assert_allclose(moments[:, 0], n.data * 1e6, rtol=1e-10)
-            np.testing.assert_allclose(
-                moments[:, 1:4], n.data[:, None] * 1e6 * v.data * 1e3, rtol=1e-10
-            )
-            p2_pairs = np.stack([p2.data[:, i, j] for i, j in _ERR_PAIRS], 1) * 1e-9
-            np.testing.assert_allclose(moments[:, 4:10], p2_pairs, rtol=1e-10)
-            derived = np.stack([_err_derived_reference(m, mass) for m in moments])
-            np.testing.assert_allclose(
-                derived[:, 16:19], q.data * 1e-3, rtol=1e-8, atol=1e-20
-            )
+            options = self._options(vdf)
+
+            if species == "electrons":
+                options.append({"inner_electron": "on"})
+
+            for opts in options:
+                with self.subTest(species=species, options=sorted(opts)):
+                    moments, _ = _ERR_MOD._moments_cov(
+                        vdf, err, *_ERR_MOD._resolve(vdf, sc_pot, **opts)
+                    )
+                    n, v, _, p2, _, q = mms.psd_moments(vdf, sc_pot, **opts)
+                    p2_pairs = np.stack([p2.data[:, i, j] for i, j in _ERR_PAIRS], 1)
+                    expected = np.hstack(
+                        [
+                            n.data[:, None] * 1e6,
+                            n.data[:, None] * 1e6 * v.data * 1e3,
+                            p2_pairs * 1e-9,
+                        ]
+                    )
+                    for cols in [slice(0, 1), slice(1, 4), slice(4, 10)]:
+                        np.testing.assert_allclose(
+                            moments[:, cols],
+                            expected[:, cols],
+                            rtol=1e-9,
+                            atol=1e-9 * np.nanmax(np.abs(moments[:, cols])),
+                        )
+                    derived = np.stack(
+                        [_err_derived_reference(m, mass) for m in moments]
+                    )
+                    np.testing.assert_allclose(
+                        derived[:, 16:19], q.data * 1e-3, rtol=1e-8, atol=1e-20
+                    )
+                    out = mms.psd_moments_err(vdf, err, sc_pot, **opts)
+                    np.testing.assert_array_equal(
+                        np.isnan(out[0].data), np.isnan(n.data)
+                    )
+
+        # The options given at their defaults change nothing
+        vdf, err, sc_pot, *_ = self._case("ions", n_t=2)
+        defaults = {"en_channels": [0, 32], "inner_electron": "off"}
+        for result, expected in zip(
+            mms.psd_moments_err(vdf, err, sc_pot, **defaults)[:5],
+            mms.psd_moments_err(vdf, err, sc_pot)[:5],
+        ):
+            xr.testing.assert_identical(result, expected)
+
+    def _poisson_scatter(self, two_tables, sc_pot_v, seed, options=None):
+        # Spread of the moments of 400 Poisson resamplings of a Maxwellian
+        # with a beam through psd_moments, the errors at the expected
+        # distribution and those of one realisation (plug-in), with the
+        # options returned by options(vdf)
+        vdf, err, sc_pot, c_e, lam, grid = self._case(
+            "ions",
+            two_tables,
+            beam=(0.5, 300.0, [-1500.0, 400.0, 0.0]),
+            total=2e4,
+            n_t=1,
+            sc_pot_v=sc_pot_v,
+        )
+        options = options or (lambda vdf: {})
+        rng = np.random.default_rng(seed)
+        n_real = 400
+        f_r = c_e[0] * rng.poisson(lam[0], size=(n_real,) + lam.shape[1:])
+        energy, energy0, energy1, step, phi, theta = grid
+        vdf_r = _err__skymap(
+            f_r,
+            np.repeat(energy[:1], n_real, axis=0),
+            energy0,
+            energy1,
+            np.repeat(step[:1], n_real),
+            phi,
+            theta,
+            "ions",
+        )
+        sc_r = pyrf.ts_scalar(vdf_r.time.data, np.full(n_real, sc_pot_v))
+        moments_r = mms.psd_moments(vdf_r, sc_r, **options(vdf_r))
+        scatter = np.std(_err_pack(moments_r), axis=0, ddof=1)
+        vdf_t = _err__skymap(c_e * lam, *grid, "ions")
+        err_t = _err__skymap(c_e * np.sqrt(lam), *grid, "ions")
+        analytic = mms.psd_moments_err(vdf_t, err_t, sc_pot, **options(vdf_t))
+        plugin = mms.psd_moments_err(vdf, err, sc_pot, **options(vdf))
+        return scatter, _err_errs(analytic)[0], _err_errs(plugin)[0]
+
+    def test_options_errors_against_poisson_resampling(self):
+        # The errors with an energy range and a pitch-angle range (fraction)
+        # are the spread of the moments of Poisson resamplings with them, and
+        # differ from those without
+        def options(vdf):
+            return {
+                "energy_range": [30.0, 3000.0],
+                "pitch_angle_range": [30.0, 150.0],
+                "b_xyz": _err_b_xyz(vdf),
+                "pitch_angle_weight": "fraction",
+            }
+
+        scatter, analytic, _ = self._poisson_scatter(False, 0.0, 3, options)
+        np.testing.assert_allclose(analytic, scatter, rtol=0.2)
+        _, without, _ = self._poisson_scatter(False, 0.0, 3)
+        self.assertTrue(np.all(np.abs(without / analytic - 1)[[0, 1]] > 0.05))
+
+    def test_options_input(self):
+        # The options refused by psd_moments, refused likewise
+        vdf, err, sc_pot, *_ = self._case("ions", n_t=2)
+        for opts in [
+            {"angle_integration": "trapezoid"},
+            {"pitch_angle_range": [0.0, 60.0]},  # without b_xyz
+            {"energy_range": [30.0, 3000.0], "en_channels": [0, 32]},
+            {"partial_moments": np.ones((2, 32))},
+        ]:
+            with self.subTest(options=sorted(opts)):
+                with self.assertRaises(ValueError):
+                    mms.psd_moments(vdf, sc_pot, **opts)
+                with self.assertRaises(ValueError):
+                    mms.psd_moments_err(vdf, err, sc_pot, **opts)
 
     def test_derived_moments_and_jacobian(self):
         rng = np.random.default_rng(1)
@@ -16425,32 +16560,11 @@ class PsdMomentsErrTestCase(unittest.TestCase):
             np.testing.assert_allclose(jac[0] / scale, fd / scale, atol=1e-6)
 
     def test_errors_against_poisson_resampling(self):
-        vdf, err, sc_pot, c_e, lam, grid = self._case(
-            "ions",
-            True,
-            beam=(0.5, 300.0, [-1500.0, 400.0, 0.0]),
-            total=2e4,
-            n_t=1,
-            sc_pot_v=2.0,
-        )
-        rng = np.random.default_rng(2)
-        n_real = 400
-        f_r = c_e[0] * rng.poisson(lam[0], size=(n_real,) + lam.shape[1:])
-        energy, energy0, energy1, step, phi, theta = grid
-        energy_r = np.repeat(energy[:1], n_real, axis=0)
-        step_r = np.repeat(step[:1], n_real)
-        vdf_r = _err__skymap(
-            f_r, energy_r, energy0, energy1, step_r, phi, theta, "ions"
-        )
-        sc_r = pyrf.ts_scalar(vdf_r.time.data, np.full(n_real, 2.0))
-        scatter = np.std(_err_pack(mms.psd_moments(vdf_r, sc_r)), axis=0, ddof=1)
-        # The error at the expected distribution (no noise)
-        vdf_t = _err__skymap(c_e * lam, *grid, "ions")
-        err_t = _err__skymap(c_e * np.sqrt(lam), *grid, "ions")
-        analytic = _err_errs(mms.psd_moments_err(vdf_t, err_t, sc_pot))[0]
+        # The errors at the expected distribution, and the plug-in errors of
+        # one realisation (within its own scatter), are the spread of the
+        # moments of Poisson resamplings
+        scatter, analytic, plugin = self._poisson_scatter(True, 2.0, 2)
         np.testing.assert_allclose(analytic, scatter, rtol=0.2)
-        # and the plug-in error of one realisation (within its own scatter)
-        plugin = _err_errs(mms.psd_moments_err(vdf, err, sc_pot))[0]
         np.testing.assert_allclose(plugin, scatter, rtol=0.25)
 
     def test_covariance_structure(self):
@@ -16486,16 +16600,12 @@ class PsdMomentsErrTestCase(unittest.TestCase):
                 delta_phi_plus=phi_half,
             )
         n = mms.psd_moments(vdf, sc_pot)[0]
-        moments, _ = _ERR_MOD._moments_cov(
-            vdf, err, _ERR_MOD._sc_pot_energy(vdf, sc_pot)
-        )
+        moments, _ = _ERR_MOD._moments_cov(vdf, err, *_ERR_MOD._resolve(vdf, sc_pot))
         np.testing.assert_allclose(moments[:, 0], n.data * 1e6, rtol=1e-10)
         for ds in (vdf, err):
             ds.attrs["angle_integration"] = "exact"
         n = mms.psd_moments(vdf, sc_pot)[0]
-        moments, _ = _ERR_MOD._moments_cov(
-            vdf, err, _ERR_MOD._sc_pot_energy(vdf, sc_pot)
-        )
+        moments, _ = _ERR_MOD._moments_cov(vdf, err, *_ERR_MOD._resolve(vdf, sc_pot))
         np.testing.assert_allclose(moments[:, 0], n.data * 1e6, rtol=1e-10)
 
     def test_cold_beam_positive_variances(self):
