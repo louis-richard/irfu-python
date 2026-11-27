@@ -12234,6 +12234,26 @@ class Scpot2NeTestCase(unittest.TestCase):
         np.testing.assert_allclose(result[0].data, expected[0].data)
         np.testing.assert_allclose(result[1:], expected[1:])
 
+    def test_scpot2ne_temperature_times(self):
+        # The temperature on its own times is resampled to those of the
+        # density: on half the samples (a broadcast error before) and on
+        # times shifted by 2 s with the same length (paired by index before)
+        _, sc_pot, n_e, t_e = self._case()
+        ramp = 1 + 0.5 * np.linspace(0.0, 1.0, len(t_e))
+        t_ramp = t_e.copy(data=t_e.data * ramp[:, None, None])
+        t_shifted = t_ramp.assign_coords(time=t_ramp.time + np.timedelta64(2, "s"))
+
+        for t_other in [t_ramp[::2], t_shifted]:
+            with self.subTest(n_t=len(t_other)):
+                t_resampled = pyrf.resample(t_other, n_e)
+                result = mms.scpot2ne(sc_pot, n_e, t_other)
+                reference = mms.scpot2ne(sc_pot, n_e, t_resampled)
+                np.testing.assert_allclose(result[0].data, reference[0].data)
+                np.testing.assert_allclose(result[1:], reference[1:])
+
+        # On the times of the density: unchanged
+        self.assertTrue(np.array_equal(pyrf.resample(t_ramp, n_e).data, t_ramp.data))
+
     def test_scpot2ne_invalid_temperature(self):
         _, sc_pot, n_e, t_e = self._case()
         t_vector = pyrf.ts_vec_xyz(t_e.time.data, np.ones((len(t_e), 3)))
