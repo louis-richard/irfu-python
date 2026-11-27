@@ -42,7 +42,7 @@ def convert_fac(
     -------
     DataArray
         Time series of the input field in field aligned coordinates
-        system.
+        system, with ``COORDINATE_SYSTEM`` set to "fac" (a vector input).
 
     Raises
     ------
@@ -136,8 +136,10 @@ def convert_fac(
         out_data[:, 1] = np.sum(r_perp_y * inp_data, axis=1)
         out_data[:, 2] = np.sum(r_para * inp_data, axis=1)
 
-        # To xarray
-        out = ts_vec_xyz(time, out_data, attrs=inp.attrs)
+        # To xarray, in the field-aligned frame (not the frame of inp)
+        out = ts_vec_xyz(
+            time, out_data, attrs={**inp.attrs, "COORDINATE_SYSTEM": "fac"}
+        )
 
     elif inp_data.ndim == 1:
         out_data = np.zeros([inp_data.shape[0], 2])

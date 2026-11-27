@@ -2579,6 +2579,20 @@ class ConvertFACTestCase(unittest.TestCase):
         result = pyrf.convert_fac(inp, b_off)
         np.testing.assert_allclose(result.data, expected.data, atol=1e-9)
 
+    def test_convert_fac_frame(self):
+        # The output is in the field-aligned frame, not in the frame of inp:
+        # cotrans refuses it instead of rotating it as GSE
+        time = generate_timeline(100.0, 10)
+        b_bgd = pyrf.ts_vec_xyz(time, np.tile([1.0, 0.2, 2.0], (10, 1)))
+        inp = pyrf.ts_vec_xyz(
+            time, np.tile([1.0, 2.0, 3.0], (10, 1)), {"COORDINATE_SYSTEM": "GSE"}
+        )
+        result = pyrf.convert_fac(inp, b_bgd)
+        self.assertEqual(result.attrs["COORDINATE_SYSTEM"], "fac")
+        self.assertEqual(inp.attrs["COORDINATE_SYSTEM"], "GSE")
+        with self.assertRaises(ValueError):
+            pyrf.cotrans(result, "gsm")
+
 
 @ddt
 class CorrDerivTestCase(unittest.TestCase):
