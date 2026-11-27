@@ -16655,6 +16655,150 @@ class PsdMomentsErrTestCase(unittest.TestCase):
         with self.assertLogs(_ERR_MOD.logger, level=logging.WARNING):
             mms.psd_moments_err(vdf, err, sc_pot)
 
+    def test_monte_carlo_moments_of_draws(self):
+        # The Monte Carlo covariance is that of the moments psd_moments
+        # computes from the draws (each bin delta f^2 / f times a Poisson
+        # draw of (f / delta f)^2, a generator spawned for each time), without
+        # and with options (the energy range at each time, so that each
+        # table has its own channels, as the draws of one time)
+        def options(vdf):
+            return {
+                "energy_range": np.tile([30.0, 3000.0], (len(vdf.time), 1)),
+                "pitch_angle_range": [30.0, 120.0],
+                "b_xyz": _err_b_xyz(vdf),
+                "pitch_angle_weight": "fraction",
+            }
+
+        n_mc = 40
+        vdf, err, sc_pot, _, _, grid = self._case(
+            "ions", True, total=3e3, n_t=2, sc_pot_v=3.0
+        )
+        energy, energy0, energy1, step, phi, theta = grid
+        psd, psd_err = _ERR_MOD._psd_si(vdf), _ERR_MOD._psd_si(err)
+
+        for opts in [lambda vdf: {}, options]:
+            with self.subTest(options=sorted(opts(vdf))):
+                cov = mms.psd_moments_err(
+                    vdf,
+                    err,
+                    sc_pot,
+                    **opts(vdf),
+                    method="monte_carlo",
+                    n_mc=n_mc,
+                    random_state=7,
+                )[5].data
+
+                for i_t, rng in enumerate(np.random.default_rng(7).spawn(2)):
+                    mask = (psd[i_t] != 0.0) & (psd_err[i_t] > 0.0)
+                    counts = rng.poisson(
+                        (psd[i_t][mask] / psd_err[i_t][mask]) ** 2,
+                        size=(n_mc, np.sum(mask)),
+                    )
+                    f = vdf.data.data[i_t]
+                    f_r = np.repeat(f[np.newaxis], n_mc, axis=0)
+                    f_r[:, mask] = err.data.data[i_t][mask] ** 2 / f[mask] * counts
+                    vdf_r = _err__skymap(
+                        f_r,
+                        np.repeat(energy[i_t : i_t + 1], n_mc, axis=0),
+                        energy0,
+                        energy1,
+                        np.repeat(step[i_t : i_t + 1], n_mc),
+                        phi,
+                        theta,
+                        "ions",
+                    )
+                    sc_r = pyrf.ts_scalar(vdf_r.time.data, np.full(n_mc, 3.0))
+                    moments_r = _err_pack(mms.psd_moments(vdf_r, sc_r, **opts(vdf_r)))
+                    expected = np.cov(moments_r, rowvar=False)
+                    scale = np.sqrt(np.outer(np.diag(expected), np.diag(expected)))
+                    np.testing.assert_allclose(
+                        cov[i_t] / scale, expected / scale, rtol=0, atol=1e-8
+                    )
+
+    def test_monte_carlo_few_counts(self):
+        # A Maxwellian of about 400 counts and one expected count holding
+        # about 45 % of the density (as the counts at the lowest energies of
+        # the FPI-DIS distributions in the tenuous plasma sheet): the Monte
+        # Carlo errors are the spread of the moments of Poisson resamplings,
+        # the linearised errors of the velocity and temperature off it
+        f, grid, _ = _err_maxwellian(2.0, 800.0, [250.0, -120.0, 80.0], n_t=1)
+        c_e, lam = _err_counts_model(f, grid[0], 400)
+        lam[0, 0, 3, 8] += 1.0
+        c_e[0, 0, 3, 8] *= 20.0
+        vdf = _err__skymap(c_e * lam, *grid, "ions")
+        err = _err__skymap(c_e * np.sqrt(lam), *grid, "ions")
+        sc_pot = pyrf.ts_scalar(vdf.time.data, np.zeros(1))
+
+        n_real = 1000
+        energy, energy0, energy1, step, phi, theta = grid
+        rng = np.random.default_rng(4)
+        vdf_r = _err__skymap(
+            c_e[0] * rng.poisson(lam[0], size=(n_real,) + lam.shape[1:]),
+            np.repeat(energy, n_real, axis=0),
+            energy0,
+            energy1,
+            np.repeat(step, n_real),
+            phi,
+            theta,
+            "ions",
+        )
+        sc_r = pyrf.ts_scalar(vdf_r.time.data, np.zeros(n_real))
+        moments_r = _err_pack(mms.psd_moments(vdf_r, sc_r))
+        scatter = np.std(moments_r, axis=0, ddof=1)[:13]
+
+        mc = {"method": "monte_carlo", "n_mc": 4000, "random_state": 0}
+        monte_carlo = _err_errs(mms.psd_moments_err(vdf, err, sc_pot, **mc))[0]
+        analytic = _err_errs(mms.psd_moments_err(vdf, err, sc_pot))[0]
+        np.testing.assert_allclose(monte_carlo[:13], scatter, rtol=0.08)
+        self.assertTrue(np.max(np.abs(analytic[1:13] / scatter[1:13] - 1)) > 0.2)
+
+    def test_monte_carlo_options(self):
+        vdf, err, sc_pot, *_ = self._case("ions", n_t=3)
+        mc = {"method": "monte_carlo", "n_mc": 50}
+
+        # The same seed or generator, the same errors; NaN at a time without
+        # channels
+        e_range = np.tile([30.0, 3000.0], (3, 1))
+        e_range[-1] = [1e5, 2e5]
+        out = mms.psd_moments_err(
+            vdf, err, sc_pot, energy_range=e_range, **mc, random_state=3
+        )
+        same = mms.psd_moments_err(
+            vdf,
+            err,
+            sc_pot,
+            energy_range=e_range,
+            **mc,
+            random_state=np.random.default_rng(3),
+        )
+        for result, expected in zip(out, same):
+            xr.testing.assert_identical(result, expected)
+        e = _err_errs(out)
+        self.assertTrue(np.all(np.isfinite(e[:-1])))
+        self.assertTrue(np.all(np.isnan(e[-1])))
+        other = mms.psd_moments_err(
+            vdf, err, sc_pot, energy_range=e_range, **mc, random_state=4
+        )
+        self.assertFalse(np.allclose(_err_errs(other)[:-1], e[:-1]))
+
+        # One count: draws without particles, NaN beyond the density
+        for ds in (vdf, err):
+            ds.data.data[...] = 0.0
+            ds.data.data[:, 10, 3, 8] = 1e-25
+        e = _err_errs(mms.psd_moments_err(vdf, err, sc_pot, **mc))
+        self.assertTrue(np.all(e[:, 0] > 0.0))
+        self.assertTrue(np.all(np.isnan(e[:, 1:])))
+
+        # A bin with an error and a zero phase-space density, without counts
+        err.data.data[:, 12, 3, 8] = 1e-25
+        with self.assertLogs(_ERR_MOD.logger, level=logging.WARNING):
+            mms.psd_moments_err(vdf, err, sc_pot, **mc)
+
+        for kw in [{"method": "bootstrap"}, {"method": "monte_carlo", "n_mc": 1}]:
+            with self.subTest(**kw):
+                with self.assertRaises(ValueError):
+                    mms.psd_moments_err(vdf, err, sc_pot, **kw)
+
 
 if __name__ == "__main__":
     unittest.main()

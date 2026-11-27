@@ -3,6 +3,7 @@
 
 # Built-in imports
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 
 # 3rd party imports
@@ -48,33 +49,15 @@ def _bin_weights(energy, angular, i_t):
     return weights.reshape(13, -1)
 
 
-def _moments_cov(vdf, vdf_err, sc_pot, selection):
-    r"""Raw moments (time, 13) and covariance matrix (time, 19, 19) of the
-    derived moments in SI units, for independent bins:
-
-    .. math::
-
-        M_a = \sum_s w^a_s f_s, \qquad
-        \mathrm{Cov}(D_i, D_j) = \sum_s W^i_s W^j_s \sigma_{f, s}^2, \qquad
-        W^i_s = \sum_a J_{ia} w^a_s,
-
-    where :math:`s` runs over the (energy, phi, theta) bins, :math:`w^a_s` is
-    the angular weight times the energy weight of the raw moment :math:`a`
-    (with the options of `psd_moments` in `selection`, see `_resolve`),
-    :math:`f_s` the phase-space density, :math:`\sigma_{f, s}` its error
-    and :math:`J` the Jacobian of the derived moments :math:`D` with respect
-    to the raw moments. :math:`W^i_s` are the weights of the linearised
-    derived moments, so that the covariance is summed bin by bin: it is
-    :math:`J \Sigma J^T` with :math:`\Sigma` the covariance of the raw
-    moments, but without its cancellation of large terms (for a cold beam,
-    :math:`J \Sigma J^T` can give negative variances).
-    """
-
+def _prepare(vdf, vdf_err, sc_pot, selection):
+    # The phase-space density and its error in s^3/m^6, (time, energy, phi,
+    # theta), 0 for NaN, the times without moments, and the angular kernels
+    # and energy weights of the raw moments in SI units (see _bin_weights),
+    # with the options of psd_moments in selection (see _resolve).
     p_mass = _mass(vdf)
 
-    # Phase-space density and its error in s^3/m^6, (time, energy, phi,
-    # theta), without NaN. _psd_si is linear in the data, so that the error
-    # is converted as the phase-space density.
+    # _psd_si is linear in the data, so that the error is converted as the
+    # phase-space density.
     psd = _psd_si(vdf)
     psd_err = _psd_si(vdf_err)
 
@@ -98,13 +81,41 @@ def _moments_cov(vdf, vdf_err, sc_pot, selection):
     no_data = _no_moments(psd, selection.channels, selection.no_b)
     psd[np.isnan(psd)] = 0.0
     psd_err[np.isnan(psd_err)] = 0.0
-    psd_var = psd_err**2
 
     # The angular kernels and energy weights of psd_moments, the latter with
     # the particle mass of the momentum and energy fluxes (SI units)
     angular = _angular_kernels(vdf, _angular_widths(vdf), selection)
     energy = _channel_weights(vdf, sc_pot, selection, p_mass)
     energy *= np.array([1.0, 1.0, p_mass, p_mass / 2])[:, np.newaxis]
+
+    return psd, psd_err, no_data, angular, energy
+
+
+def _moments_cov(vdf, vdf_err, sc_pot, selection):
+    r"""Raw moments (time, 13) and covariance matrix (time, 19, 19) of the
+    derived moments in SI units, for independent bins:
+
+    .. math::
+
+        M_a = \sum_s w^a_s f_s, \qquad
+        \mathrm{Cov}(D_i, D_j) = \sum_s W^i_s W^j_s \sigma_{f, s}^2, \qquad
+        W^i_s = \sum_a J_{ia} w^a_s,
+
+    where :math:`s` runs over the (energy, phi, theta) bins, :math:`w^a_s` is
+    the angular weight times the energy weight of the raw moment :math:`a`
+    (with the options of `psd_moments` in `selection`, see `_resolve`),
+    :math:`f_s` the phase-space density, :math:`\sigma_{f, s}` its error
+    and :math:`J` the Jacobian of the derived moments :math:`D` with respect
+    to the raw moments. :math:`W^i_s` are the weights of the linearised
+    derived moments, so that the covariance is summed bin by bin: it is
+    :math:`J \Sigma J^T` with :math:`\Sigma` the covariance of the raw
+    moments, but without its cancellation of large terms (for a cold beam,
+    :math:`J \Sigma J^T` can give negative variances).
+    """
+
+    p_mass = _mass(vdf)
+    psd, psd_err, no_data, angular, energy = _prepare(vdf, vdf_err, sc_pot, selection)
+    psd_var = psd_err**2
 
     n_t = psd.shape[0]
     moments = np.zeros((n_t, 13))
@@ -132,6 +143,71 @@ def _moments_cov(vdf, vdf_err, sc_pot, selection):
     covariance[no_data] = np.nan
 
     return moments, covariance
+
+
+def _monte_carlo_cov(vdf, vdf_err, sc_pot, selection, n_mc, rng):
+    r"""Covariance matrix (time, 19, 19) of the derived moments in SI units,
+    over n_mc draws of the distribution: in each bin, the phase-space density
+    of one count :math:`c = \sigma_f^2 / f` times a Poisson draw of the
+    counts :math:`N = (f / \sigma_f)^2` (mean :math:`f`, variance
+    :math:`\sigma_f^2`), the bins independent. The moments of each draw are
+    those of psd_moments (the weights and derived moments of _moments_cov,
+    without linearisation).
+    """
+
+    p_mass = _mass(vdf)
+    psd, psd_err, no_data, angular, energy = _prepare(vdf, vdf_err, sc_pot, selection)
+
+    # The bins drawn; those with an error and a zero phase-space density
+    # (e.g. set to zero by a background removal) have no counts to draw
+    drawn = (psd != 0.0) & (psd_err > 0.0)
+    n_empty = int(np.sum((psd == 0.0) & (psd_err > 0.0)))
+
+    if n_empty:
+        logger.warning(
+            "%d bins have an error and a zero phase-space density: the Monte "
+            "Carlo takes them without counts (zero variance)",
+            n_empty,
+        )
+
+    def covariance_at(i_t, rng_t):
+        weights = _bin_weights(energy, angular, i_t)
+        psd_t = psd[i_t].ravel()
+        psd_err_t = psd_err[i_t].ravel()
+        mask = drawn[i_t].ravel()
+
+        # Counts and phase-space density of one count of the bins drawn
+        counts = (psd_t[mask] / psd_err_t[mask]) ** 2
+        one_count = psd_err_t[mask] ** 2 / psd_t[mask]
+
+        # Raw moments of the draws (n_mc, 13), the bins not drawn fixed, by
+        # blocks of draws of about 2^20 counts
+        moments = np.tile(weights[:, ~mask] @ psd_t[~mask], (n_mc, 1))
+        n_block = max(1, 2**20 // max(1, len(counts)))
+
+        for i_0 in range(0, n_mc, n_block):
+            size = (min(n_block, n_mc - i_0), len(counts))
+            draws = one_count * rng_t.poisson(counts, size=size)
+            moments[i_0 : i_0 + size[0]] += draws @ weights[:, mask].T
+
+        # A draw without particles (n = 0) has NaN velocity, pressure,
+        # temperature and heat flux (0 / 0, as psd_moments), and so have
+        # their covariances. (The floating-point state is per thread.)
+        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+            derived, _ = _derived_moments(moments, p_mass)
+            return np.cov(derived, rowvar=False)
+
+    # One generator per time, so that the draws do not depend on the threads
+    # (numpy's Poisson draws release the GIL)
+    times = np.flatnonzero(~no_data)
+    covariance = np.full((psd.shape[0], 19, 19), np.nan)
+
+    with ThreadPoolExecutor() as executor:
+        covariance[times] = list(
+            executor.map(covariance_at, times, rng.spawn(len(times)))
+        )
+
+    return covariance
 
 
 def _resolve(vdf, sc_pot, no_sc_pot=False, **options):
@@ -320,6 +396,9 @@ def psd_moments_err(
     pitch_angle_range=None,
     b_xyz=None,
     pitch_angle_weight: Literal["centre", "fraction"] = "centre",
+    method: Literal["analytic", "monte_carlo"] = "analytic",
+    n_mc: int = 1000,
+    random_state=None,
 ):
     r"""Computes the counting-statistics uncertainties of the moments of
     `psd_moments`, from the error of the phase-space density.
@@ -359,7 +438,8 @@ def psd_moments_err(
         If `vdf` or `vdf_err` is not a xarray.Dataset.
     ValueError
         If `vdf_err` does not have the times, the shape or the units of `vdf`,
-        or for the options that `psd_moments` refuses.
+        for the options that `psd_moments` refuses, if `method` is not
+        "analytic" or "monte_carlo", or if `n_mc` is less than 2.
 
     Other Parameters
     ----------------
@@ -373,6 +453,15 @@ def psd_moments_err(
         `vdf` if any, else "midpoint".
     pitch_angle_weight : {"centre", "fraction"}, Optional
         As `psd_moments`. Default is "centre".
+    method : {"analytic", "monte_carlo"}, Optional
+        Propagation of the errors: linearised ("analytic") or by Poisson
+        draws of the counts ("monte_carlo"), see Notes. Default is
+        "analytic".
+    n_mc : int, Optional
+        With "monte_carlo", number of draws of each distribution. Default is
+        1000 (a relative error of about 2 % on the errors).
+    random_state : int or numpy.random.Generator, Optional
+        With "monte_carlo", seed or generator of the draws.
 
     Notes
     -----
@@ -413,22 +502,42 @@ def psd_moments_err(
     estimate of the Poisson variance): right on average, but zero in a bin
     without counts, even where particles are expected. With few counts, the
     errors of one distribution then vary with its counts, and the
-    linearisation underestimates those of the temperature. On FPI-DIS burst
-    distributions, compared with the spread of the moments of Poisson draws
-    with the mean counts of each bin over 40 distributions:
+    linearisation of the velocity and temperature fails where single counts
+    hold a large part of the density. On FPI-DIS burst distributions,
+    compared with the spread of the moments of Poisson draws with the mean
+    counts of each bin over 40 distributions:
 
     * in the magnetosheath (about 13000 counts per distribution, MMS1,
       2015-10-16 13:06), all the errors are within 7 % of the spread;
     * in the tenuous plasma sheet (about 400 counts, MMS3, 2017-07-11 22:34,
       where 93 % of the bins with particles have no count in a given
-      distribution), the linearised errors of the temperature are 22 % below
-      the spread (those of the density and velocity within 6 %), and the
-      error of the density of one distribution is 0.3 to 1.4 times the
-      spread (10th to 90th percentile; 0.74 in the median, right in the mean
-      square).
+      distribution and single counts at the lowest energies, 2 to 11 eV,
+      hold up to half of the density), the linearised errors of the
+      temperature are 22 % below the spread (those of the density and
+      velocity within 6 %), and the error of the density of one distribution
+      is 0.3 to 1.4 times the spread (10th to 90th percentile; 0.74 in the
+      median, right in the mean square).
 
     For distributions of few counts, the errors of one distribution are then
     an order of magnitude rather than a confidence interval.
+
+    With ``method="monte_carlo"``, the counts of each bin, N =
+    (f / delta f)^2 with f the phase-space density and delta f its error
+    (see `vdf_counts`), are drawn `n_mc` times from a Poisson distribution,
+    each count weighing delta f^2 / f (mean f and variance delta f^2, as the
+    linearised errors), and the moments of each draw computed as by
+    `psd_moments`. The errors are the standard deviations of these moments
+    and `cov` their covariance matrix. It does not linearise the velocity,
+    pressure, temperature and heat flux, and so gives their errors with few
+    counts, but takes the variances from the observed counts as the
+    linearisation: a bin without counts stays without counts, and a bin with
+    an error and a zero phase-space density (e.g. after a background
+    removal) is taken without counts, with a warning. With so few counts
+    that a draw can be without particles, the errors of the moments other
+    than the density are NaN. In the tenuous plasma sheet above, its errors
+    of the temperature are 1.27 times the linearised ones (median), those of
+    the density equal. It takes 0.1 to 0.2 s of processor time per FPI burst
+    distribution with 1000 draws, shared out between the threads.
 
     The FPI fast survey distributions are lossy compressed (attribute
     ``compressionloss`` of `get_dist`): their counts are not Poisson where
@@ -471,6 +580,12 @@ def psd_moments_err(
 
     _check_error_skymap(vdf, vdf_err)
 
+    if method not in ("analytic", "monte_carlo"):
+        raise ValueError(f"method must be 'analytic' or 'monte_carlo', not {method!r}")
+
+    if method == "monte_carlo" and n_mc < 2:
+        raise ValueError(f"n_mc must be at least 2, not {n_mc}")
+
     sc_pot, selection = _resolve(
         vdf,
         sc_pot,
@@ -486,7 +601,11 @@ def psd_moments_err(
     )
 
     # Covariance of the derived moments in SI units
-    _, cov = _moments_cov(vdf, vdf_err, sc_pot, selection)
+    if method == "analytic":
+        _, cov = _moments_cov(vdf, vdf_err, sc_pot, selection)
+    else:
+        rng = np.random.default_rng(random_state)
+        cov = _monte_carlo_cov(vdf, vdf_err, sc_pot, selection, n_mc, rng)
 
     # In the units of psd_moments: /cc, km/s, nPa, eV and mW/m^2
     scale = np.array(
