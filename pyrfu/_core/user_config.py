@@ -43,6 +43,21 @@ def user_config_path(file_name: str, package_cfg_path: str) -> str:
     return path
 
 
+def display_path(path: str) -> str:
+    r"""`path` with the home directory written ~, for the messages: the logs
+    then show no user name (e.g. in the saved outputs of notebooks)."""
+
+    home = os.path.expanduser("~")
+    path = str(path)
+
+    if path == home or path.startswith(home + os.sep):
+        out = "~" + path[len(home) :]
+    else:
+        out = path
+
+    return out
+
+
 def atomic_write(path: str, content) -> None:
     r"""Writes `content` (bytes or str) to `path` through a temporary file in
     the same directory, so that no reader sees a partial file."""

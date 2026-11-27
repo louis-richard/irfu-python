@@ -28,6 +28,7 @@ import platformdirs
 
 # Local imports
 from pyrfu._core.user_config import atomic_write as _atomic_write
+from pyrfu._core.user_config import display_path
 from pyrfu.mms.db_init import _read_config
 
 logger = logging.getLogger(__name__)
@@ -317,4 +318,4 @@ def clear_cache() -> None:
     for sub_dir in (*_SOURCES, _LISTINGS):
         shutil.rmtree(os.path.join(settings["dir"], sub_dir), ignore_errors=True)
 
-    logger.info("MMS file cache %s cleared", settings["dir"])
+    logger.info("MMS file cache %s cleared", display_path(settings["dir"]))

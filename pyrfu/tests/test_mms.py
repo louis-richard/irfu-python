@@ -1287,6 +1287,22 @@ class DbInitTestCase(unittest.TestCase):
     def test_db_init_output(self):
         self.assertIsNone(mms.db_init(local=os.getcwd()))
 
+    def test_db_init_log_without_home(self):
+        # The configuration path in the log with the home directory as ~, so
+        # that saved outputs show no user name
+        home = self.tmp_dir.name
+
+        def expanduser(path):
+            return path.replace("~", home, 1)
+
+        with mock.patch("os.path.expanduser", side_effect=expanduser):
+            with self.assertLogs("pyrfu.mms.db_init", "INFO") as logs:
+                mms.db_init(local=os.getcwd())
+
+        message = [line for line in logs.output if "Updating" in line][0]
+        self.assertIn(os.path.join("~", "c.json"), message)
+        self.assertNotIn(home, message)
+
     def _config(self):
         with open(os.path.join(self.tmp_dir.name, "c.json"), encoding="utf-8") as file:
             return json.load(file)

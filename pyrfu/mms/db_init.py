@@ -17,7 +17,12 @@ from keyring.backends.chainer import ChainerBackend
 from keyrings.alt.file import PlaintextKeyring
 
 # Local imports
-from pyrfu._core.user_config import read_config, user_config_path, write_config
+from pyrfu._core.user_config import (
+    display_path,
+    read_config,
+    user_config_path,
+    write_config,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -373,7 +378,7 @@ def db_init(
         )
 
     path = _mms_cfg_path()
-    logger.info("Updating MMS data access configuration in %s...", path)
+    logger.info("Updating MMS data access configuration in %s...", display_path(path))
 
     # Write at once: a failed write leaves the previous configuration
     write_config(path, config)

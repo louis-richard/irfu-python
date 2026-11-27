@@ -338,8 +338,17 @@ class CacheInfoTestCase(_CacheTestCase):
             },
         )
 
-        with self.assertLogs("pyrfu.mms._internal.cache", "INFO"):
-            mms.clear_cache()
+        # The cache directory in the log with the home directory as ~
+        home = os.path.dirname(self.dir)
+
+        def expanduser(path):
+            return path.replace("~", home, 1)
+
+        with mock.patch("os.path.expanduser", side_effect=expanduser):
+            with self.assertLogs("pyrfu.mms._internal.cache", "INFO") as logs:
+                mms.clear_cache()
+
+        self.assertIn(os.path.join("~", os.path.basename(self.dir)), logs.output[0])
 
         self.assertEqual(mms.cache_info()["n_files"], 0)
         self.assertEqual(mms.cache_info()["n_listings"], 0)

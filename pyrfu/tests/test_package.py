@@ -203,6 +203,32 @@ class UserConfigTestCase(unittest.TestCase):
                 with open(path, encoding="utf-8") as file:
                     self.assertEqual(file.read(), '{"a": 1}')
 
+    def test_display_path(self):
+        """The home directory written ~ in the paths of the messages, and only
+        a whole directory of it."""
+        home = os.path.join(os.sep + "home", "user")
+
+        def expanduser(path):
+            return path.replace("~", home, 1)
+
+        with mock.patch.object(
+            _user_config.os.path, "expanduser", side_effect=expanduser
+        ):
+            for path, expected in [
+                (
+                    os.path.join(home, "pyrfu", "c.json"),
+                    os.path.join("~", "pyrfu", "c.json"),
+                ),
+                (home, "~"),
+                (home + "2", home + "2"),
+                (
+                    os.path.join(os.sep + "data", "mms"),
+                    os.path.join(os.sep + "data", "mms"),
+                ),
+            ]:
+                with self.subTest(path=path):
+                    self.assertEqual(_user_config.display_path(path), expected)
+
     def test_local_data_dir(self):
         """The local data directory of the MAVEN and SolO configurations: set
         after the check of the path (no file for a wrong path), at once (a
