@@ -3453,6 +3453,38 @@ class EVxBTestCase(unittest.TestCase):
         np.testing.assert_allclose(v_exb.data, v_xyz.data)
         self.assertEqual(v_exb.attrs["UNITS"], "km/s")
 
+    def test_e_vxb_frames(self):
+        # The inputs in one frame (the despun frames as one), the output
+        # labelled with it; different frames refused; no check without labels
+        time = generate_timeline(1.0, 10)
+
+        def vector(values, frame):
+            attrs = {}
+            if frame is not None:
+                attrs["COORDINATE_SYSTEM"] = frame
+            return pyrf.ts_vec_xyz(time, np.tile(values, (10, 1)), attrs)
+
+        for frame_e, frame_b, expected in [
+            ("GSE", "gse", "GSE"),
+            ("GSE>Geocentric Solar Ecliptic", "GSE", "GSE>Geocentric Solar Ecliptic"),
+            ("DSL", "DMPA>Despun Major Principal Axis", "DSL"),
+            (
+                "DBCS>Despun Body Coordinate System",
+                "DMPA",
+                "DBCS>Despun Body Coordinate System",
+            ),
+            (None, "GSM", "GSM"),
+            (None, None, None),
+        ]:
+            with self.subTest(e=frame_e, b=frame_b):
+                e_xyz = vector([0.0, 2.0, 0.0], frame_e)
+                b_xyz = vector([0.0, 0.0, 5.0], frame_b)
+                v_exb = pyrf.e_vxb(e_xyz, b_xyz, "exb")
+                self.assertEqual(v_exb.attrs.get("COORDINATE_SYSTEM"), expected)
+
+        with self.assertRaisesRegex(ValueError, "same coordinate system"):
+            pyrf.e_vxb(vector([0.0, 2.0, 0.0], "DSL"), vector([0.0, 0.0, 5.0], "GSE"))
+
 
 @ddt
 class EbNRFTestCase(unittest.TestCase):

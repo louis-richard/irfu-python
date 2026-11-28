@@ -11,6 +11,37 @@ from pyrfu._core.units import _check_units
 from .resample import resample
 from .ts_vec_xyz import ts_vec_xyz
 
+# The despun spacecraft frames, a few tenths of a degree apart, taken as one
+_DESPUN = ("dsl", "dmpa", "dbcs")
+
+
+def _frame(v_xyz, b_xyz):
+    # The frame of the inputs (COORDINATE_SYSTEM), checked: v_xyz and b_xyz
+    # must be in the same frame when both say which; None if neither does
+    frames = [inp.attrs.get("COORDINATE_SYSTEM") for inp in (v_xyz, b_xyz)]
+    known = [str(frame) for frame in frames if frame]
+
+    if len(known) == 2:
+        # The code before ">" of the MMS labels (e.g. "GSE>Geocentric Solar
+        # Ecliptic"), as cotrans
+        same = [frame.lower().split(">")[0].strip() for frame in known]
+
+        if all(frame in _DESPUN for frame in same):
+            same = ["despun", "despun"]
+
+        if same[0] != same[1]:
+            raise ValueError(
+                f"v_xyz ({known[0]}) and b_xyz ({known[1]}) must be in the same "
+                "coordinate system"
+            )
+
+    if known:
+        out = known[0]
+    else:
+        out = None
+
+    return out
+
 
 def e_vxb(v_xyz, b_xyz, flag: str = "vxb"):
     r"""Computes the convection electric field :math:`V\times B` (default)
@@ -30,14 +61,18 @@ def e_vxb(v_xyz, b_xyz, flag: str = "vxb"):
     Returns
     -------
     out : xarray.DataArray
-        Time series of the convection electric field/ExB drift velocity.
+        Time series of the convection electric field/ExB drift velocity, in
+        the coordinate system of the inputs (``COORDINATE_SYSTEM`` of
+        `v_xyz`, else of `b_xyz`).
 
     Raises
     ------
     TypeError
         If v_xyz or b_xyz is not a xarray.DataArray.
     ValueError
-        If flag is not "exb" or "vxb".
+        If flag is not "exb" or "vxb", or if v_xyz and b_xyz are in different
+        coordinate systems (``COORDINATE_SYSTEM``; the despun frames DSL,
+        DMPA and DBCS are taken as one).
 
     Examples
     --------
@@ -77,6 +112,8 @@ def e_vxb(v_xyz, b_xyz, flag: str = "vxb"):
     else:
         raise TypeError("v_xyz must be a xarray.DataArray")
 
+    frame = _frame(v_xyz, b_xyz)
+
     if flag.lower() == "exb":
         res = 1e3 * np.cross(v_xyz.data, b_xyz.data, axis=1)
         res /= np.linalg.norm(b_xyz.data, axis=1)[:, None] ** 2
@@ -91,6 +128,9 @@ def e_vxb(v_xyz, b_xyz, flag: str = "vxb"):
             "FIELDNAM": "Electric field",
             "LABLAXIS": "E",
         }
+
+    if frame is not None:
+        attrs["COORDINATE_SYSTEM"] = frame
 
     out = ts_vec_xyz(b_xyz.time.data, res, attrs)
 
