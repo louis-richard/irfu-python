@@ -3,7 +3,6 @@
 
 # Built-in imports
 import logging
-import warnings
 from typing import Any
 
 # 3rd party imports
@@ -330,7 +329,7 @@ def _cotrans(dist, polar, azimuthal, x_vec, y_vec, z_vec, e_lim, bin_corr, width
         else:
             geo_factor_bin_size = np.ones(pol_mat.shape)
 
-        f_mat[i, ...] = _cotrans_jit(
+        f_mat[i, ...] = _azimuthal_means(
             dist_i,
             elevation_angle,
             e_lim,
@@ -343,7 +342,7 @@ def _cotrans(dist, polar, azimuthal, x_vec, y_vec, z_vec, e_lim, bin_corr, width
     return f_mat
 
 
-def _cotrans_jit(
+def _azimuthal_means(
     dist,
     elevation_angle,
     elevation_lim,
@@ -352,23 +351,29 @@ def _cotrans_jit(
     geo_factor_elev,
     geo_factor_bin_size,
 ):
-    # dist has dimensions nE x nAz x nPol; output is azimuthal bin x energy
+    # dist has dimensions nE x nAz x nPol; output is azimuthal bin x energy:
+    # the mean over the directions of each azimuthal bin of the plane within
+    # the elevation limit, NaN left out (NaN without data), as two matrix
+    # products of the bins of the directions with the sums and the counts
     weighted = dist * (geo_factor_elev * geo_factor_bin_size)[None, ...]
-    in_elevation = np.abs(elevation_angle) <= np.deg2rad(elevation_lim)
+    weighted = weighted.reshape(len(dist), -1)
+    has_data = ~np.isnan(weighted)
 
-    out = np.zeros((len(edges_az) - 1, dist.shape[0]))
+    # use 0.1 deg to fix Az angle edges bug: a direction within 0.1 deg of
+    # an edge counts in both bins
+    plane_az = plane_az.ravel()
+    margin = np.deg2rad(0.1)
+    in_bin = plane_az >= edges_az[:-1, None] - margin
+    in_bin &= plane_az <= edges_az[1:, None] + margin
+    in_bin &= (np.abs(elevation_angle) <= np.deg2rad(elevation_lim)).ravel()
+    in_bin = in_bin.astype(np.float64)
 
-    for i_az in range(len(edges_az) - 1):
-        # use 0.1 deg to fix Az angle edges bug
-        in_bin = in_elevation & (plane_az >= edges_az[i_az] - np.deg2rad(0.1))
-        in_bin &= plane_az <= edges_az[i_az + 1] + np.deg2rad(0.1)
-
-        with warnings.catch_warnings():
-            # Empty bins give NaN
-            warnings.simplefilter("ignore", category=RuntimeWarning)
-            out[i_az, :] = np.nanmean(
-                np.where(in_bin[None, ...], weighted, np.nan), axis=(1, 2)
-            )
+    # (numpy 2.0 to 2.2 with Apple Accelerate raises spurious floating-point
+    # warnings in matmul products of finite arrays); empty bins give NaN
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+        sums = in_bin @ np.where(has_data, weighted, 0.0).T
+        counts = in_bin @ has_data.T.astype(np.float64)
+        out = sums / counts
 
     return out
 

@@ -15835,6 +15835,41 @@ class VdfProjectionTestCase(unittest.TestCase):
         speed = _rel_speed(expected) / 1e3
         np.testing.assert_allclose(np.hypot(v_x, v_y)[:, 0], speed, rtol=1e-6)
 
+    def test_vdf_projection_azimuthal_means(self):
+        # The mean of each azimuthal bin of the plane as the loop over the
+        # bins it replaces: directions within 0.1 deg of an edge in both bins,
+        # outside the elevation limit left out, NaN left out, NaN without data
+        module = sys.modules["pyrfu.mms.vdf_projection"]
+        rng = np.random.default_rng(3)
+        dist = rng.random((5, 40, 12))
+        dist[1, 3:9, 2:5] = np.nan
+        dist[4] = np.nan
+        elevation = rng.uniform(-np.pi / 2, np.pi / 2, (40, 12))
+        plane_az = rng.uniform(0.0, 2 * np.pi, (40, 12))
+        edges_az = np.linspace(0, 2 * np.pi, 9)
+        plane_az[0, :4] = edges_az[3] + np.deg2rad([-0.05, 0.0, 0.05, 0.2])
+        geo_elev = np.cos(elevation)
+        geo_size = rng.uniform(0.5, 1.0, (40, 12))
+
+        result = module._azimuthal_means(
+            dist, elevation, 20.0, plane_az, edges_az, geo_elev, geo_size
+        )
+
+        weighted = dist * (geo_elev * geo_size)
+        expected = np.full((8, 5), np.nan)
+        for i_az in range(8):
+            in_bin = np.abs(elevation) <= np.deg2rad(20.0)
+            in_bin &= plane_az >= edges_az[i_az] - np.deg2rad(0.1)
+            in_bin &= plane_az <= edges_az[i_az + 1] + np.deg2rad(0.1)
+            for i_e in range(5):
+                values = weighted[i_e][in_bin]
+                values = values[~np.isnan(values)]
+                if values.size:
+                    expected[i_az, i_e] = values.mean()
+
+        np.testing.assert_allclose(result, expected, rtol=1e-12)
+        self.assertTrue(np.all(np.isnan(result[:, 4])))
+
     def test_vdf_projection_angle_widths(self):
         # A polar band centred 28.1 degrees from the plane, 22.5 degrees wide:
         # outside e_lim = 20 by its centre (all NaN without the widths), inside
