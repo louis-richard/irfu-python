@@ -394,6 +394,11 @@ class SubPackageNamesTestCase(unittest.TestCase):
                 for name in module.__all__:
                     self.assertTrue(hasattr(module, name), name)
 
+                # In alphabetical order, whatever the case (as the API docs)
+                self.assertListEqual(
+                    list(module.__all__), sorted(module.__all__, key=str.lower)
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

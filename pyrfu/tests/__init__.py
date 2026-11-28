@@ -21,12 +21,12 @@ from .. import pyrf
 matplotlib.use("Agg")
 
 __all__ = [
-    "generate_timeline",
     "generate_data",
-    "generate_ts",
-    "generate_spectr",
-    "generate_vdf",
     "generate_defatt",
+    "generate_spectr",
+    "generate_timeline",
+    "generate_ts",
+    "generate_vdf",
 ]
 
 
