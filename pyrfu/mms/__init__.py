@@ -86,6 +86,7 @@ from .probe_align_times import probe_align_times
 from .probe_fields import probe_fields
 from .psd2def import psd2def
 from .psd2dpf import psd2dpf
+from .psd_anisotropy import psd_anisotropy
 from .psd_moments import psd_moments
 from .psd_moments_err import psd_moments_err
 from .psd_rebin import psd_rebin
@@ -212,6 +213,7 @@ __all__ = [
     "probe_fields",
     "psd2def",
     "psd2dpf",
+    "psd_anisotropy",
     "psd_moments",
     "psd_moments_err",
     "psd_rebin",

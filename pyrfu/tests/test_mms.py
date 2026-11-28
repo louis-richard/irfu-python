@@ -16909,5 +16909,213 @@ class PsdMomentsErrTestCase(unittest.TestCase):
                     mms.psd_moments_err(vdf, err, sc_pot, **kw)
 
 
+# psd_anisotropy: bi-Maxwellians on the FPI grid with Poisson counts
+_ANIS_MOD = sys.modules["pyrfu.mms.psd_anisotropy"]
+_ANIS_B = np.array([0.6, -0.48, 0.64])  # oblique unit vector of B
+
+
+def _anis_bi_maxwellian(t_par, t_perp, species="ions", n_t=2, two_tables=False):
+    # Drifting bi-Maxwellian (2 cm^-3, temperatures in eV) about _ANIS_B on
+    # the FPI grid, in s^3/cm^6, at the look directions of the bins
+    energy, energy0, energy1, step, phi, theta = _err__grid(n_t, two_tables)
+
+    if species == "electrons":
+        mass = constants.electron_mass
+    else:
+        mass = constants.proton_mass
+
+    speed = np.sqrt(2 * constants.elementary_charge * energy / mass)[..., None, None]
+    ph = np.deg2rad(phi)[:, None]
+    th = np.deg2rad(theta)[None, :]
+    v_d = np.array([250.0, -120.0, 80.0]) * 1e3
+    u_x = -speed * np.sin(th) * np.cos(ph) - v_d[0]
+    u_y = -speed * np.sin(th) * np.sin(ph) - v_d[1]
+    u_z = -speed * np.cos(th) * np.ones_like(ph) - v_d[2]
+    u_par = u_x * _ANIS_B[0] + u_y * _ANIS_B[1] + u_z * _ANIS_B[2]
+    u_perp2 = u_x**2 + u_y**2 + u_z**2 - u_par**2
+    w_par2 = 2 * constants.elementary_charge * t_par / mass
+    w_perp2 = 2 * constants.elementary_charge * t_perp / mass
+    f = (
+        2e-6
+        / (np.pi**1.5 * np.sqrt(w_par2) * w_perp2)
+        * np.exp(-(u_par**2) / w_par2 - u_perp2 / w_perp2)
+    )
+    return f, (energy, energy0, energy1, step, phi, theta)
+
+
+def _anis_reference(p_xyz, b_xyz):
+    # T_perp / T_par from a pressure tensor with rotate_tensor
+    p_fac = mms.rotate_tensor(p_xyz, "fac", b_xyz).data
+    return (p_fac[:, 1, 1] + p_fac[:, 2, 2]) / (2 * p_fac[:, 0, 0])
+
+
+class PsdAnisotropyTestCase(unittest.TestCase):
+    # Temperature anisotropy against psd_moments with rotate_tensor, the
+    # analytic bi-Maxwellian, psd_moments_err and Poisson resampling
+
+    def _case(self, t_par=400.0, t_perp=800.0, species="ions", n_t=2, total=3e4):
+        f, grid = _anis_bi_maxwellian(t_par, t_perp, species, n_t)
+        c_e, lam = _err_counts_model(f, grid[0], total)
+        vdf = _err__skymap(c_e * lam, *grid, species)
+        err = _err__skymap(c_e * np.sqrt(lam), *grid, species)
+        sc_pot = pyrf.ts_scalar(vdf.time.data, np.zeros(n_t))
+        b_xyz = pyrf.ts_vec_xyz(
+            vdf.time.data, np.tile(20.0 * _ANIS_B, (n_t, 1)), {"UNITS": "nT"}
+        )
+        return vdf, err, sc_pot, b_xyz, c_e, lam, grid
+
+    def test_anisotropy_equals_psd_moments(self):
+        # The anisotropy of the pressure tensor of psd_moments, with the
+        # options, for ions and electrons; even in B
+        for species in ["ions", "electrons"]:
+            vdf, err, sc_pot, b_xyz, *_ = self._case(
+                t_par=400.0 if species == "ions" else 30.0,
+                t_perp=800.0 if species == "ions" else 60.0,
+                species=species,
+            )
+            sc_pot.data[:] = 2.0
+            options = [
+                {},
+                {"energy_range": [30.0, 3000.0]},
+                {"en_channels": [3, 25]},
+                {"angle_integration": "exact"},
+            ]
+
+            if species == "electrons":
+                options.append({"inner_electron": "on"})
+
+            for opts in options:
+                with self.subTest(species=species, options=sorted(opts)):
+                    t_aniso, t_aniso_err = mms.psd_anisotropy(
+                        vdf, err, sc_pot, b_xyz, **opts
+                    )
+                    p_xyz = mms.psd_moments(vdf, sc_pot, **opts)[2]
+                    np.testing.assert_allclose(
+                        t_aniso.data, _anis_reference(p_xyz, b_xyz), rtol=1e-12
+                    )
+                    self.assertEqual(t_aniso.attrs["UNITS"], "")
+                    self.assertTrue(np.all(t_aniso_err.data > 0.0))
+                    minus_b = mms.psd_anisotropy(vdf, err, sc_pot, -b_xyz, **opts)
+                    np.testing.assert_allclose(
+                        minus_b[0].data, t_aniso.data, rtol=1e-14
+                    )
+                    np.testing.assert_allclose(
+                        minus_b[1].data, t_aniso_err.data, rtol=1e-12
+                    )
+
+    def test_bi_maxwellian(self):
+        # T_perp / T_par of bi-Maxwellians, within the error of the
+        # integration on the FPI grid (midpoint in angle, 32 channels)
+        for t_par, t_perp in [(400.0, 800.0), (500.0, 500.0), (800.0, 400.0)]:
+            with self.subTest(t_par=t_par, t_perp=t_perp):
+                vdf, err, sc_pot, b_xyz, *_ = self._case(t_par, t_perp)
+                t_aniso, _ = mms.psd_anisotropy(vdf, err, sc_pot, b_xyz)
+                np.testing.assert_allclose(t_aniso.data, t_perp / t_par, rtol=5e-3)
+
+    def test_error_against_psd_moments_err(self):
+        # The error is the covariance of the pressure of psd_moments_err
+        # through the gradient of the anisotropy by finite differences
+        vdf, err, sc_pot, b_xyz, *_ = self._case(n_t=1)
+        _, t_aniso_err = mms.psd_anisotropy(vdf, err, sc_pot, b_xyz)
+        p_xyz = mms.psd_moments(vdf, sc_pot)[2]
+        cov = mms.psd_moments_err(vdf, err, sc_pot)[-1].data[0, 4:10, 4:10]
+        grad = np.zeros(6)
+
+        for k, (i, j) in enumerate(_ERR_PAIRS):
+            step = 1e-6 * np.abs(p_xyz.data[0]).max()
+            values = []
+
+            for sign in [1.0, -1.0]:
+                p_d = p_xyz.copy(deep=True)
+                p_d.data[0, i, j] += sign * step
+                if i != j:
+                    p_d.data[0, j, i] += sign * step
+                values.append(_anis_reference(p_d, b_xyz)[0])
+
+            grad[k] = (values[0] - values[1]) / (2 * step)
+
+        np.testing.assert_allclose(
+            t_aniso_err.data[0], np.sqrt(grad @ cov @ grad), rtol=1e-6
+        )
+
+    def test_error_against_poisson_resampling(self):
+        # The error is the spread of the anisotropy of 400 Poisson
+        # resamplings (Monte Carlo noise about 3.5 %), at 3e4 and 2e3 counts
+        n_real = 400
+
+        for total in [3e4, 2e3]:
+            with self.subTest(total=total):
+                vdf, err, sc_pot, b_xyz, c_e, lam, grid = self._case(n_t=1, total=total)
+                _, t_aniso_err = mms.psd_anisotropy(vdf, err, sc_pot, b_xyz)
+                rng = np.random.default_rng(7)
+                f_r = c_e[0] * rng.poisson(lam[0], size=(n_real,) + lam.shape[1:])
+                energy, energy0, energy1, step, phi, theta = grid
+                vdf_r = _err__skymap(
+                    f_r,
+                    np.repeat(energy[:1], n_real, axis=0),
+                    energy0,
+                    energy1,
+                    np.repeat(step[:1], n_real),
+                    phi,
+                    theta,
+                    "ions",
+                )
+                sc_r = pyrf.ts_scalar(vdf_r.time.data, np.zeros(n_real))
+                b_r = pyrf.ts_vec_xyz(vdf_r.time.data, np.tile(_ANIS_B, (n_real, 1)))
+                p_r = mms.psd_moments(vdf_r, sc_r)[2]
+                scatter = np.std(_anis_reference(p_r, b_r), ddof=1)
+                np.testing.assert_allclose(t_aniso_err.data[0], scatter, rtol=0.12)
+
+    def test_nan(self):
+        # NaN without B, without data and without particles
+        vdf, err, sc_pot, b_xyz, *_ = self._case(n_t=4)
+        b_xyz.data[1] = np.nan
+        vdf.data.data[2] = np.nan
+        err.data.data[2] = np.nan
+        vdf.data.data[3] = 0.0
+        err.data.data[3] = 0.0
+        t_aniso, t_aniso_err = mms.psd_anisotropy(vdf, err, sc_pot, b_xyz)
+        np.testing.assert_array_equal(np.isnan(t_aniso.data), [0, 1, 1, 1])
+        np.testing.assert_array_equal(np.isnan(t_aniso_err.data), [0, 1, 1, 1])
+
+    def test_input(self):
+        vdf, err, sc_pot, b_xyz, *_ = self._case()
+
+        with self.assertRaises(TypeError):
+            mms.psd_anisotropy(vdf, err, sc_pot, b_xyz.data)
+
+        with self.assertRaises(TypeError):
+            mms.psd_anisotropy(vdf.data, err, sc_pot, b_xyz)
+
+        with self.assertRaises(ValueError):
+            mms.psd_anisotropy(vdf, err, sc_pot, b_xyz, angle_integration="trapezoid")
+
+        with self.assertRaises(ValueError):
+            mms.psd_anisotropy(
+                vdf, err, sc_pot, b_xyz, energy_range=[30.0, 3e3], en_channels=[0, 32]
+            )
+
+    def test_anisotropy_grad(self):
+        # The gradient of _anisotropy_grad against finite differences, for
+        # random symmetric tensors and directions
+        rng = np.random.default_rng(3)
+        p_pairs = rng.uniform(0.5, 2.0, (5, 6))
+        p_pairs[:, 3:] *= 0.2
+        b_hat = rng.normal(size=(5, 3))
+        b_hat /= np.linalg.norm(b_hat, axis=1, keepdims=True)
+        _, grad = _ANIS_MOD._anisotropy_grad(p_pairs, b_hat)
+
+        for k in range(6):
+            p_plus = p_pairs.copy()
+            p_minus = p_pairs.copy()
+            p_plus[:, k] += 1e-7
+            p_minus[:, k] -= 1e-7
+            f_d = (
+                _ANIS_MOD._anisotropy_grad(p_plus, b_hat)[0]
+                - _ANIS_MOD._anisotropy_grad(p_minus, b_hat)[0]
+            ) / 2e-7
+            np.testing.assert_allclose(grad[:, k], f_d, rtol=1e-6, atol=1e-9)
+
+
 if __name__ == "__main__":
     unittest.main()
