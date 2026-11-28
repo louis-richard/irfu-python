@@ -8991,13 +8991,19 @@ class TsAppendTestCase(unittest.TestCase):
         self.assertEqual(result.attrs["vec"].shape, (8,))
 
     def test_ts_append_attrs_missing(self):
-        # An array attribute only in the first input is kept as is
+        # A per-time attribute only in the first input, or with other times
+        # in the second, is left out (as dist_append), not kept at the length
+        # of the first input; the per-bin attributes are kept
         inp0 = self._series("2019-01-01T00:00:00", 5)
         inp1 = self._series("2019-01-01T00:00:05", 3)
         del inp1.attrs["vec"]
+        inp1.attrs["delta"] = np.ones((4, 2))
         result = pyrf.ts_append(inp0, inp1)
 
-        np.testing.assert_array_equal(result.attrs["vec"], np.arange(5) + 50)
+        self.assertNotIn("vec", result.attrs)
+        self.assertNotIn("delta", result.attrs)
+        np.testing.assert_array_equal(result.attrs["table"], np.arange(4.0))
+        self.assertEqual(len(inp0.attrs["vec"]), 5)
 
     def test_ts_append_none(self):
         # None for two None (the start of an accumulation loop), as documented

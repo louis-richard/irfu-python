@@ -15,20 +15,17 @@ from pyrfu._core.time_attrs import _is_time_attr
 
 def _append_attrs(attrs0: dict, attrs1: dict, n_0: int, n_1: int) -> dict:
     # The time-dependent attributes of both inputs (the rule of time_clip) are
-    # appended; the others are those of the first input
+    # appended, those missing in the second input left out (as dist_append);
+    # the others are those of the first input
     out = {}
 
     for k, attr in attrs0.items():
         other = attrs1.get(k)
 
-        if (
-            _is_time_attr(k, attr, n_0)
-            and isinstance(other, np.ndarray)
-            and other.shape == (n_1, *attr.shape[1:])
-        ):
-            out[k] = np.concatenate([attr, other])
-        else:
+        if not _is_time_attr(k, attr, n_0):
             out[k] = attr
+        elif isinstance(other, np.ndarray) and other.shape == (n_1, *attr.shape[1:]):
+            out[k] = np.concatenate([attr, other])
 
     return out
 
@@ -141,8 +138,9 @@ def ts_append(
     -----
     The time series must be in the correct time order. The other coordinates
     are those of `inp0`, except if it has no time samples: an empty input is
-    skipped. The array attributes with the times along the first dimension (in
-    both inputs) are appended; the other attributes are those of `inp0`.
+    skipped. The array attributes with the times along the first dimension are
+    appended, and left out when `inp1` does not have them with its times (as
+    `dist_append`); the other attributes are those of `inp0`.
 
     """
 
