@@ -7379,6 +7379,25 @@ class ReadCdfTestCase(unittest.TestCase):
 
 
 class ResampleAverageTestCase(unittest.TestCase):
+    def test_resample_one_sample(self):
+        # One sample: held at every reference time, or with extrapolate=False
+        # at the reference time whose window holds it; no warning
+        ref = generate_ts(64.0, 5)
+        inp = pyrf.ts_scalar(
+            ref.time.data[2:3] + np.timedelta64(2, "ms"), np.array([3.0])
+        )
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            held = pyrf.resample(inp, ref)
+            alone = pyrf.resample(inp, ref, extrapolate=False)
+            given = pyrf.resample(inp, ref, f_s=64.0, extrapolate=False)
+
+        np.testing.assert_array_equal(held.data, np.full(5, 3.0))
+        np.testing.assert_array_equal(alone.data, [np.nan, np.nan, 3.0, np.nan, np.nan])
+        np.testing.assert_array_equal(held.time.data, ref.time.data)
+        np.testing.assert_array_equal(given.data, alone.data)
+
     def test_resample_pchip(self):
         # Shape preserving (no overshoot of a step, unlike "cubic"), as scipy
         # PchipInterpolator; NaN samples skipped; NaN outside without
