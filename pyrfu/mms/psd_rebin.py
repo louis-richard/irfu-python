@@ -74,7 +74,10 @@ def psd_rebin(
     (11.25 deg) the azimuths are labelled from one bin lower: column j + 1 of
     the second sample then looks in the direction of column j of the first.
     The second sample is shifted by -1 bin to pair the same directions (with
-    360 deg added to its last azimuth). This differs from irfu-matlab
+    360 deg added to its last azimuth), so that the last azimuth of a merged
+    sample can exceed 360 deg (e.g. 361.2 deg for DIS): the direction of that
+    value minus 360 deg, kept above 360 deg so that the azimuths of each
+    sample increase. This differs from irfu-matlab
     mms.psd_rebin, which shifts by +1 bin and pairs directions 20 deg apart
     (checked on MMS3 DIS and DES burst data, 2015-10-30).
 
