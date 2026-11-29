@@ -1,7 +1,7 @@
 Changelog
 =========
 
-2.6.5 (2026-11-28)
+2.6.5 (2026-11-29)
 ------------------
 
 This release completes the counting-statistics errors of the moments: the
