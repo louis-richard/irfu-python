@@ -38,8 +38,8 @@ jobs:
         pytest
     - name: Test with pytest (coverage + long tests)
       if: matrix.python-version == '3.14' && matrix.os == 'ubuntu-latest'
+      # No LaTeX: the usetex tests mock its executables, as the other jobs
       run: |
-        sudo apt update && sudo apt install -y texlive
         pytest --cov=pyrfu --cov-report=xml
     - name: Upload coverage reports to Codecov
       # Fail the job if the upload fails instead of silently passing

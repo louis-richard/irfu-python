@@ -2579,6 +2579,20 @@ class ConvertFACTestCase(unittest.TestCase):
         result = pyrf.convert_fac(inp, b_off)
         np.testing.assert_allclose(result.data, expected.data, atol=1e-9)
 
+    def test_convert_fac_frame(self):
+        # The output is in the field-aligned frame, not in the frame of inp:
+        # cotrans refuses it instead of rotating it as GSE
+        time = generate_timeline(100.0, 10)
+        b_bgd = pyrf.ts_vec_xyz(time, np.tile([1.0, 0.2, 2.0], (10, 1)))
+        inp = pyrf.ts_vec_xyz(
+            time, np.tile([1.0, 2.0, 3.0], (10, 1)), {"COORDINATE_SYSTEM": "GSE"}
+        )
+        result = pyrf.convert_fac(inp, b_bgd)
+        self.assertEqual(result.attrs["COORDINATE_SYSTEM"], "fac")
+        self.assertEqual(inp.attrs["COORDINATE_SYSTEM"], "GSE")
+        with self.assertRaises(ValueError):
+            pyrf.cotrans(result, "gsm")
+
 
 @ddt
 class CorrDerivTestCase(unittest.TestCase):
@@ -3438,6 +3452,38 @@ class EVxBTestCase(unittest.TestCase):
         v_exb = pyrf.e_vxb(e_xyz, b_xyz, "exb")
         np.testing.assert_allclose(v_exb.data, v_xyz.data)
         self.assertEqual(v_exb.attrs["UNITS"], "km/s")
+
+    def test_e_vxb_frames(self):
+        # The inputs in one frame (the despun frames as one), the output
+        # labelled with it; different frames refused; no check without labels
+        time = generate_timeline(1.0, 10)
+
+        def vector(values, frame):
+            attrs = {}
+            if frame is not None:
+                attrs["COORDINATE_SYSTEM"] = frame
+            return pyrf.ts_vec_xyz(time, np.tile(values, (10, 1)), attrs)
+
+        for frame_e, frame_b, expected in [
+            ("GSE", "gse", "GSE"),
+            ("GSE>Geocentric Solar Ecliptic", "GSE", "GSE>Geocentric Solar Ecliptic"),
+            ("DSL", "DMPA>Despun Major Principal Axis", "DSL"),
+            (
+                "DBCS>Despun Body Coordinate System",
+                "DMPA",
+                "DBCS>Despun Body Coordinate System",
+            ),
+            (None, "GSM", "GSM"),
+            (None, None, None),
+        ]:
+            with self.subTest(e=frame_e, b=frame_b):
+                e_xyz = vector([0.0, 2.0, 0.0], frame_e)
+                b_xyz = vector([0.0, 0.0, 5.0], frame_b)
+                v_exb = pyrf.e_vxb(e_xyz, b_xyz, "exb")
+                self.assertEqual(v_exb.attrs.get("COORDINATE_SYSTEM"), expected)
+
+        with self.assertRaisesRegex(ValueError, "same coordinate system"):
+            pyrf.e_vxb(vector([0.0, 2.0, 0.0], "DSL"), vector([0.0, 0.0, 5.0], "GSE"))
 
 
 @ddt
@@ -7333,6 +7379,25 @@ class ReadCdfTestCase(unittest.TestCase):
 
 
 class ResampleAverageTestCase(unittest.TestCase):
+    def test_resample_one_sample(self):
+        # One sample: held at every reference time, or with extrapolate=False
+        # at the reference time whose window holds it; no warning
+        ref = generate_ts(64.0, 5)
+        inp = pyrf.ts_scalar(
+            ref.time.data[2:3] + np.timedelta64(2, "ms"), np.array([3.0])
+        )
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            held = pyrf.resample(inp, ref)
+            alone = pyrf.resample(inp, ref, extrapolate=False)
+            given = pyrf.resample(inp, ref, f_s=64.0, extrapolate=False)
+
+        np.testing.assert_array_equal(held.data, np.full(5, 3.0))
+        np.testing.assert_array_equal(alone.data, [np.nan, np.nan, 3.0, np.nan, np.nan])
+        np.testing.assert_array_equal(held.time.data, ref.time.data)
+        np.testing.assert_array_equal(given.data, alone.data)
+
     def test_resample_pchip(self):
         # Shape preserving (no overshoot of a step, unlike "cubic"), as scipy
         # PchipInterpolator; NaN samples skipped; NaN outside without
@@ -8977,13 +9042,19 @@ class TsAppendTestCase(unittest.TestCase):
         self.assertEqual(result.attrs["vec"].shape, (8,))
 
     def test_ts_append_attrs_missing(self):
-        # An array attribute only in the first input is kept as is
+        # A per-time attribute only in the first input, or with other times
+        # in the second, is left out (as dist_append), not kept at the length
+        # of the first input; the per-bin attributes are kept
         inp0 = self._series("2019-01-01T00:00:00", 5)
         inp1 = self._series("2019-01-01T00:00:05", 3)
         del inp1.attrs["vec"]
+        inp1.attrs["delta"] = np.ones((4, 2))
         result = pyrf.ts_append(inp0, inp1)
 
-        np.testing.assert_array_equal(result.attrs["vec"], np.arange(5) + 50)
+        self.assertNotIn("vec", result.attrs)
+        self.assertNotIn("delta", result.attrs)
+        np.testing.assert_array_equal(result.attrs["table"], np.arange(4.0))
+        self.assertEqual(len(inp0.attrs["vec"]), 5)
 
     def test_ts_append_none(self):
         # None for two None (the start of an accumulation loop), as documented

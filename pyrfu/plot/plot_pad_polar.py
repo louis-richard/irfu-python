@@ -10,6 +10,7 @@ import numpy as np
 from matplotlib import colors
 
 # Local imports
+from pyrfu._core.time_attrs import _isel_time
 from pyrfu.mms._internal.vdf_bins import (
     _bins_d3v,
     _pitch_angles,
@@ -337,7 +338,7 @@ def plot_pad_polar(
 
     index = _time_index(pad, tint)
     sc_pot = _sc_pot(pad, sc_pot)[index]
-    pad = pad.isel(time=index)
+    pad = _isel_time(pad, index)
     units, scale = _speed_units(pad)
 
     if monte_carlo:

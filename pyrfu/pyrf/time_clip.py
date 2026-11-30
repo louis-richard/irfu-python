@@ -9,7 +9,7 @@ import numpy as np
 import xarray as xr
 
 # Local imports
-from pyrfu._core.time_attrs import _is_time_attr
+from pyrfu._core.time_attrs import _isel_time
 
 from .iso86012datetime64 import iso86012datetime64
 
@@ -68,21 +68,7 @@ def time_clip(inp, tint):
 
     idx_min = np.searchsorted(inp.time.data, t_start, side="left")
     idx_max = np.searchsorted(inp.time.data, t_stop, side="right")
-    out = inp.isel(time=slice(idx_min, idx_max))
-
-    if isinstance(inp, xr.Dataset):
-        # The time dependent attributes, see _is_time_attr
-        out_attrs = {}
-
-        for k in sorted(inp.attrs):
-            attr = inp.attrs[k]
-
-            if _is_time_attr(k, attr, len(inp.time.data)):
-                out_attrs[k] = attr[idx_min:idx_max, ...]
-            else:
-                out_attrs[k] = attr
-
-        # Dataset.isel shares the attributes dictionary with inp
-        out.attrs = out_attrs
+    # The time dependent attributes of a Dataset clipped too
+    out = _isel_time(inp, slice(idx_min, idx_max))
 
     return out

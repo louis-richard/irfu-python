@@ -746,6 +746,11 @@ class PlotPadPolarTestCase(unittest.TestCase):
         values = self._mesh(ax)[2]
         self.assertAlmostEqual(values[0, 0], 2.0)
 
+        # The energy widths of the selected time, not the midpoints of the
+        # channels (the widths of all the times were left whole)
+        radius = self._mesh(ax)[0]
+        np.testing.assert_allclose(radius, self._speed(self.energy_edges))
+
         tint = ["2017-07-11T22:34:01.500", "2017-07-11T22:34:03.000"]
         plot.plot_pad_polar(ax, self.pad, tint)
         values = self._mesh(ax, 1)[2]

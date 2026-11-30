@@ -7,6 +7,7 @@ import xarray as xr
 from scipy import constants
 
 # Local imports
+from pyrfu._core.time_attrs import _TIME_ATTRS
 from pyrfu.mms._internal.psd_units import _mass_ratio
 from pyrfu.pyrf.resample import resample
 
@@ -129,10 +130,30 @@ def _sc_pot(vdf, sc_pot):
     return sc_pot
 
 
+def _check_time_attrs(vdf):
+    r"""Raises if a per-time attribute of the distribution `vdf` (step table,
+    time and energy widths, ...) has another number of times than vdf, as
+    after `Dataset.isel`, which keeps the attributes of all the times."""
+
+    n_t = len(vdf.time)
+
+    for key, n_dim in _TIME_ATTRS.items():
+        attr = vdf.attrs.get(key)
+
+        if isinstance(attr, np.ndarray) and attr.ndim == n_dim and len(attr) != n_t:
+            raise ValueError(
+                f"The {key} attribute has {len(attr)} times and vdf {n_t}: select "
+                "the times of a distribution with pyrfu.pyrf.time_clip (isel "
+                "keeps the attributes of all the times)"
+            )
+
+
 def _energy_edges(vdf):
     r"""Lower and upper energy edges (eV) of the channels (time, energy): the
     delta_energy_minus/plus attributes when they match the energies, else the
     midpoints between the channels (extrapolated at both ends)."""
+
+    _check_time_attrs(vdf)
 
     energy = np.atleast_2d(np.asarray(vdf.energy.data, dtype=np.float64))
     energy = np.broadcast_to(energy, (len(vdf.time), energy.shape[-1]))

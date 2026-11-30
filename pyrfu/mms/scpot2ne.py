@@ -42,7 +42,8 @@ def scpot2ne(sc_pot, n_e, t_e, i_aspoc: xr.DataArray | None = None):
         Time series of the electron number density.
     t_e : xarray.DataArray
         Time series of the electron temperature. Function accepts scalar
-        temperature or tensor (scalar temperature is used in either case).
+        temperature or tensor (scalar temperature is used in either case),
+        resampled to the times of `n_e` for the fit.
     i_aspoc : xarray.DataArray, Optional
         Time series of the ASPOC current in :math:`\\mu` A.
 
@@ -103,12 +104,13 @@ def scpot2ne(sc_pot, n_e, t_e, i_aspoc: xr.DataArray | None = None):
     q_e = constants.elementary_charge
     s_surf = 34
 
-    v_eth = np.sqrt(2 * q_e * t_e.data / m_e)
-
+    # The temperature and the potential at the times of the density
+    t_e_r = resample(t_e, n_e).data
     sc_pot_r = resample(sc_pot, n_e).data.astype(np.float64)
+    v_eth = np.sqrt(2 * q_e * t_e_r / m_e)
 
     # Thermal current in muA
-    i_e = n_e.data.astype(np.float64) * v_eth * (1 + sc_pot_r / t_e.data)
+    i_e = n_e.data.astype(np.float64) * v_eth * (1 + sc_pot_r / t_e_r)
     i_e *= 1e12 * q_e * s_surf / (2 * np.sqrt(np.pi))
 
     # First a simple fit of Iph to Ie using 1 photoelectron population

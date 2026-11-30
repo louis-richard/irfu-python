@@ -161,6 +161,7 @@ Moments and background removal
    remove_idist_background
    remove_imoms_background
    psd_moments_err
+   psd_anisotropy
    hires_moments
 
 .. _api-mms-vdf-nan:

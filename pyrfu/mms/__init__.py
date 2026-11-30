@@ -86,6 +86,7 @@ from .probe_align_times import probe_align_times
 from .probe_fields import probe_fields
 from .psd2def import psd2def
 from .psd2dpf import psd2dpf
+from .psd_anisotropy import psd_anisotropy
 from .psd_moments import psd_moments
 from .psd_moments_err import psd_moments_err
 from .psd_rebin import psd_rebin
@@ -135,7 +136,6 @@ __all__ = [
     "db_get_ts",
     "db_get_variable",
     "db_init",
-    "MMS_CFG_PATH",  # pylint: disable=undefined-all-variable
     "def2psd",
     "dft_time_shift",
     "download_ancillary",
@@ -160,11 +160,11 @@ __all__ = [
     "eis_spin_avg",
     "estimate_phase_speed",
     "feeps_active_eyes",
+    "feeps_avg_4sc",
     "feeps_correct_energies",
     "feeps_corrections",
     "feeps_energy_table",
     "feeps_flat_field_corrections",
-    "feeps_avg_4sc",
     "feeps_omni",
     "feeps_pad",
     "feeps_pad_spinavg",
@@ -197,26 +197,28 @@ __all__ = [
     "hpca_spin_sum",
     "lh_wave_analysis",
     "list_files",
-    "list_files_aws",
-    "list_files_sdc",
     "list_files_ancillary",
     "list_files_ancillary_sdc",
+    "list_files_aws",
+    "list_files_sdc",
     "load_ancillary",
     "load_brst_segments",
     "make_model_kappa",
     "make_model_vdf",
     "mms4_displacement",
+    "MMS_CFG_PATH",  # pylint: disable=undefined-all-variable
     "pad_diffusion",
     "pad_palim",
     "probe_align_times",
     "probe_fields",
     "psd2def",
     "psd2dpf",
+    "psd_anisotropy",
     "psd_moments",
+    "psd_moments_err",
     "psd_rebin",
     "read_feeps_sector_masks_csv",
     "reduce",
-    "psd_moments_err",
     "remove_edist_background",
     "remove_idist_background",
     "remove_imoms_background",

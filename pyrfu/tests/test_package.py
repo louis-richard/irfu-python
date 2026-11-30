@@ -203,6 +203,36 @@ class UserConfigTestCase(unittest.TestCase):
                 with open(path, encoding="utf-8") as file:
                     self.assertEqual(file.read(), '{"a": 1}')
 
+    def test_display_path(self):
+        """The home directory written ~ in the paths of the messages, and only
+        a whole directory of it."""
+        home = os.path.join(os.sep + "home", "user")
+
+        def expanduser(path):
+            # A leading ~ only, as os.path.expanduser (the Windows short
+            # names of the temporary directories, e.g. RUNNER~1, have one)
+            if path == "~" or path.startswith(("~/", "~" + os.sep)):
+                return home + path[1:]
+            return path
+
+        with mock.patch.object(
+            _user_config.os.path, "expanduser", side_effect=expanduser
+        ):
+            for path, expected in [
+                (
+                    os.path.join(home, "pyrfu", "c.json"),
+                    os.path.join("~", "pyrfu", "c.json"),
+                ),
+                (home, "~"),
+                (home + "2", home + "2"),
+                (
+                    os.path.join(os.sep + "data", "mms"),
+                    os.path.join(os.sep + "data", "mms"),
+                ),
+            ]:
+                with self.subTest(path=path):
+                    self.assertEqual(_user_config.display_path(path), expected)
+
     def test_local_data_dir(self):
         """The local data directory of the MAVEN and SolO configurations: set
         after the check of the path (no file for a wrong path), at once (a
@@ -367,6 +397,11 @@ class SubPackageNamesTestCase(unittest.TestCase):
 
                 for name in module.__all__:
                     self.assertTrue(hasattr(module, name), name)
+
+                # In alphabetical order, whatever the case (as the API docs)
+                self.assertListEqual(
+                    list(module.__all__), sorted(module.__all__, key=str.lower)
+                )
 
 
 if __name__ == "__main__":

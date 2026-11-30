@@ -108,9 +108,9 @@ def wavepolarize_means(
         Power spectrum density of magnetic filed wave [nT^2 Hz^-1 for B in
         nT].
     wave_angle : xarray.DataArray
-        Spectrogram of the wave normal angle in degrees (form 0 to 90)
+        Spectrogram of the wave normal angle in degrees (from 0 to 90)
     deg_pol : xarray.DataArray
-        Spectrogram of the degree of polarization (form 0 to 1).
+        Spectrogram of the degree of polarization (from 0 to 1).
     ellipticity : xarray.DataArray
         Spectrogram of the ellipticity: the signed ratio of the minor to the
         major axis of the polarisation ellipse, averaged over the three rows
@@ -140,7 +140,11 @@ def wavepolarize_means(
     ``b_wave`` and ``b_bgd`` should be from the same satellite and in the same
     coordinates. The field-aligned frame is built from the cross product of
     ``b_bgd`` with y, as irfu-matlab: where ``b_bgd`` is exactly along y it
-    is undefined and the results are NaN.
+    is undefined and the results are NaN. A noise-free wave with no component
+    along ``b_bgd`` (e.g. a circular wave propagating exactly along it) gives
+    NaN ellipticity and helicity, the wave normal angle and the degree of
+    polarisation being defined; noise of 1e-6 of the wave amplitude is
+    enough to define them.
 
     .. warning::
         If one component is an order of magnitude or more  greater than the

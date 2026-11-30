@@ -1,6 +1,97 @@
 Changelog
 =========
 
+2.6.5 (2026-11-30)
+------------------
+
+This release completes the counting-statistics errors of the moments: the
+options of ``mms.psd_moments`` in ``mms.psd_moments_err``, a Monte Carlo
+method, their limits quantified on real data, and the temperature anisotropy
+with its error. It also fixes Low and Medium findings left from the reviews
+of September to November.
+
+New features
+^^^^^^^^^^^^
+
+- ``mms.psd_moments_err``: the options of ``mms.psd_moments``
+  (``energy_range``, ``en_channels``, ``no_sc_pot``, ``partial_moments``,
+  ``inner_electron``, ``angle_integration``, ``pitch_angle_range``,
+  ``b_xyz``, ``pitch_angle_weight``), with the same meaning: the errors are
+  those of the moments ``mms.psd_moments`` computes with them.
+- ``mms.psd_moments_err``: ``method="monte_carlo"`` (``n_mc``,
+  ``random_state``), the spread of the moments of Poisson draws of the counts
+  of each bin, without linearisation; the draws do not depend on the number
+  of threads.
+- ``mms.psd_anisotropy``: the temperature anisotropy T_perp / T_par of a
+  skymap about the magnetic field and its counting-statistics error, with the
+  energy-channel options of ``mms.psd_moments``.
+
+Fixes that change results
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- ``plot.plot_pad_polar`` with ``tint``: the speed cells from the energy
+  widths of the distribution, not from the midpoints between the channels.
+- ``mms.scpot2ne``: the electron temperature resampled to the times of the
+  density; a temperature on other times raised an error, or was paired with
+  the density by index when the lengths agreed.
+- ``pyrf.resample`` of a series of one sample: its value at every reference
+  time (with ``extrapolate=False``, at the reference time whose window holds
+  it), without the division-by-zero warning; it gave the value at one
+  reference time and NaN elsewhere.
+
+Changed behaviour
+^^^^^^^^^^^^^^^^^
+
+- ``pyrf.e_vxb``: ``ValueError`` when the two inputs are in different
+  coordinate systems (``COORDINATE_SYSTEM``; DSL, DMPA and DBCS taken as
+  one), and the output labelled with their coordinate system.
+- ``pyrf.convert_fac``: the output labelled ``COORDINATE_SYSTEM="fac"``, so
+  that ``pyrf.cotrans`` refuses it instead of rotating it as the frame of the
+  input.
+- ``mms.psd_moments``, ``mms.psd_moments_err``, ``mms.reduce`` and the energy
+  edges of the other distribution routines: ``ValueError`` pointing to
+  ``pyrf.time_clip`` for a distribution cut with ``Dataset.isel``, whose
+  per-time attributes keep the length of all the times.
+- ``pyrf.ts_append``: a per-time attribute that the second input does not
+  have with its own times is left out, as in ``pyrf.dist_append``.
+- ``mms.db_init`` and ``mms.clear_cache`` write the home directory as ``~``
+  in the paths of their messages.
+
+Performance
+^^^^^^^^^^^
+
+- ``mms.vdf_projection``: the azimuthal means of the plane as two matrix
+  products, 4.6 times faster with angular widths (e.g. EIS, FEEPS) and twice
+  as fast on FPI, with the same results.
+
+Documentation
+^^^^^^^^^^^^^
+
+- ``mms.psd_moments_err``: the scope of the errors (counting statistics
+  only) and their limits with few counts, quantified on FPI burst data: in a
+  steady tenuous plasma sheet, consecutive distributions scatter 1.0 to 1.65
+  times the errors, which are lower bounds.
+- ``mms.psd_moments``: in the tenuous plasma sheet, the FPI-DIS channels
+  below ``partidxi`` hold mostly background counts, two thirds of the density
+  of all the channels on 2017-07-11 (MMS3).
+- ``mms.remove_idist_background``: with sparse counts, the values set to 0
+  after the subtraction leave the background in place on average; remove it
+  from the moments instead (``mms.remove_imoms_background``).
+- ``mms.psd_rebin``: the last azimuth of a merged sample can exceed 360 deg.
+- ``pyrf.wavepolarize_means``: NaN ellipticity and helicity for a noise-free
+  wave without component along the background field.
+- New example notebook: moments with their counting errors (magnetosheath and
+  tenuous plasma sheet, analytic and Monte Carlo errors, anisotropy).
+- The saved outputs of the example notebooks no longer show the home
+  directory.
+
+Development
+^^^^^^^^^^^
+
+- The ``__all__`` lists of the sub-packages in alphabetical order, checked by
+  a test.
+- CI: no LaTeX installation in the coverage job (no test renders with it).
+
 2.6.4 (2026-11-26)
 ------------------
 

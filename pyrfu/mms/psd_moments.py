@@ -3,7 +3,7 @@
 
 # Built-in imports
 import logging
-from typing import Literal
+from typing import Literal, NamedTuple
 
 # 3rd party imports
 import numpy as np
@@ -15,6 +15,7 @@ from pyrfu.mms._internal.vdf_bins import (
     _bin_pitch_angles,
     _charge,
     _charge_sign,
+    _check_time_attrs,
     _mass,
     _phi_edges,
     _speed,
@@ -57,33 +58,17 @@ def _midpoint_kernels(phi, theta):
     return np.stack([np.broadcast_to(k_, shape) for k_ in kernels], axis=1)
 
 
-def _moments(angular_sums, energy_correct, delta_v, used, p_mass):
-    r"""Relativistic moment integrals: density (time,), particle flux (time,
-    3), momentum flux (time, 6: xx, yy, zz, xy, xz, yz) and energy flux
-    (time, 3), from the angular integrals of the data `angular_sums` (time,
-    energy, 10, see _midpoint_kernels) and the energy sums over the `used`
-    channels with the relativistic speeds, the Lorentz factor (momentum flux
-    gamma m v v) and the kinetic energy over m v^2 / 2 (energy flux), which
-    depend on (time, energy) only."""
+def _moments(angular_sums, weights):
+    r"""Moment integrals: density (time,), particle flux (time, 3), momentum
+    flux over the mass (time, 6: xx, yy, zz, xy, xz, yz) and energy flux
+    over half the mass (time, 3), from the angular integrals of the data
+    `angular_sums` (time, energy, 10, see _midpoint_kernels) and the energy
+    weights of the channels (time, 4, energy, see _channel_weights)."""
 
-    eps = constants.elementary_charge * energy_correct / (p_mass * constants.c**2)
-
-    with np.errstate(divide="ignore", invalid="ignore"):
-        velocity = np.where(used, _speed(energy_correct, p_mass), 0.0)
-        kinetic = np.where(velocity > 0.0, 2 * eps * constants.c**2 / velocity**2, 1.0)
-
-    d_v = np.where(used, delta_v, 0.0)
-    weights = [
-        d_v * velocity**2,
-        d_v * velocity**3,
-        (1.0 + eps) * d_v * velocity**4,
-        kinetic * d_v * velocity**5,
-    ]
-
-    n_psd = np.sum(angular_sums[..., 0] * weights[0], axis=1)
+    n_psd = np.sum(angular_sums[..., 0] * weights[:, 0], axis=1)
     v_psd, p_psd, h_psd = [
-        np.sum(angular_sums[..., kernels] * w_[..., np.newaxis], axis=1)
-        for kernels, w_ in zip([slice(1, 4), slice(4, 10), slice(1, 4)], weights[1:])
+        np.sum(angular_sums[..., kernels] * weights[:, i, :, np.newaxis], axis=1)
+        for kernels, i in zip([slice(1, 4), slice(4, 10), slice(1, 4)], [1, 2, 3])
     ]
 
     return n_psd, v_psd, p_psd, h_psd
@@ -365,6 +350,184 @@ def _pitch_angle_weights(vdf, b_xyz, pitch_angle_range, method):
     return weights, no_b
 
 
+class _BinSelection(NamedTuple):
+    r"""Bins of the moments with the options of `psd_moments`."""
+
+    channels: np.ndarray  # (time, energy)
+    e_min: float  # eV above the potential energy (the inner electrons)
+    bins: np.ndarray | None  # partial_moments
+    angle_integration: str
+    pitch_angle: np.ndarray | None  # weights (time, phi, theta)
+    no_b: np.ndarray | bool  # times without B
+
+
+def _bin_selection(
+    vdf,
+    *,
+    energy_range=None,
+    en_channels=None,
+    partial_moments=None,
+    inner_electron="off",
+    angle_integration=None,
+    pitch_angle_range=None,
+    b_xyz=None,
+    pitch_angle_weight="centre",
+):
+    r"""The bins of the moments of `vdf` with the options of `psd_moments`
+    (shared with `psd_moments_err`), checked."""
+
+    _check_time_attrs(vdf)
+
+    channels = _energy_mask(vdf, vdf.energy.data, energy_range, en_channels)
+
+    bins = None
+
+    if partial_moments is not None:
+        bins = _partial_moments_mask(vdf, partial_moments, vdf.data.shape)
+
+    e_min = 0.0
+
+    # The inner electrons: the channels less than 3.5 eV above the potential
+    # energy
+    if inner_electron == "on" and _charge_sign(vdf) < 0.0:
+        e_min = 3.5
+
+    if angle_integration is None:
+        angle_integration = vdf.attrs.get("angle_integration", "midpoint")
+
+    if angle_integration not in ["midpoint", "exact"]:
+        raise ValueError(
+            f"Invalid angle_integration {angle_integration}: must be midpoint or "
+            "exact"
+        )
+
+    pitch_angle, no_b = None, False
+
+    if pitch_angle_range is not None:
+        pitch_angle, no_b = _pitch_angle_weights(
+            vdf, *_pitch_angle_args(b_xyz, pitch_angle_range, pitch_angle_weight)
+        )
+
+    return _BinSelection(channels, e_min, bins, angle_integration, pitch_angle, no_b)
+
+
+def _no_moments(psd, channels, no_b):
+    r"""Times without moments: without data (NaN only) in the channels used,
+    or without B for a pitch-angle range."""
+
+    has_data = np.any(np.isfinite(psd), axis=(2, 3))
+
+    return ~np.any(channels & has_data, axis=1) | no_b
+
+
+def _angular_widths(vdf):
+    r"""Widths (rad) of the angular bins, (time, phi) and (theta,), from the
+    attributes delta_phi_minus/plus and delta_theta_minus/plus (degrees) or
+    the spacing of the grids, and the widths (degrees) below and above the
+    centres of the bins of _exact_kernels."""
+
+    phi = vdf.phi.data
+    theta = vdf.theta.data
+
+    if "delta_phi_minus" in vdf.attrs and "delta_phi_plus" in vdf.attrs:
+        delta_phi = vdf.attrs["delta_phi_plus"] + vdf.attrs["delta_phi_minus"]
+        delta_phi = np.broadcast_to(np.deg2rad(delta_phi), phi.shape)
+    else:
+        delta_phi = np.deg2rad(np.median(np.diff(phi[0, :]))) * np.ones(phi.shape)
+
+    if "delta_theta_minus" in vdf.attrs and "delta_theta_plus" in vdf.attrs:
+        delta_theta = vdf.attrs["delta_theta_plus"] + vdf.attrs["delta_theta_minus"]
+        delta_theta = np.deg2rad(delta_theta)
+    else:
+        delta_theta = np.deg2rad(np.median(np.diff(theta))) * np.ones(theta.shape)
+
+    half_phi = np.rad2deg(delta_phi) / 2
+    half_theta = np.rad2deg(delta_theta) / 2
+    exact = [
+        np.broadcast_to(vdf.attrs.get(key, half_phi), phi.shape)
+        for key in ["delta_phi_minus", "delta_phi_plus"]
+    ]
+    exact += [
+        vdf.attrs.get(key, half_theta)
+        for key in ["delta_theta_minus", "delta_theta_plus"]
+    ]
+
+    return delta_phi, delta_theta, exact
+
+
+def _angular_kernels(vdf, widths, selection, block=slice(None)):
+    r"""Angular kernels of the moments over each (phi, theta) bin at the
+    times `block`, (time, 10, phi, theta): at the centre of the bin times
+    its solid angle ("midpoint") or integrated over the bin ("exact"), times
+    the pitch-angle weights of `selection`; `widths` from _angular_widths."""
+
+    phi = vdf.phi.data[block]
+    theta = vdf.theta.data
+    delta_phi, delta_theta, exact = widths
+
+    if selection.angle_integration == "exact":
+        kernels = _exact_kernels(
+            phi, theta, exact[0][block], exact[1][block], exact[2], exact[3]
+        )
+    else:
+        delta_ang = delta_phi[block][:, :, np.newaxis] * delta_theta
+        kernels = _midpoint_kernels(phi, theta) * delta_ang[:, np.newaxis]
+
+    if selection.pitch_angle is not None:
+        kernels *= selection.pitch_angle[block, np.newaxis]
+
+    return kernels
+
+
+def _channel_weights(vdf, sc_pot, selection, p_mass):
+    r"""Energy weights of the moment integrals, (time, 4, energy): density,
+    particle flux, momentum flux over the mass and energy flux over half the
+    mass, with the relativistic speeds, the Lorentz factor (momentum flux
+    gamma m v v) and the kinetic energy over m v^2 / 2 (energy flux), over
+    the channels used of `selection` (those of an attracted species above
+    its potential energy), the speed widths from the edges of the channels.
+    `sc_pot` (time,) is the potential energy (eV) removed from the energies
+    (the electrons lose e V, the ions of charge q gain q V)."""
+
+    energy = vdf.energy.data
+    energy0 = vdf.attrs["energy0"]
+    energy1 = vdf.attrs["energy1"]
+    energy_upper, energy_lower = _energy_edges(
+        vdf,
+        energy,
+        energy0,
+        energy1,
+        vdf.attrs["esteptable"],
+        np.all(energy1 - energy0 == 0),
+    )
+
+    # Speed widths of the channels from their edges, corrected for the
+    # potential energy (as irfu-matlab mms.psd_moments)
+    sc_pot = sc_pot[:, np.newaxis]
+    v_upper, v_lower = [
+        _speed(np.clip(edge - sc_pot, 0.0, None), p_mass)
+        for edge in [energy_upper, energy_lower]
+    ]
+
+    energy_correct = energy - sc_pot
+    used = selection.channels & (energy_correct >= selection.e_min)
+    eps = constants.elementary_charge * energy_correct / (p_mass * constants.c**2)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        velocity = np.where(used, _speed(energy_correct, p_mass), 0.0)
+        kinetic = np.where(velocity > 0.0, 2 * eps * constants.c**2 / velocity**2, 1.0)
+
+    d_v = np.where(used, v_upper - v_lower, 0.0)
+    weights = [
+        d_v * velocity**2,
+        d_v * velocity**3,
+        (1.0 + eps) * d_v * velocity**4,
+        kinetic * d_v * velocity**5,
+    ]
+
+    return np.stack(weights, axis=1)
+
+
 def psd_moments(
     vdf,
     sc_pot,
@@ -544,9 +707,14 @@ def psd_moments(
     ``en_channels=mms.get_data("partidxi_fpi_brst_l2", tint, mms_id)`` to
     compare the ion moments with them, also across files with different
     indices (within 4 % on the magnetopause, magnetosheath, bow shock, solar
-    wind and plasma sheet intervals tested). The penetrating-radiation
-    background (`remove_idist_background`) is another correction, which is
-    small there.
+    wind and plasma sheet intervals tested). The counts of these channels
+    are mostly background: on 2017-07-11 22:30 (MMS3), about 2 counts per
+    channel and distribution from 2 to 80 eV, often several at one azimuth
+    on adjacent anodes (penetrating radiation or crosstalk), 4 to 5 times
+    the background of the FPI files (``defbgi_fpi_brst_l2``), so that the
+    channels below index 11 hold two thirds of the density of all the
+    channels (0.40 cm^-3, 0.13 from index 11 as FPI).
+    `remove_idist_background` barely changes them (see its Notes).
 
     Examples
     --------
@@ -570,16 +738,11 @@ def psd_moments(
     >>> moments_e = mms.psd_moments(vdf_e, scpot, **options)
     """
 
-    # [eV] sc_pot + w_inner_electron for electron moments calculation
-    w_inner_electron = 3.5
-
     # Data rate, for information only (e.g. FEEPS survey skymaps)
     field_name = str(vdf.data.attrs.get("FIELDNAM", "")).lower()
     for rate in ["brst", "fast", "srvy"]:
         if rate in field_name:
             logger.info("%s resolution data is used", rate)
-
-    theta = vdf.theta.data
 
     # Mass and charge of the species (ValueError if not supported)
     p_mass = _mass(vdf)
@@ -594,14 +757,6 @@ def psd_moments(
     # species: the relativistic phase-space density in SI units (s^3/m^6)
     vdf_data = _psd_si(vdf)
 
-    step_table = vdf.attrs["esteptable"]
-    energy = vdf.energy.data
-    energy0 = vdf.attrs["energy0"]
-    energy1 = vdf.attrs["energy1"]
-    e_tmp = energy1 - energy0
-
-    flag_same_e = np.all(e_tmp == 0)
-
     # resample sc_pot to same resolution as particle distributions
     sc_pot = resample(sc_pot, vdf.time).data
 
@@ -609,14 +764,22 @@ def psd_moments(
         sc_pot = np.zeros(sc_pot.shape)
         logger.info("Setting spacecraft potential to zero")
 
-    use_energy = _energy_mask(vdf, energy, energy_range, en_channels)
+    # The bins of the moments with the options
+    selection = _bin_selection(
+        vdf,
+        energy_range=energy_range,
+        en_channels=en_channels,
+        partial_moments=partial_moments,
+        inner_electron=inner_electron,
+        angle_integration=angle_integration,
+        pitch_angle_range=pitch_angle_range,
+        b_xyz=b_xyz,
+        pitch_angle_weight=pitch_angle_weight,
+    )
 
     # The bins of partial_moments
-    if partial_moments is not None:
-        mask = _partial_moments_mask(vdf, partial_moments, vdf_data.shape)
-        vdf_data = vdf_data * mask
-
-    flag_inner_electron = inner_electron == "on" and is_electron
+    if selection.bins is not None:
+        vdf_data = vdf_data * selection.bins
 
     # Define constants
     q_e = constants.elementary_charge
@@ -629,83 +792,9 @@ def psd_moments(
         sc_pot *= -charge
         logger.info("Particles are %s", vdf.attrs["species"])
 
-    # angle between theta and phi points is 360/32 = 11.25 degrees
-    phi = vdf.phi.data
-
-    if "delta_phi_minus" in vdf.attrs and "delta_phi_plus" in vdf.attrs:
-        delta_phi_minus = vdf.attrs["delta_phi_minus"]
-        delta_phi_plus = vdf.attrs["delta_phi_plus"]
-        # Widths in degrees, as in the FPI files (irfu-matlab converts too)
-        delta_phi = np.deg2rad(delta_phi_plus + delta_phi_minus)
-        delta_phi = np.tile(delta_phi[:, :, np.newaxis], (1, 1, vdf_data.shape[3]))
-    else:
-        delta_phi = np.deg2rad(np.median(np.diff(phi[0, :])))
-        delta_phi = delta_phi * np.ones(
-            (vdf_data.shape[0], vdf_data.shape[2], vdf_data.shape[3])
-        )
-
-    if "delta_theta_minus" in vdf.attrs and "delta_theta_plus" in vdf.attrs:
-        delta_theta_minus = vdf.attrs["delta_theta_minus"]
-        delta_theta_plus = vdf.attrs["delta_theta_plus"]
-        delta_theta = np.deg2rad(delta_theta_plus + delta_theta_minus)
-        delta_theta = np.tile(
-            delta_theta[np.newaxis, np.newaxis, :],
-            (vdf_data.shape[0], vdf_data.shape[2], 1),
-        )
-    else:
-        delta_theta = np.deg2rad(np.median(np.diff(theta)))
-        delta_theta = delta_theta * np.ones(
-            (vdf_data.shape[0], vdf_data.shape[2], vdf_data.shape[3])
-        )
-
-    delta_ang = delta_phi * delta_theta
-
-    if angle_integration is None:
-        angle_integration = vdf.attrs.get("angle_integration", "midpoint")
-
-    if angle_integration not in ["midpoint", "exact"]:
-        raise ValueError(
-            f"Invalid angle_integration {angle_integration}: must be midpoint or "
-            "exact"
-        )
-
-    use_exact = angle_integration == "exact"
-
-    # Pitch-angle range: weights of the angular bins
-    no_b = np.zeros(vdf_data.shape[0], dtype=bool)
-    weights = None
-
-    if pitch_angle_range is not None:
-        weights, no_b = _pitch_angle_weights(
-            vdf, *_pitch_angle_args(b_xyz, pitch_angle_range, pitch_angle_weight)
-        )
-
-    if use_exact:
-        half_phi = np.rad2deg(delta_phi[:, :, 0]) / 2
-        half_theta = np.rad2deg(delta_theta[0, 0, :]) / 2
-        exact_widths = [
-            np.broadcast_to(vdf.attrs.get(key, half_phi), phi.shape)
-            for key in ["delta_phi_minus", "delta_phi_plus"]
-        ]
-        exact_widths += [
-            vdf.attrs.get(key, half_theta)
-            for key in ["delta_theta_minus", "delta_theta_plus"]
-        ]
-
-    # Speed widths of the energy channels, as in irfu-matlab mms.psd_moments:
-    # the edges of each channel, corrected for the spacecraft potential
-    energy_upper, energy_lower = _energy_edges(
-        vdf, energy, energy0, energy1, step_table, flag_same_e
-    )
-    sc_pot_2d = sc_pot[:, np.newaxis]
-    e_upper = np.clip(energy_upper - sc_pot_2d, 0.0, None)
-    e_lower = np.clip(energy_lower - sc_pot_2d, 0.0, None)
-    v_upper, v_lower = [_speed(e, p_mass) for e in [e_upper, e_lower]]
-    delta_v = v_upper - v_lower
-
-    # The channels with data, then the data without NaN (as np.nansum), in
+    # The times without moments, then the data without NaN (as np.nansum), in
     # place: vdf_data is a new array
-    has_data = np.any(np.isfinite(vdf_data), axis=(2, 3))
+    no_energy = _no_moments(vdf_data, selection.channels, selection.no_b)
     vdf_data[np.isnan(vdf_data)] = 0.0
 
     # Angular integrals of the data (time, energy, kernel): the kernels at the
@@ -714,23 +803,11 @@ def psd_moments(
     # are (time, 10, phi, theta))
     n_t, n_e = vdf_data.shape[:2]
     angular_sums = np.empty((n_t, n_e, 10))
+    widths = _angular_widths(vdf)
 
     for start in range(0, n_t, 256):
         block = slice(start, start + 256)
-
-        if use_exact:
-            kernels = _exact_kernels(
-                phi[block],
-                theta,
-                *[width[block] for width in exact_widths[:2]],
-                *exact_widths[2:],
-            )
-        else:
-            kernels = _midpoint_kernels(phi[block], theta)
-            kernels = kernels * delta_ang[block, np.newaxis]
-
-        if weights is not None:
-            kernels = kernels * weights[block, np.newaxis]
+        kernels = _angular_kernels(vdf, widths, selection, block)
 
         # (numpy 2.0 with Apple Accelerate raises spurious floating-point
         # warnings in large matmul products of finite arrays, e.g. "divide
@@ -743,13 +820,8 @@ def psd_moments(
                 kernels.reshape(n_b, 10, -1).transpose(0, 2, 1),
             )
 
-    # The channels used, those of an attracted species above its potential
-    # energy (plus w_inner_electron for the inner electrons)
-    energy_correct = energy - sc_pot_2d
-    used = use_energy & (energy_correct >= flag_inner_electron * w_inner_electron)
-
     n_psd, v_psd, p_moms, h_psd = _moments(
-        angular_sums, energy_correct, delta_v, used, p_mass
+        angular_sums, _channel_weights(vdf, sc_pot, selection, p_mass)
     )
 
     # Momentum flux tensor (upper triangle, completed below)
@@ -758,8 +830,7 @@ def psd_moments(
         p_psd[:, i, j] = p_moms[:, k_]
 
     # No energy channel at these time steps (time dependent energy_range), or
-    # no data in the channels of the energy range (NaN only)
-    no_energy = ~np.any(use_energy & has_data, axis=1) | no_b
+    # no data in the channels of the energy range (NaN only), or no B
     n_psd[no_energy] = np.nan
     v_psd[no_energy] = np.nan
     p_psd[no_energy] = np.nan

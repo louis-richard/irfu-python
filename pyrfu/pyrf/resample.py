@@ -206,6 +206,18 @@ def _resample_dataarray(
     if flag_do == "average" and not sfy:
         sfy = _guess_sampling_frequency(ref_time)
 
+    # One sample (no sampling period): its value at every reference time, or,
+    # without extrapolation, at the reference time whose window holds it
+    if flag_do == "check" and len(inp_time) == 1:
+        if extrapolate:
+            out_data = np.repeat(inp.data[:1], len(ref_time), axis=0)
+            return _resampled_like(inp, out_data, ref.coords["time"])
+
+        flag_do = "average"
+
+        if not sfy:
+            sfy = _guess_sampling_frequency(ref_time)
+
     if flag_do == "check":
         if len(ref_time) > 1:
             if not sfy:
@@ -391,6 +403,10 @@ def resample(
     The per-time attributes of a distribution (xarray.Dataset) are resampled
     as the data, except the FPI quality flags (``errorflags``), bits which
     are left out.
+
+    A series of one sample, without method or average, gives its value at
+    every reference time (``extrapolate=True``), or only at the reference
+    time whose averaging window holds it (``extrapolate=False``).
 
     Examples
     --------
