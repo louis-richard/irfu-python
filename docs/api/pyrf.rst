@@ -81,6 +81,7 @@ Vector and tensor operations
    norm
    normalize
    trace
+   eig_ts
    dec_par_perp
    cart2sph
    cart2sph_ts

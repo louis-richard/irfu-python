@@ -40,6 +40,7 @@ from .e_vxb import e_vxb
 from .eb_nrf import eb_nrf
 from .ebsp import ebsp
 from .edb import edb
+from .eig_ts import eig_ts
 from .end import end
 from .estimate import estimate
 from .extend_tint import extend_tint
@@ -162,6 +163,7 @@ __all__ = [
     "eb_nrf",
     "ebsp",
     "edb",
+    "eig_ts",
     "end",
     "estimate",
     "extend_tint",

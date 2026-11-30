@@ -7034,6 +7034,91 @@ class TraceTestCase(unittest.TestCase):
         self.assertEqual(result.attrs["TENSOR_ORDER"], 0)
 
 
+class EigTsTestCase(unittest.TestCase):
+    def _tensor(self, eig_val, rot, attrs=None):
+        # Symmetric tensors R diag(eig_val) R^T, one per time
+        data = np.einsum("tij,tj,tkj->tik", rot, eig_val, rot)
+        time = generate_timeline(64.0, len(data))
+        return pyrf.ts_tensor_xyz(time, data, attrs)
+
+    def _rotations(self, n_t):
+        # Random right-handed orthonormal frames, one per time
+        rng = np.random.default_rng(0)
+        rot, _ = np.linalg.qr(rng.standard_normal((n_t, 3, 3)))
+        rot[np.linalg.det(rot) < 0, :, 2] *= -1
+        return rot
+
+    def test_eig_ts_input_type(self):
+        with self.assertRaises(TypeError):
+            pyrf.eig_ts(generate_data(100, tensor_order=2))
+
+    def test_eig_ts_input_value(self):
+        with self.assertRaises(ValueError):
+            pyrf.eig_ts(generate_ts(64.0, 100, tensor_order=1))
+
+    def test_eig_ts_output(self):
+        # Eigenvalues in decreasing order and eigenvectors (up to a sign) of
+        # tensors with known principal axes
+        rot = self._rotations(50)
+        eig_val = np.tile([5.0, 3.0, 1.0], (50, 1))
+        attrs = {"UNITS": "nPa", "COORDINATE_SYSTEM": "gse"}
+        inp = self._tensor(eig_val, rot, attrs)
+        result = pyrf.eig_ts(inp)
+
+        np.testing.assert_allclose(result[0].data, eig_val)
+        for i, v_i in enumerate(result[1:]):
+            dot = np.sum(v_i.data * rot[:, :, i], axis=1)
+            np.testing.assert_allclose(np.abs(dot), 1.0)
+
+        self.assertListEqual(list(result[0].dims), ["time", "idx"])
+        self.assertEqual(result[0].attrs["UNITS"], "nPa")
+        self.assertNotIn("UNITS", result[1].attrs)
+        self.assertEqual(result[1].attrs["COORDINATE_SYSTEM"], "gse")
+        self.assertDictEqual(inp.attrs, {**attrs, "TENSOR_ORDER": 2})
+
+    def test_eig_ts_gyrotropic(self):
+        # Gyrotropic tensor: the parallel axis is the eigenvector of the
+        # distinct eigenvalue
+        rot = self._rotations(10)
+        eig_val = np.tile([1.0, 4.0, 4.0], (10, 1))
+        result = pyrf.eig_ts(self._tensor(eig_val, rot))
+
+        np.testing.assert_allclose(result[0].data, eig_val[:, ::-1])
+        dot = np.sum(result[3].data * rot[:, :, 0], axis=1)
+        np.testing.assert_allclose(np.abs(dot), 1.0)
+
+    def test_eig_ts_single_time(self):
+        rot = self._rotations(1)
+        result = pyrf.eig_ts(self._tensor(np.array([[3.0, 2.0, 1.0]]), rot))
+
+        np.testing.assert_allclose(result[0].data, [[3.0, 2.0, 1.0]])
+        self.assertListEqual(list(result[1].shape), [1, 3])
+
+    def test_eig_ts_not_symmetric(self):
+        # The symmetric part is used, with a warning
+        inp = self._tensor(np.tile([5.0, 3.0, 1.0], (10, 1)), self._rotations(10))
+        skew = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+        inp_skew = inp + skew
+
+        with self.assertLogs("pyrfu.pyrf.eig_ts", level="WARNING"):
+            result = pyrf.eig_ts(inp_skew)
+
+        np.testing.assert_allclose(result[0].data, pyrf.eig_ts(inp)[0].data)
+
+    def test_eig_ts_nan(self):
+        # A non-finite time gives NaN, the others are computed
+        inp = self._tensor(np.tile([5.0, 3.0, 1.0], (10, 1)), self._rotations(10))
+        inp.data[3, 0, 1] = np.nan
+        inp.data[3, 1, 0] = np.nan
+        result = pyrf.eig_ts(inp)
+
+        self.assertTrue(np.all(np.isnan(result[0].data[3])))
+        self.assertTrue(np.all(np.isnan(result[1].data[3])))
+        np.testing.assert_allclose(
+            np.delete(result[0].data, 3, axis=0), np.tile([5.0, 3.0, 1.0], (9, 1))
+        )
+
+
 class OptimizeNbins1DTestCase(unittest.TestCase):
     def test_optimize_nbins_1d(self):
         result = pyrf.optimize_nbins_1d(
