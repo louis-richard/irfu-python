@@ -209,7 +209,11 @@ class UserConfigTestCase(unittest.TestCase):
         home = os.path.join(os.sep + "home", "user")
 
         def expanduser(path):
-            return path.replace("~", home, 1)
+            # A leading ~ only, as os.path.expanduser (the Windows short
+            # names of the temporary directories, e.g. RUNNER~1, have one)
+            if path == "~" or path.startswith(("~/", "~" + os.sep)):
+                return home + path[1:]
+            return path
 
         with mock.patch.object(
             _user_config.os.path, "expanduser", side_effect=expanduser

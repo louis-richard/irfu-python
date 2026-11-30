@@ -342,7 +342,11 @@ class CacheInfoTestCase(_CacheTestCase):
         home = os.path.dirname(self.dir)
 
         def expanduser(path):
-            return path.replace("~", home, 1)
+            # A leading ~ only, as os.path.expanduser (the Windows short
+            # names of the temporary directories, e.g. RUNNER~1, have one)
+            if path == "~" or path.startswith(("~/", "~" + os.sep)):
+                return home + path[1:]
+            return path
 
         with mock.patch("os.path.expanduser", side_effect=expanduser):
             with self.assertLogs("pyrfu.mms._internal.cache", "INFO") as logs:
