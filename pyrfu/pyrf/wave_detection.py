@@ -372,7 +372,9 @@ def wave_detection(
     --------
     >>> from pyrfu import mms, pyrf
 
-    >>> tint = ["2017-12-09T21:00:40", "2017-12-09T21:00:50"]
+    Whistler waves in the magnetosheath (Svenningsson et al. 2024, Fig. 3)
+
+    >>> tint = ["2023-03-20T14:55:33", "2023-03-20T14:55:43"]
     >>> b_scm = mms.get_data("b_gse_scm_brst_l2", tint, 1)
     >>> b_fgm = mms.get_data("b_gse_fgm_brst_l2", tint, 1)
     >>> packets = pyrf.wave_detection(b_scm, b_fgm, 1e-7, "whistler")
