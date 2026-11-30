@@ -9071,6 +9071,65 @@ class Sph2CartTestCase(unittest.TestCase):
         np.testing.assert_allclose(pyrf.sph2cart(*pyrf.cart2sph(*xyz)), xyz)
 
 
+class MddTestCase(unittest.TestCase):
+    @staticmethod
+    def _linear(a_mat, b_0=(5.0, -3.0, 20.0), n_t=5):
+        # Linear field B = B0 + A r (nT, r in km) at the four spacecraft:
+        # d B_j / d x_i = A_ji
+        rng = np.random.default_rng(0)
+        r_sc = 10.0 * rng.normal(size=(4, 3))
+        time = generate_timeline(1.0, n_t)
+        b_0 = np.array(b_0)
+        attrs = {"UNITS": "km", "COORDINATE_SYSTEM": "gse"}
+        r_mms = [pyrf.ts_vec_xyz(time, np.tile(r, (n_t, 1)), attrs) for r in r_sc]
+        b_mms = [
+            pyrf.ts_vec_xyz(time, np.tile(b_0 + a_mat @ r, (n_t, 1)), {"UNITS": "nT"})
+            for r in r_sc
+        ]
+        return r_mms, b_mms
+
+    def test_mdd_values(self):
+        # Symmetric gradient R diag(a) R^T: eigenvalues a^2 (decreasing),
+        # eigenvectors the columns of R (projection on x positive), D1, D2, D3
+        rng = np.random.default_rng(1)
+        rot = np.linalg.qr(rng.normal(size=(3, 3)))[0]
+        a_diag = np.array([0.5, 0.2, 0.05])
+        result = pyrf.mdd(*self._linear(rot @ np.diag(a_diag) @ rot.T))
+
+        np.testing.assert_allclose(result.eig_val.data, np.tile(a_diag**2, (5, 1)))
+        for name, col in zip(["n_max", "n_mid", "n_min"], rot.T):
+            expected = col * np.sign(col[0])
+            np.testing.assert_allclose(result[name].data, np.tile(expected, (5, 1)))
+            self.assertEqual(result[name].attrs["COORDINATE_SYSTEM"], "gse")
+
+        d_1, d_2, d_3 = (0.25 - 0.04) / 0.25, (0.04 - 0.0025) / 0.25, 0.0025 / 0.25
+        np.testing.assert_allclose(result.dim.data, np.tile([d_1, d_2, d_3], (5, 1)))
+        self.assertEqual(result.eig_val.attrs["UNITS"], "(nT/km)^2")
+
+    def test_mdd_one_dimensional(self):
+        # B varying only along n (d B_j / d x_i = u_j n_i): lambda_max = |u|^2,
+        # n_max = n with the sign of the reference, D1 = 1
+        n_vec = np.array([0.6, 0.0, -0.8])
+        u_vec = np.array([0.3, 0.4, 0.0])
+        r_mms, b_mms = self._linear(np.outer(u_vec, n_vec))
+        result = pyrf.mdd(r_mms, b_mms, ref=[0.0, 0.0, 1.0])
+
+        np.testing.assert_allclose(result.eig_val.data[:, 0], 0.25)
+        np.testing.assert_allclose(result.eig_val.data[:, 1:], 0.0, atol=1e-12)
+        np.testing.assert_allclose(
+            result.n_max.data, np.tile(-n_vec, (5, 1)), atol=1e-12
+        )
+        np.testing.assert_allclose(result.dim.data[:, 0], 1.0)
+
+    def test_mdd_no_gradient(self):
+        # No field, no gradient (exactly): the dimensionality is NaN
+        r_mms, b_mms = self._linear(np.zeros((3, 3)), b_0=(0.0, 0.0, 0.0))
+        result = pyrf.mdd(r_mms, b_mms)
+
+        np.testing.assert_allclose(result.eig_val.data, 0.0)
+        self.assertTrue(np.all(np.isnan(result.dim.data)))
+
+
 class StDiffTestCase(unittest.TestCase):
     def test_st_diff_values(self):
         # Field B0 + A (r - V t), with A symmetric of eigenvectors l, m, n

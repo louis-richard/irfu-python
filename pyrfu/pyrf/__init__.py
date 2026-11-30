@@ -66,6 +66,7 @@ from .lowpass import lowpass
 from .magnetosphere import magnetosphere
 from .match_phibe_dir import match_phibe_dir
 from .match_phibe_v import match_phibe_v
+from .mdd import mdd
 from .mean import mean
 from .mean_bins import mean_bins
 from .mean_field import mean_field
@@ -190,6 +191,7 @@ __all__ = [
     "magnetosphere",
     "match_phibe_dir",
     "match_phibe_v",
+    "mdd",
     "mean",
     "mean_bins",
     "mean_field",

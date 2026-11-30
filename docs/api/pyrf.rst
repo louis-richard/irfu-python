@@ -178,6 +178,7 @@ Multi-spacecraft methods
    jz
    c_4_v
    c_4_v_xcorr
+   mdd
    st_diff
    pid_4sc
    pid_4sc_err
