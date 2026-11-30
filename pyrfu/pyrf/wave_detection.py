@@ -39,14 +39,14 @@ _PRESETS = {
     "emic": {
         "mass": constants.proton_mass,
         "f_range": (0.25, 1.0),
-        "planarity": 0.85,
-        "dop": 0.85,
+        "planarity": None,
+        "dop": None,
         "ellipticity": None,
         "theta_k": None,
         "background": "median",
         "background_window": None,
         "threshold": 10.0,
-        "max_gap": 2.0,
+        "max_gap": 30.0,
         "min_duration": 100.0,
     },
 }
@@ -275,7 +275,8 @@ def wave_detection(
         Frequency band in units of the electron (whistler) or proton (emic)
         gyrofrequency.
     planarity, dop : float, Optional
-        Minimum planarity and degree of polarization (``pyrf.ebsp``).
+        Minimum planarity and degree of polarization (``pyrf.ebsp``; 0 for no
+        cut).
     ellipticity : float, Optional
         Minimum ellipticity, signed: positive for right-handed polarization
         about B (-1 for no cut).
@@ -307,7 +308,9 @@ def wave_detection(
           their power.
         * f_low, f_high : lowest and highest frequencies of their peaks in Hz.
         * theta_k : angle between the wave vector and B in degrees, weighted
-          by the power of the peaks.
+          by the power of the peaks where it is defined (``pyrf.ebsp``:
+          planarity of 0.5 and absolute ellipticity of 0.2 at least), NaN if
+          none.
         * amplitude : amplitude sqrt(2 P_max df) in nT, with P_max the maximum
           power of the peaks and df the frequency bin width.
         * p_max : maximum power of the peaks in nT^2/Hz.
@@ -336,10 +339,12 @@ def wave_detection(
     median finds the 10 packets of their Fig. 3, the mean, dominated by the
     strongest packet, 6); and of
     Toledo-Redondo et al. (2024) [3]_ for EMIC waves: 0.25 to 1 times the
-    proton gyrofrequency, planarity and degree of polarization above 0.85,
-    no cut in ellipticity (left-handed or linear), peaks ten times the median
+    proton gyrofrequency, no cut in polarization (they detect without it,
+    and keep planarity and degree of polarization above 0.85 for the wave
+    properties only; left-handed or linear waves), peaks ten times the median
     spectrum of the whole input, which must be much longer than the waves
-    (Bortnik et al. 2007), gaps of 2 and packets of 100 wave periods at least.
+    (Bortnik et al. 2007), gaps of 30 wave periods (about 3 minutes at
+    0.16 Hz, the skip of Bortnik et al.) and packets of 100 at least.
 
     The polarization parameters of a noise are not zero when few spectral
     matrices are averaged, and the cuts above depend on ``nav``: with about
@@ -430,8 +435,12 @@ def wave_detection(
     with np.errstate(invalid="ignore"):
         mask = (freq >= f_low * f_c[:, None]) & (freq <= f_high * f_c[:, None])
         mask &= power >= min_psd
-        mask &= res["planarity"].data >= options["planarity"]
-        mask &= res["dop"].data >= options["dop"]
+
+        if options["planarity"] is not None:
+            mask &= res["planarity"].data >= options["planarity"]
+
+        if options["dop"] is not None:
+            mask &= res["dop"].data >= options["dop"]
 
         if options["ellipticity"] is not None:
             mask &= res["ellipticity"].data >= options["ellipticity"]
@@ -461,7 +470,17 @@ def wave_detection(
     for i in range(n_packets):
         members = packets["label"] == i
         weights = peaks["p_max"][members]
-        theta_k_out[i] = np.sum(weights * theta_peak[members]) / np.sum(weights)
+
+        # The peaks with a wave vector (NaN in ebsp where it is not defined)
+        defined = np.isfinite(theta_peak[members])
+
+        if np.any(defined):
+            theta_k_out[i] = np.average(
+                theta_peak[members][defined], weights=weights[defined]
+            )
+        else:
+            theta_k_out[i] = np.nan
+
         i_max = np.flatnonzero(members)[np.argmax(weights)]
         amplitude[i] = np.sqrt(2 * peaks["p_max"][i_max] * d_f[peaks["i_peak"][i_max]])
 

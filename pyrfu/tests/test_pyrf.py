@@ -7297,6 +7297,45 @@ class WaveDetectionTestCase(unittest.TestCase):
             len(pyrf.wave_detection(b_wave, b_bgd, 10.0, "emic").packet), 0
         )
 
+    def test_wave_detection_emic_noise(self):
+        # Left-handed wave in noise of 0.4 nT (planarity ~0.87 at the wave
+        # frequency) with a dropout of 30 s (23 periods): one packet across the
+        # dropout (no polarization cut, gaps of 30 periods)
+        b_wave, b_bgd = self._series(
+            16.0, 2400.0, 100.0, (0.76, 1.0, -1, 600.0, 1200.0), 0.4
+        )
+        t_0 = b_wave.time.data[0]
+        dropout = np.abs(_seconds(b_wave.time.data, t_0) - 900.0) < 15.0
+        rng = np.random.default_rng(1)
+        b_wave.data[dropout] = 0.4 * rng.standard_normal((np.sum(dropout), 3))
+        result = pyrf.wave_detection(b_wave, b_bgd, 5e-3, "emic")
+
+        self.assertEqual(len(result.packet), 1)
+        self.assertLess(_seconds(result.t_start.data[0], t_0), 885.0)
+        self.assertGreater(_seconds(result.t_end.data[0], t_0), 915.0)
+        self.assertNotIn("planarity", result.attrs)
+
+    def test_wave_detection_theta_k(self):
+        # Circular wave from 600 to 900 s, linear (no wave vector, ebsp) from
+        # 900 to 1200 s: theta_k of the circular part from its peaks where it
+        # is defined; NaN for a linear wave
+        b_wave, b_bgd = self._series(
+            16.0, 2400.0, 100.0, (0.76, 1.0, -1, 600.0, 1200.0), 0.01
+        )
+        b_linear, _ = self._series(
+            16.0, 2400.0, 100.0, (0.76, 1.0, 0, 600.0, 1200.0), 0.01
+        )
+        linear = _seconds(b_wave.time.data, b_wave.time.data[0]) >= 900.0
+        b_wave.data[linear] = b_linear.data[linear]
+        options = {"planarity": 0, "dop": 0, "max_gap": 30}
+        result = pyrf.wave_detection(b_wave, b_bgd, 5e-3, "emic", **options)
+
+        self.assertLess(result.theta_k.data[0], 5.0)
+
+        result = pyrf.wave_detection(b_linear, b_bgd, 5e-3, "emic")
+        self.assertEqual(len(result.packet), 1)
+        self.assertTrue(np.isnan(result.theta_k.data[0]))
+
     def test_wave_detection_errors(self):
         b_wave, b_bgd = self._series(16.0, 100.0, 100.0, (0.76, 1.0, -1, 0, 0), 0.01)
 

@@ -481,7 +481,9 @@ def ebsp(
 
     * k_tp: the wave normal, the singular vector of w3, with its sign chosen
       so that k_z >= 0 (polar angle theta between 0 and 90 deg, azimuth phi),
-      in the frame of the spectra (field-aligned with ``fac``, z along B).
+      in the frame of the spectra (field-aligned with ``fac``, z along B);
+      NaN where it is not defined, planarity below 0.5 or absolute
+      ellipticity below 0.2.
     * planarity: 1 - sqrt(w3 / w1), 1 for a polarization in a plane.
     * ellipticity: w2 / w1, the ratio of the axes of the polarization
       ellipse, positive for a rotation from x to y about z (right-handed
