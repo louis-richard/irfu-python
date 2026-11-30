@@ -53,6 +53,7 @@ from .feeps_split_integral_ch import feeps_split_integral_ch
 from .fft_bandpass import fft_bandpass
 from .fk_power_spectrum import fk_power_spectrum
 from .fk_power_spectrum_4sc import fk_power_spectrum_4sc
+from .fk_power_spectrum_e80 import fk_power_spectrum_e80
 from .get_data import get_data
 from .get_dist import get_dist
 from .get_eis_allt import get_eis_allt
@@ -179,6 +180,7 @@ __all__ = [
     "fft_bandpass",
     "fk_power_spectrum",
     "fk_power_spectrum_4sc",
+    "fk_power_spectrum_e80",
     "get_data",
     "get_dist",
     "get_eis_allt",

@@ -8192,6 +8192,83 @@ class FkPowerSpectrumTestCase(unittest.TestCase):
             out, [[1.0, 2.0], [4.0, 0.0], [0.0, 8.0], [80.0, 128.0]]
         )
 
+    def _k_e80(self, k_x, k_y):
+        # Wave vector with components k_x along x (from probe 3 to probe 1) and
+        # k_y along y (from probe 4 to probe 1) at 1.25 s, with the spin phase
+        # -22.5 deg at 0 s: x at 345 deg and y at 75 deg
+        e_x = [np.cos(np.deg2rad(345.0)), np.sin(np.deg2rad(345.0)), 0.0]
+        e_y = [np.cos(np.deg2rad(75.0)), np.sin(np.deg2rad(75.0)), 0.0]
+        return k_x * np.array(e_x) + k_y * np.array(e_y)
+
+    def test_fk_power_spectrum_e80(self):
+        # Peaks at the wave numbers and the frequency of the wave, the sign of
+        # k_x and k_y as their directions
+        for sign in [1.0, -1.0]:
+            k_vec = self._k_e80(0.02 * sign, -0.012 * sign)
+            v6, _, _ = self._inputs(k_vec, 300.0, [0.0, 0.0, 20.0], -22.5)
+            power_x, power_y = mms.fk_power_spectrum_e80(v6, self._tint(1.2, 1.3))
+
+            for power, k_0 in [(power_x, 0.02 * sign), (power_y, -0.012 * sign)]:
+                f_peak, k_peak, d_k = self._peak(power)
+
+                self.assertLessEqual(k_peak, k_0)
+                self.assertLess(k_0, k_peak + d_k)
+                self.assertLess(abs(f_peak / 300.0 - 1.0), 0.1)
+
+        # Wave numbers +-pi / d, d = 120 m / sqrt(2), frequencies from
+        # ceil(1 / 0.1 s) to 4000 Hz
+        d_diag = 120.0 / np.sqrt(2)
+        self.assertEqual(power_x.dims, ("f", "k"))
+        self.assertEqual(power_x.k.size, 101)
+        self.assertAlmostEqual(power_x.k.data[0], -np.pi / d_diag)
+        self.assertAlmostEqual(power_x.f.data[0], 10.0)
+        self.assertAlmostEqual(power_x.f.data[-1], 4000.0)
+        self.assertEqual(power_x.f.size, 100)
+        self.assertEqual(power_x.attrs["UNITS"], "(mV/m)^2/Hz")
+        self.assertEqual(power_x.k.attrs["UNITS"], "1/m")
+
+    def test_fk_power_spectrum_e80_power(self):
+        # The sum over k is the mean wavelet power of the fields of the two
+        # opposite sides over tint
+        v6, _, _ = self._inputs(self._k_e80(0.01, 0.02), 300.0, [0, 0, 20], -22.5)
+        tint = self._tint(1.2, 1.3)
+        power_x, power_y = mms.fk_power_spectrum_e80(v6, tint, n_f=20)
+
+        fields = pyrf.time_clip(mms.probe_fields(v6), pyrf.extend_tint(tint, [-1, 1]))
+        options = {"f": [10.0, 4000.0], "n_freqs": 20, "cut_edge": False}
+        wav = pyrf.time_clip(pyrf.wavelet(fields.e_diag, **options), tint)
+        wav = wav.mean("time")
+
+        np.testing.assert_allclose(
+            power_x.sum("k").data, (wav["14"] + wav["23"]).data / 2
+        )
+        np.testing.assert_allclose(
+            power_y.sum("k").data, (wav["13"] + wav["24"]).data / 2
+        )
+
+    def test_fk_power_spectrum_e80_k_along_x(self):
+        # A wave with k along x is not seen by E14 and E32 (perpendicular to
+        # it) and is at k_y = 0 in power_y; the boom shortening gives d =
+        # 96 m / sqrt(2)
+        v6, _, _ = self._inputs(self._k_e80(0.02, 0.0), 300.0, [0, 0, 20], -22.5)
+        tint = self._tint(1.2, 1.3)
+        power_x, power_y = mms.fk_power_spectrum_e80(
+            v6, tint, n_k=51, f=[100.0, 1000.0], boom_shortening=True
+        )
+        _, k_peak, d_k = self._peak(power_y)
+
+        self.assertLess(power_x.sum().data, 1e-3 * power_y.sum().data)
+        self.assertLessEqual(k_peak, 0.0)
+        self.assertLess(0.0, k_peak + d_k)
+        self.assertAlmostEqual(power_y.k.data[0], -np.pi / (96.0 / np.sqrt(2)))
+        self.assertAlmostEqual(power_y.f.data[0], 100.0)
+
+    def test_fk_power_spectrum_e80_errors(self):
+        v6, _, _ = self._inputs(np.zeros(3), 200.0, [0.0, 0.0, 20.0])
+
+        with self.assertRaisesRegex(ValueError, "no sample"):
+            mms.fk_power_spectrum_e80(v6, self._tint(5.0, 6.0))
+
     def test_fk_power_spectrum_errors(self):
         v6, b_xyz, z_phase = self._inputs(np.zeros(3), 200.0, [0.0, 0.0, 20.0])
         tint = self._tint(1.0, 1.5)
