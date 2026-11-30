@@ -9159,6 +9159,33 @@ class StDiffTestCase(unittest.TestCase):
             )
             self.assertEqual(v_str.attrs["COORDINATE_SYSTEM"], "lmn")
 
+    def test_st_diff_frame_per_time(self):
+        # Frame at each time (time, 3, 3): the velocity along its columns at
+        # each time, here the frame of the structure with its columns permuted
+        # and of opposite signs from one time to the next
+        rng = np.random.default_rng(0)
+        lmn = np.linalg.qr(rng.normal(size=(3, 3)))[0]
+        lmn[:, 2] = np.cross(lmn[:, 0], lmn[:, 1])
+        v_xyz = np.array([100.0, -50.0, 20.0])
+        r_sc = 10.0 * rng.normal(size=(4, 3))
+        time = generate_timeline(1.0, 10)
+        t_s = np.arange(10.0)
+        a_mat = lmn @ np.diag([0.3, 0.1, 0.5]) @ lmn.T
+        r_mms = [pyrf.ts_vec_xyz(time, np.tile(r, (10, 1))) for r in r_sc]
+        b_mms = [
+            pyrf.ts_vec_xyz(time, (r - t_s[:, None] * v_xyz) @ a_mat.T) for r in r_sc
+        ]
+        frames = np.stack(
+            [lmn[:, np.roll([0, 1, 2], i)] * (-1) ** i for i in range(10)]
+        )
+
+        v_str = pyrf.st_diff(r_mms, b_mms, frames)
+
+        np.testing.assert_allclose(v_str.data, np.einsum("tik,i->tk", frames, v_xyz))
+
+        with self.assertRaisesRegex(ValueError, "lmn must be"):
+            pyrf.st_diff(r_mms, b_mms, frames[:5])
+
 
 class StartTestCase(unittest.TestCase):
     def test_start_input_type(self):

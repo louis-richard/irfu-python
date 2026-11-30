@@ -41,16 +41,24 @@ def st_diff(r_mms, b_mms, lmn):
         Background magnetic field.
     lmn : ndarray
         Structure coordinates system: the l, m and n unit vectors as the
-        columns, e.g., the eigenvectors of the average of grad_b^T grad_b
-        (MDD), with grad_b = c_4_grad(r_mms, b_mms).data at [time, j, i] =
-        d B_j / d x_i.
+        columns, constant (3, 3) or at each time of the field (time, 3, 3),
+        e.g., the MDD eigenvectors of ``pyrf.mdd`` at each time (Shi et al.
+        2006), ``np.stack([res.n_min, res.n_mid, res.n_max], axis=-1)`` (n the
+        normal).
 
     Returns
     -------
     v_str : xarray.DataArray
         Velocity of the structure along l, m and n (``COORDINATE_SYSTEM``
         "lmn"), in the unit of the positions per second (km/s for MMS).
-        Meaningless (large or NaN) along a direction without gradient.
+        Meaningless (large or NaN) along a direction without gradient: it is
+        meaningful along n_max for a one-dimensional structure, along n_max
+        and n_mid for a two-dimensional one (``pyrf.mdd``).
+
+    Raises
+    ------
+    ValueError
+        If lmn is not (3, 3) or (time, 3, 3) on the times of the field.
 
     References
     ----------
@@ -77,19 +85,19 @@ def st_diff(r_mms, b_mms, lmn):
     # tetrahedron
     db_dt = gradient(b_xyz)
 
-    # Transform gradient to LMN frame
-    l_grad_b = np.matmul(grad_b.data, lmn[:, 0])
-    m_grad_b = np.matmul(grad_b.data, lmn[:, 1])
-    n_grad_b = np.matmul(grad_b.data, lmn[:, 2])
+    # The frame at each time (time, 3, 3), its vectors as the columns
+    lmn = np.asarray(lmn, dtype=np.float64)
 
-    # Compute velocity of the structure using MDD
-    v_str = np.zeros(db_dt.shape)
-    v_str[:, 0] = np.sum(db_dt * l_grad_b, axis=1)
-    v_str[:, 0] /= np.linalg.norm(l_grad_b, axis=1) ** 2
-    v_str[:, 1] = np.sum(db_dt * m_grad_b, axis=1)
-    v_str[:, 1] /= np.linalg.norm(m_grad_b, axis=1) ** 2
-    v_str[:, 2] = np.sum(db_dt * n_grad_b, axis=1)
-    v_str[:, 2] /= np.linalg.norm(n_grad_b, axis=1) ** 2
+    if lmn.shape == (3, 3):
+        lmn = np.broadcast_to(lmn, (len(db_dt), 3, 3))
+    elif lmn.shape != (len(db_dt), 3, 3):
+        raise ValueError("lmn must be (3, 3) or (time, 3, 3) on the times of B")
+
+    # Derivatives of B along l, m and n, d B_j / d k at [time, j, k], and the
+    # velocity along each
+    k_grad_b = np.matmul(grad_b.data, lmn)
+    v_str = np.sum(db_dt.data[:, :, None] * k_grad_b, axis=1)
+    v_str /= np.linalg.norm(k_grad_b, axis=1) ** 2
 
     # To time series, in the LMN coordinates system
     v_str_xyz = ts_vec_xyz(b_xyz.time.data, -v_str, {"COORDINATE_SYSTEM": "lmn"})
