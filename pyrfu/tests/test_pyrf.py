@@ -32,6 +32,7 @@ from matplotlib.backend_bases import MouseEvent
 from scipy import constants, interpolate, signal
 
 from pyrfu._core.units import _attrs, _check_units, _power, _product, _ratio, _units
+from pyrfu.pyrf.wave_detection import _spectral_peaks
 
 # Local imports
 from .. import pyrf
@@ -7117,6 +7118,44 @@ class EigTsTestCase(unittest.TestCase):
         np.testing.assert_allclose(
             np.delete(result[0].data, 3, axis=0), np.tile([5.0, 3.0, 1.0], (9, 1))
         )
+
+
+class WaveDetectionPeaksTestCase(unittest.TestCase):
+    # Spectral peaks of pyrfu/pyrf/wave_detection.py (Bortnik et al. 2007)
+    def test_spectral_peaks(self):
+        # Several runs per time, at the edges of the band, the threshold
+        # inclusive (2 x 1 = 2 is in), in the order of time and frequency
+        power = np.array(
+            [
+                [3.0, 5.0, 1.0, 1.0, 2.0, 4.0],
+                [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+                [1.0, 2.0, 7.0, 2.0, 1.9, 1.0],
+            ]
+        )
+        result = _spectral_peaks(power, np.ones(6), 2.0)
+
+        np.testing.assert_array_equal(result["i_t"], [0, 0, 2])
+        np.testing.assert_array_equal(result["i_low"], [0, 4, 1])
+        np.testing.assert_array_equal(result["i_high"], [1, 5, 3])
+        np.testing.assert_array_equal(result["i_peak"], [1, 5, 2])
+        np.testing.assert_array_equal(result["p_max"], [5.0, 4.0, 7.0])
+
+    def test_spectral_peaks_background(self):
+        # Background per time and frequency; NaN power (masked) and NaN
+        # background split or remove runs
+        power = np.array([[4.0, 4.0, np.nan, 4.0], [4.0, 4.0, 4.0, 4.0]])
+        background = np.array([[1.0, 1.0, 1.0, 1.0], [1.0, 3.0, np.nan, 1.0]])
+        result = _spectral_peaks(power, background, 2.0)
+
+        np.testing.assert_array_equal(result["i_t"], [0, 0, 1, 1])
+        np.testing.assert_array_equal(result["i_low"], [0, 3, 0, 3])
+        np.testing.assert_array_equal(result["i_high"], [1, 3, 0, 3])
+
+    def test_spectral_peaks_none(self):
+        result = _spectral_peaks(np.ones((3, 4)), np.ones(4), 2.0)
+
+        for key in ["i_t", "i_low", "i_high", "i_peak", "p_max"]:
+            self.assertEqual(len(result[key]), 0)
 
 
 class OptimizeNbins1DTestCase(unittest.TestCase):
