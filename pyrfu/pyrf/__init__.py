@@ -117,6 +117,7 @@ from .ttns2datetime64 import ttns2datetime64
 from .unix2datetime64 import unix2datetime64
 from .vht import vht
 from .walen import walen
+from .wave_detection import wave_detection
 from .wave_fft import wave_fft
 from .wavelet import wavelet
 from .wavepolarize_means import wavepolarize_means
@@ -241,6 +242,7 @@ __all__ = [
     "unix2datetime64",
     "vht",
     "walen",
+    "wave_detection",
     "wave_fft",
     "wavelet",
     "wavepolarize_means",

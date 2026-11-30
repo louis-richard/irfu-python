@@ -31,6 +31,7 @@ from matplotlib import dates
 from matplotlib.backend_bases import MouseEvent
 from scipy import constants, interpolate, signal
 
+from pyrfu._core.time import _seconds
 from pyrfu._core.units import _attrs, _check_units, _power, _product, _ratio, _units
 from pyrfu.pyrf.wave_detection import _group_peaks, _spectral_peaks
 
@@ -7205,6 +7206,109 @@ class WaveDetectionPeaksTestCase(unittest.TestCase):
 
         for key in ["t_start", "t_end", "f", "f_low", "f_high", "p_max", "label"]:
             self.assertEqual(len(result[key]), 0)
+
+    def test_group_peaks_consecutive(self):
+        # Peaks of consecutive spectra continue a packet even when the spectra
+        # are sampled slower than max_gap wave periods (0.1 s >> 2 / 100 Hz)
+        peaks = {
+            "i_t": np.arange(10),
+            "i_low": np.zeros(10, dtype=int),
+            "i_high": np.zeros(10, dtype=int),
+            "i_peak": np.zeros(10, dtype=int),
+            "p_max": np.ones(10),
+        }
+        result = _group_peaks(peaks, np.arange(10) / 10.0, [100.0], 2, 8)
+
+        np.testing.assert_allclose(result["t_end"] - result["t_start"], [0.9])
+
+
+class WaveDetectionTestCase(unittest.TestCase):
+    @staticmethod
+    def _series(f_s, duration, b_0, wave, noise):
+        # Background field b_0 (nT) along z and fluctuations: noise (nT) and a
+        # circularly polarized wave (frequency, amplitude, sense of rotation
+        # about z, start, end) with a Hann envelope
+        n_t = int(duration * f_s)
+        time = generate_timeline(f_s, n_t)
+        t_s = np.arange(n_t) / f_s
+        f_0, amp, sense, t_0, t_1 = wave
+        envelope = np.where(
+            (t_s >= t_0) & (t_s < t_1), np.sin(np.pi * (t_s - t_0) / (t_1 - t_0)), 0.0
+        )
+        delta_b = noise * np.random.default_rng(0).standard_normal((n_t, 3))
+        delta_b[:, 0] += amp * envelope * np.cos(2 * np.pi * f_0 * t_s)
+        delta_b[:, 1] += sense * amp * envelope * np.sin(2 * np.pi * f_0 * t_s)
+        b_wave = pyrf.ts_vec_xyz(time, delta_b, {"UNITS": "nT"})
+        b_bgd = pyrf.ts_vec_xyz(
+            time, np.tile([0.0, 0.0, b_0], (n_t, 1)), {"UNITS": "nT"}
+        )
+        return b_wave, b_bgd
+
+    def test_wave_detection_whistler(self):
+        # Right-handed wave at 0.2 fce (B = 10 nT, fce = 280 Hz) from 1 to 3 s:
+        # one packet at its frequency (within a frequency bin), along B, where
+        # the power exceeds twice the mean of the 4 s (sin^2 >= 0.5 of the
+        # envelope, 1.5 to 2.5 s)
+        b_wave, b_bgd = self._series(2048.0, 4.0, 10.0, (56.0, 0.1, 1, 1.0, 3.0), 1e-3)
+        result = pyrf.wave_detection(b_wave, b_bgd, 1e-7)
+        t_0 = b_wave.time.data[0]
+
+        self.assertEqual(len(result.packet), 1)
+        self.assertLess(abs(result.f.data[0] / 56.0 - 1), 0.2)
+        self.assertLess(result.f_low.data[0], 56.0)
+        self.assertGreater(result.f_high.data[0], 56.0)
+        self.assertLess(result.theta_k.data[0], 5.0)
+        self.assertLess(abs(result.amplitude.data[0] / 0.1 - 1), 0.3)
+        self.assertLess(abs(_seconds(result.t_start.data[0], t_0) - 1.5), 0.1)
+        self.assertLess(abs(_seconds(result.t_end.data[0], t_0) - 2.5), 0.1)
+        self.assertEqual(result.mask.dims, ("time", "frequency"))
+        self.assertEqual(result.power.attrs["UNITS"], "nT^2/Hz")
+        self.assertEqual(result.attrs["threshold"], 2.0)
+
+    def test_wave_detection_polarization(self):
+        # Left-handed: not a whistler, unless the ellipticity cut is removed
+        # (along B: within 30 deg); the background of the whole input instead
+        # of 10 s windows
+        b_wave, b_bgd = self._series(2048.0, 4.0, 10.0, (56.0, 0.1, -1, 1.0, 3.0), 1e-3)
+
+        self.assertEqual(len(pyrf.wave_detection(b_wave, b_bgd, 1e-7).packet), 0)
+
+        result = pyrf.wave_detection(
+            b_wave, b_bgd, 1e-7, ellipticity=-1, theta_k=30, background_window=np.inf
+        )
+        self.assertEqual(len(result.packet), 1)
+        self.assertEqual(result.attrs["background_window"], np.inf)
+
+    def test_wave_detection_emic(self):
+        # Left-handed wave at 0.5 fcp (B = 100 nT, fcp = 1.52 Hz) from 600 to
+        # 1200 s of 2400 s sampled at 16 Hz; none above a noise level of
+        # 10 nT^2/Hz
+        b_wave, b_bgd = self._series(
+            16.0, 2400.0, 100.0, (0.76, 1.0, -1, 600.0, 1200.0), 0.01
+        )
+        result = pyrf.wave_detection(b_wave, b_bgd, 5e-3, "emic")
+        t_0 = b_wave.time.data[0]
+
+        self.assertEqual(len(result.packet), 1)
+        self.assertLess(abs(result.f.data[0] / 0.76 - 1), 0.2)
+        self.assertTrue(600.0 <= _seconds(result.t_start.data[0], t_0) < 700.0)
+        self.assertTrue(1100.0 < _seconds(result.t_end.data[0], t_0) <= 1200.0)
+        self.assertEqual(
+            len(pyrf.wave_detection(b_wave, b_bgd, 10.0, "emic").packet), 0
+        )
+
+    def test_wave_detection_errors(self):
+        b_wave, b_bgd = self._series(16.0, 100.0, 100.0, (0.76, 1.0, -1, 0, 0), 0.01)
+
+        with self.assertRaisesRegex(ValueError, "wave must be"):
+            pyrf.wave_detection(b_wave, b_bgd, 1e-7, "chorus")
+
+        with self.assertRaisesRegex(ValueError, "background must be"):
+            pyrf.wave_detection(b_wave, b_bgd, 1e-7, "emic", background="max")
+
+        # The whistler band (from 0.05 fce = 140 Hz) above 8 Hz
+        with self.assertRaisesRegex(ValueError, "Nyquist"):
+            pyrf.wave_detection(b_wave, b_bgd, 1e-7, "whistler")
 
 
 class OptimizeNbins1DTestCase(unittest.TestCase):
