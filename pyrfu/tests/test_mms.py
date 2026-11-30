@@ -8178,6 +8178,20 @@ class FkPowerSpectrumTestCase(unittest.TestCase):
         self.assertLessEqual(k_peak, k_vec[2])
         self.assertLess(k_vec[2], k_peak + d_k)
 
+    def test_fk_power_spectrum_k_bins(self):
+        # Power summed in n_k bins of [-k_max, k_max] given by their left edges,
+        # the last closed on its right, values outside in the first or last
+        # bin, non-finite wave numbers left out
+        k_bins = importlib.import_module("pyrfu.mms._internal.fk")._k_bins
+        k_val = np.array([[-2.0, -1.0], [-0.5, 0.0], [1.0, np.nan], [0.99, 3.0]])
+        power = np.array([[1.0, 2.0], [4.0, 8.0], [16.0, 32.0], [64.0, 128.0]])
+        k_vec, out = k_bins(k_val, power, 1.0, 4)
+
+        np.testing.assert_array_equal(k_vec, [-1.0, -0.5, 0.0, 0.5])
+        np.testing.assert_array_equal(
+            out, [[1.0, 2.0], [4.0, 0.0], [0.0, 8.0], [80.0, 128.0]]
+        )
+
     def test_fk_power_spectrum_errors(self):
         v6, b_xyz, z_phase = self._inputs(np.zeros(3), 200.0, [0.0, 0.0, 20.0])
         tint = self._tint(1.0, 1.5)

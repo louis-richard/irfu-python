@@ -17,6 +17,7 @@ from ..pyrf.resample import resample
 from ..pyrf.time_clip import time_clip
 from ..pyrf.ts_scalar import ts_scalar
 from ..pyrf.wavelet import wavelet
+from ._internal.fk import _k_bins
 from .probe_fields import probe_fields
 
 # Separation along the boom of the two single-probe fields of a pair (m):
@@ -248,15 +249,7 @@ def fk_power_spectrum(
     # Wave number of each window and frequency, and the power binned in wave
     # number (left edges of the bins, the last one closed on its right)
     k_val = np.arctan2(cross.imag, cross.real) / r_cos[:, None]
-    k_min = -np.pi / np.min(r_cos)
-    k_max = np.pi / np.min(r_cos)
-    d_k = (k_max - k_min) / n_k
-    k_vec = k_min + np.arange(n_k) * d_k
-    finite = np.isfinite(k_val)
-    i_k = np.floor((k_val[finite] - k_min) / d_k).astype(np.int64)
-    i_f = np.broadcast_to(np.arange(len(freq)), k_val.shape)[finite]
-    f_k_power = np.zeros((n_k, len(freq)))
-    np.add.at(f_k_power, (np.clip(i_k, 0, n_k - 1), i_f), power_av[finite])
+    k_vec, f_k_power = _k_bins(k_val, power_av, np.pi / np.min(r_cos), n_k)
 
     # Normalised to the maximum, NaN without power, floor at 1e-3
     f_k_power[f_k_power == 0] = np.nan
