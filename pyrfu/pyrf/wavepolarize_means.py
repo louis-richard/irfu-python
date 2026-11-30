@@ -123,6 +123,11 @@ def wavepolarize_means(
         Spectrogram of the helicity (from 0 to 1, \|Im\| / \|Re\| of the
         eigenvectors, as irfu-matlab and IDL).
 
+    See Also
+    --------
+    pyrfu.pyrf.ebsp : Polarization from wavelet spectra by the SVD method of
+        Santolík et al. (2003), with ``polarization=True``.
+
     Notes
     -----
     Port of irf_wavepolarize_means.m (H. Fu), with the following differences:
