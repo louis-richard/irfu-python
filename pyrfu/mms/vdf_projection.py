@@ -20,8 +20,8 @@ from pyrfu.mms._internal.vdf_bins import (
     _charge,
     _charge_sign,
     _energy_edges,
+    _energy_to_speed,
     _mass,
-    _speed,
 )
 from pyrfu.mms.psd_rebin import psd_rebin
 from pyrfu.mms.vdf_convert import _PSD
@@ -513,7 +513,7 @@ def vdf_projection(
     # Speeds of the energy edges after correction for the spacecraft potential
     # (0 below it, rather than NaN which breaks pcolormesh), in km/s
     energy_corr = np.clip(energy_edges - v_sc, 0.0, None)
-    speed_table = _speed(energy_corr, mass) * 1e-3
+    speed_table = _energy_to_speed(energy_corr, mass) * 1e-3
 
     r_en = speed_table
     v_x = np.matmul(

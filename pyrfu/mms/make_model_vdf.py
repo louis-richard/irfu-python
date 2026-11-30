@@ -7,7 +7,7 @@ from scipy import constants
 
 # Local imports
 from pyrfu.mms._internal.psd_units import _attrs, _is_relativistic
-from pyrfu.mms._internal.vdf_bins import _charge, _mass, _speed
+from pyrfu.mms._internal.vdf_bins import _charge, _energy_to_speed, _mass
 
 from ..pyrf.dec_par_perp import dec_par_perp
 from ..pyrf.norm import norm
@@ -189,7 +189,7 @@ def make_model_vdf(
     energy = vdf.energy.data.astype(np.float64) + charge * sc_pot.data[:, None]
     below = energy < 0
     # Relativistic speeds
-    speed = _speed(np.clip(energy, 0.0, None), p_mass)[..., None, None]
+    speed = _energy_to_speed(np.clip(energy, 0.0, None), p_mass)[..., None, None]
 
     # Bi-Maxwellian distribution function
     def _col(x):

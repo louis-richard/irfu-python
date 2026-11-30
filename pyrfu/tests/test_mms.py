@@ -5216,6 +5216,29 @@ class PsdMomentsTestCase(unittest.TestCase):
         np.testing.assert_allclose(upper[:, :-1], middle)
         np.testing.assert_allclose(lower[:, 1:], middle)
 
+    def test_energy_to_speed_round_trip(self):
+        # Relativistic speed of a kinetic energy and back, from 1 meV to 1 GeV
+        # (beta from 2e-7 to 1 for electrons); 0 eV is at rest; at 1 eV the
+        # non-relativistic speed sqrt(2 E / m)
+        vdf_bins = sys.modules["pyrfu.mms._internal.vdf_bins"]
+        energy = np.logspace(-3, 9, 49)
+
+        for mass in [constants.electron_mass, constants.proton_mass]:
+            speed = vdf_bins._energy_to_speed(energy, mass)
+
+            self.assertTrue(np.all(np.diff(speed) > 0))
+            self.assertTrue(np.all(speed < constants.c))
+            np.testing.assert_allclose(
+                vdf_bins._speed_to_energy(speed, mass), energy, rtol=1e-9
+            )
+
+        self.assertEqual(vdf_bins._energy_to_speed(0.0, constants.electron_mass), 0.0)
+        np.testing.assert_allclose(
+            vdf_bins._energy_to_speed(1.0, constants.proton_mass),
+            np.sqrt(2 * constants.elementary_charge / constants.proton_mass),
+            rtol=1e-9,
+        )
+
     @staticmethod
     def _drifting_maxwellian(n, t_ev, v_kms, n_t=2, energy1=None):
         # Isotropic proton Maxwellian on an FPI-like burst skymap (32
@@ -11452,7 +11475,7 @@ class ReduceTestCase(unittest.TestCase):
             sc_pot = pyrf.ts_scalar(vdf.time.data, np.full(3, 10.0))
             result = mms.reduce(vdf, np.eye(3), sc_pot=sc_pot, n_mc=5, verbose=False)
 
-            expected = reduce_module._speed(e_top, mass(vdf)) / 1e3
+            expected = reduce_module._energy_to_speed(e_top, mass(vdf)) / 1e3
             self.assertAlmostEqual(float(np.max(np.abs(result.vx.data))), expected)
 
         # The ions are repelled: all their channels are ambient ions, kept

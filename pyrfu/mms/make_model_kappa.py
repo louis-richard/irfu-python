@@ -7,7 +7,7 @@ from scipy import constants, special
 
 # Local imports
 from pyrfu.mms._internal.psd_units import _attrs, _is_relativistic
-from pyrfu.mms._internal.vdf_bins import _charge, _mass, _speed
+from pyrfu.mms._internal.vdf_bins import _charge, _energy_to_speed, _mass
 
 from ..pyrf.resample import resample
 from .vdf_convert import _in_convention
@@ -91,7 +91,7 @@ def make_model_kappa(vdf, n_s, v_xyz_s, t_s, kappa: float = 7.0, sc_pot=None):
 
     below = energy < 0
     # Relativistic speeds
-    speed = _speed(np.clip(energy, 0.0, None), mass)
+    speed = _energy_to_speed(np.clip(energy, 0.0, None), mass)
     speed = speed[..., None, None]
 
     # Particle velocity directions (minus the look directions), each time

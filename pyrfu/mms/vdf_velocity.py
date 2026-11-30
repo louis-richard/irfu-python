@@ -7,10 +7,10 @@ import xarray as xr
 
 # Local imports
 from pyrfu.mms._internal.vdf_bins import (
+    _energy_to_speed,
     _kinetic_energy,
     _mass,
     _sc_pot,
-    _speed,
 )
 from pyrfu.pyrf.resample import resample
 
@@ -92,7 +92,7 @@ def vdf_velocity(vdf, sc_pot=None, rotation=None):
         np.asarray(vdf.energy.data, dtype=np.float64), vdf.data.shape[:2]
     )
     energy = _kinetic_energy(vdf, energy, _sc_pot(vdf, sc_pot))
-    speed = _speed(energy, _mass(vdf)) / 1e3
+    speed = _energy_to_speed(energy, _mass(vdf)) / 1e3
 
     phi = np.deg2rad(np.broadcast_to(vdf.phi.data, (n_t, vdf.data.shape[2])))
     theta = np.deg2rad(np.asarray(vdf.theta.data, dtype=np.float64))

@@ -11,7 +11,12 @@ import xarray as xr
 
 # Local imports
 from pyrfu.mms._internal.psd_units import _factor, _is_relativistic, _mass_ratio
-from pyrfu.mms._internal.vdf_bins import _charge, _check_time_attrs, _mass, _speed
+from pyrfu.mms._internal.vdf_bins import (
+    _charge,
+    _check_time_attrs,
+    _energy_to_speed,
+    _mass,
+)
 from pyrfu.mms.vdf_convert import vdf_convert
 from pyrfu.pyrf.datetime642iso8601 import datetime642iso8601
 from pyrfu.pyrf.int_sph_dist import _speed_bin_edges, int_sph_dist
@@ -359,10 +364,10 @@ def reduce(
     if "delta_energy_plus" in vdf.attrs:
         e_max = vdf_energy.data[0, -1]
         e_max += time_clip(_energy_widths(vdf, "delta_energy_plus"), tint).data[0, -1]
-        v_max = _speed(e_max, m_p)  # m/s
+        v_max = _energy_to_speed(e_max, m_p)  # m/s
     else:
         energy = vdf_energy.data[0, :].astype(np.float64)
-        v_max = _speed_bin_edges(_speed(energy, m_p))[-1]  # m/s
+        v_max = _speed_bin_edges(_energy_to_speed(energy, m_p))[-1]  # m/s
 
     # initiate projected f
     if velocity_grid is not None:
@@ -421,7 +426,7 @@ def reduce(
         energy[energy < 0] = 0.0
 
         # Convert energy to velocity (relativistically correct)
-        velocity = _speed(energy, m_p)  # m/s
+        velocity = _energy_to_speed(energy, m_p)  # m/s
 
         # Speed widths of the instrument bins from the energy bounds of the
         # channels (corrected for the spacecraft potential)
@@ -431,8 +436,8 @@ def reduce(
             e_low = np.clip(e_low.astype(np.float64) + q_sc_pot[i_t], 0.0, None)
             e_upp = np.clip(e_upp.astype(np.float64) + q_sc_pot[i_t], 0.0, None)
             speed_widths = {
-                "d_v_m": velocity - _speed(e_low, m_p),
-                "d_v_p": _speed(e_upp, m_p) - velocity,
+                "d_v_m": velocity - _energy_to_speed(e_low, m_p),
+                "d_v_p": _energy_to_speed(e_upp, m_p) - velocity,
             }
         else:
             speed_widths = {}

@@ -14,9 +14,9 @@ from pyrfu.mms._internal.psd_units import (
 )
 from pyrfu.mms._internal.vdf_bins import (
     _band_solid_angles,
+    _energy_to_speed,
     _mass,
     _phi_edges,
-    _speed,
     _speed_edges,
     _theta_edges,
 )
@@ -48,7 +48,7 @@ def _omni_frame(vdf, v_frame, energy, n_mc, random_state, sc_pot):
         energy = np.asarray(energy, dtype=np.float64)
 
     energy_t = np.broadcast_to(energy, (n_t, energy.shape[-1]))
-    speed = _speed(energy_t, mass)
+    speed = _energy_to_speed(energy_t, mass)
 
     # Points uniform on the unit sphere (Archimedes: z and phi uniform)
     rng = np.random.default_rng(random_state)
