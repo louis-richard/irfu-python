@@ -473,6 +473,26 @@ def ebsp(
 
     Notes
     -----
+    The polarization parameters follow the SVD method of Santolík et al.
+    (2003) [7]_ for the magnetic field. The spectral matrix S = 2 pi W W^H / f
+    of its wavelet coefficients W is averaged over ``nav`` wave periods, and
+    the real matrix [Re S; -Im S] (6 x 3) is decomposed into singular values
+    w1 >= w2 >= w3:
+
+    * k_tp: the wave normal, the singular vector of w3, with its sign chosen
+      so that k_z >= 0 (polar angle theta between 0 and 90 deg, azimuth phi),
+      in the frame of the spectra (field-aligned with ``fac``, z along B).
+    * planarity: 1 - sqrt(w3 / w1), 1 for a polarization in a plane.
+    * ellipticity: w2 / w1, the ratio of the axes of the polarization
+      ellipse, positive for a rotation from x to y about z (right-handed
+      about B with ``fac``, the sense of the electron gyration), negative in
+      the other sense.
+    * dop: degree of polarization, sqrt(3 / 2 tr(S^2) / tr(S)^2 - 1 / 2),
+      and dop2d its 2D form, sqrt(2 tr(S^2) / tr(S)^2 - 1), of S projected
+      onto the polarization plane (see ``matlab_dop2d``) (Samson 1973 [8]_).
+
+    The times within the edges of the wavelet transform are NaN.
+
     This software was developed as part of the MAARBLE (Monitoring, Analyzing
     and Assessing Radiation Belt Energization and Loss) collaborative
     research project which has received funding from the European
@@ -484,6 +504,10 @@ def ebsp(
     .. [7] 	Santolík, O., Parrot. M., and  Lefeuvre. F. (2003) Singular value
             decomposition methods for wave propagation analysis,Radio Sci.,
             38(1), 1010, doi : https://doi.org/10.1029/2000RS002523 .
+    .. [8] Samson, J. C. (1973), Descriptions of the polarization states of
+           vector processes: applications to ULF magnetic fields, Geophys. J.
+           R. Astron. Soc., 34, 403-419,
+           doi:10.1111/j.1365-246X.1973.tb02404.x.
 
     Examples
     --------
