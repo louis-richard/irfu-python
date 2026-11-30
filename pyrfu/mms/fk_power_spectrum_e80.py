@@ -122,9 +122,10 @@ def fk_power_spectrum_e80(
     al. 2022 [1]_).
 
     irfu-matlab ``mms.fk_powerspec_E80`` bins the wave numbers between their
-    minimum and maximum, sums the power over the times (no unit), and
-    transforms tint alone (edge effects); its E80 frame has x and y opposite
-    to the wave numbers here.
+    minimum and maximum, sums the power over the times (no unit) and, unless
+    ``expand_t1``, transforms tint alone and leaves out the times affected by
+    its edges (more at the lower frequencies); its E80 frame has x and y
+    opposite to the wave numbers here.
 
     References
     ----------
