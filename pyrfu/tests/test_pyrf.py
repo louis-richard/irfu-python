@@ -32,7 +32,7 @@ from matplotlib.backend_bases import MouseEvent
 from scipy import constants, interpolate, signal
 
 from pyrfu._core.units import _attrs, _check_units, _power, _product, _ratio, _units
-from pyrfu.pyrf.wave_detection import _spectral_peaks
+from pyrfu.pyrf.wave_detection import _group_peaks, _spectral_peaks
 
 # Local imports
 from .. import pyrf
@@ -7155,6 +7155,55 @@ class WaveDetectionPeaksTestCase(unittest.TestCase):
         result = _spectral_peaks(np.ones((3, 4)), np.ones(4), 2.0)
 
         for key in ["i_t", "i_low", "i_high", "i_peak", "p_max"]:
+            self.assertEqual(len(result[key]), 0)
+
+    def test_group_peaks(self):
+        # 100 samples/s, bands at 10 Hz (0-1 s with a gap of 0.15 s < 2
+        # periods, and 1.3-2.3 s after a gap of 0.3 s), 40 Hz (0-1 s,
+        # simultaneous, no common bin) and 160 Hz (0-0.03 s, shorter than 8
+        # periods)
+        time = np.arange(240) / 100.0
+        freq = np.array([5.0, 10.0, 20.0, 40.0, 80.0, 160.0])
+        power = np.ones((240, 6))
+        power[:101, 1] = 10.0
+        power[50:65, 1] = 1.0
+        power[130:231, 1] = 10.0
+        power[:101, 3] = 10.0
+        power[:4, 5] = 10.0
+        peaks = _spectral_peaks(power, np.ones(6), 2.0)
+        result = _group_peaks(peaks, time, freq, 2.0, 8.0)
+
+        np.testing.assert_allclose(result["t_start"], [0.0, 0.0, 1.3])
+        np.testing.assert_allclose(result["t_end"], [1.0, 1.0, 2.3])
+        np.testing.assert_allclose(result["f"], [10.0, 40.0, 10.0])
+        np.testing.assert_allclose(result["f_low"], [10.0, 40.0, 10.0])
+        np.testing.assert_allclose(result["p_max"], [10.0, 10.0, 10.0])
+        labels = result["label"][peaks["i_peak"] == 5]
+        np.testing.assert_array_equal(labels, np.full(4, -1))
+        np.testing.assert_array_equal(np.unique(result["label"]), [-1, 0, 1, 2])
+
+    def test_group_peaks_frequency(self):
+        # Frequency of the packet weighted by the peak powers, extreme
+        # frequencies of its peaks
+        peaks = {
+            "i_t": np.arange(10),
+            "i_low": np.ones(10, dtype=int),
+            "i_high": np.full(10, 2),
+            "i_peak": np.tile([1, 2], 5),
+            "p_max": np.tile([1.0, 3.0], 5),
+        }
+        result = _group_peaks(peaks, np.arange(10) / 100.0, [5.0, 10.0, 20.0], 2, 0)
+
+        np.testing.assert_allclose(result["f"], [17.5])
+        np.testing.assert_allclose(result["f_low"], [10.0])
+        np.testing.assert_allclose(result["f_high"], [20.0])
+        np.testing.assert_array_equal(result["label"], np.zeros(10))
+
+    def test_group_peaks_none(self):
+        peaks = _spectral_peaks(np.ones((3, 4)), np.ones(4), 2.0)
+        result = _group_peaks(peaks, np.arange(3.0), np.arange(1.0, 5.0), 2, 8)
+
+        for key in ["t_start", "t_end", "f", "f_low", "f_high", "p_max", "label"]:
             self.assertEqual(len(result[key]), 0)
 
 
