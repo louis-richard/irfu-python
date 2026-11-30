@@ -7246,9 +7246,9 @@ class WaveDetectionTestCase(unittest.TestCase):
 
     def test_wave_detection_whistler(self):
         # Right-handed wave at 0.2 fce (B = 10 nT, fce = 280 Hz) from 1 to 3 s:
-        # one packet at its frequency (within a frequency bin), along B, where
-        # the power exceeds twice the mean of the 4 s (sin^2 >= 0.5 of the
-        # envelope, 1.5 to 2.5 s)
+        # one packet at its frequency (within a frequency bin), along B, over
+        # the envelope (the median of the 4 s, half of it noise, is the noise
+        # level), within the averaging of nav / f = 0.14 s
         b_wave, b_bgd = self._series(2048.0, 4.0, 10.0, (56.0, 0.1, 1, 1.0, 3.0), 1e-3)
         result = pyrf.wave_detection(b_wave, b_bgd, 1e-7)
         t_0 = b_wave.time.data[0]
@@ -7259,8 +7259,8 @@ class WaveDetectionTestCase(unittest.TestCase):
         self.assertGreater(result.f_high.data[0], 56.0)
         self.assertLess(result.theta_k.data[0], 5.0)
         self.assertLess(abs(result.amplitude.data[0] / 0.1 - 1), 0.3)
-        self.assertLess(abs(_seconds(result.t_start.data[0], t_0) - 1.5), 0.1)
-        self.assertLess(abs(_seconds(result.t_end.data[0], t_0) - 2.5), 0.1)
+        self.assertLess(abs(_seconds(result.t_start.data[0], t_0) - 1.0), 0.14)
+        self.assertLess(abs(_seconds(result.t_end.data[0], t_0) - 3.0), 0.14)
         self.assertEqual(result.mask.dims, ("time", "frequency"))
         self.assertEqual(result.power.attrs["UNITS"], "nT^2/Hz")
         self.assertEqual(result.attrs["threshold"], 2.0)

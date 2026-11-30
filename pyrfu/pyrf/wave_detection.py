@@ -30,7 +30,7 @@ _PRESETS = {
         "dop": 0.7,
         "ellipticity": 0.7,
         "theta_k": None,
-        "background": "mean",
+        "background": "median",
         "background_window": 10.0,
         "threshold": 2.0,
         "max_gap": 2.0,
@@ -331,8 +331,10 @@ def wave_detection(
     -----
     The defaults are those of Svenningsson et al. (2024) [2]_ for whistlers:
     0.05 to 1 times the electron gyrofrequency, planarity, degree of
-    polarization and ellipticity above 0.7, peaks twice the mean spectrum of
-    10 s windows, gaps of 2 and packets of 8 wave periods at least; and of
+    polarization and ellipticity above 0.7, peaks twice the median spectrum
+    of 10 s windows, gaps of 2 and packets of 8 wave periods at least (the
+    median finds the 10 packets of their Fig. 3, the mean, dominated by the
+    strongest packet, 6); and of
     Toledo-Redondo et al. (2024) [3]_ for EMIC waves: 0.25 to 1 times the
     proton gyrofrequency, planarity and degree of polarization above 0.85,
     no cut in ellipticity (left-handed or linear), peaks ten times the median
