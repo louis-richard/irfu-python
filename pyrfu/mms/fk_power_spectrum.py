@@ -17,7 +17,6 @@ from ..pyrf.resample import resample
 from ..pyrf.time_clip import time_clip
 from ..pyrf.ts_scalar import ts_scalar
 from ..pyrf.wavelet import wavelet
-from ._internal.fk import _k_bins
 from .probe_fields import probe_fields
 
 # Separation along the boom of the two single-probe fields of a pair (m):
@@ -27,6 +26,26 @@ _SEPARATIONS = {1: 60.0, 3: 60.0, 5: 14.6}
 
 # Angle of probes 1, 2, 3 and 4 from the spin phase (rad), irfu-matlab
 _PROBE_PHASES = {1: np.pi / 6, 2: 7 * np.pi / 6, 3: 2 * np.pi / 3, 4: 5 * np.pi / 3}
+
+
+def _k_bins(k_val, power, k_max: float, n_k: int):
+    r"""Power summed in `n_k` wave-number bins between -k_max and k_max, at each
+    frequency.
+
+    k_val and power are (time, f); the bins are given by their left edges (the
+    last one closed on its right, values outside the range in the first or
+    last bin) and the samples with a non-finite wave number are left out.
+    Returns the left edges (n_k,) and the power (n_k, f)."""
+
+    d_k = 2 * k_max / n_k
+    k_vec = -k_max + np.arange(n_k) * d_k
+    finite = np.isfinite(k_val)
+    i_k = np.floor((k_val[finite] + k_max) / d_k).astype(np.int64)
+    i_f = np.broadcast_to(np.arange(k_val.shape[1]), k_val.shape)[finite]
+    out = np.zeros((n_k, k_val.shape[1]))
+    np.add.at(out, (np.clip(i_k, 0, n_k - 1), i_f), power[finite])
+
+    return k_vec, out
 
 
 def _unwrap_spin_phase(z_phase, time):

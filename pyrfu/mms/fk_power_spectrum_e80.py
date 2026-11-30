@@ -15,7 +15,7 @@ from ..pyrf.extend_tint import extend_tint
 from ..pyrf.time_clip import time_clip
 from ..pyrf.ts_scalar import ts_scalar
 from ..pyrf.wavelet import wavelet
-from ._internal.fk import _k_bins
+from .fk_power_spectrum import _k_bins
 from .probe_fields import probe_fields
 
 

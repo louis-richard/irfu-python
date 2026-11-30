@@ -8182,7 +8182,7 @@ class FkPowerSpectrumTestCase(unittest.TestCase):
         # Power summed in n_k bins of [-k_max, k_max] given by their left edges,
         # the last closed on its right, values outside in the first or last
         # bin, non-finite wave numbers left out
-        k_bins = importlib.import_module("pyrfu.mms._internal.fk")._k_bins
+        k_bins = importlib.import_module("pyrfu.mms.fk_power_spectrum")._k_bins
         k_val = np.array([[-2.0, -1.0], [-0.5, 0.0], [1.0, np.nan], [0.99, 3.0]])
         power = np.array([[1.0, 2.0], [4.0, 8.0], [16.0, 32.0], [64.0, 128.0]])
         k_vec, out = k_bins(k_val, power, 1.0, 4)
