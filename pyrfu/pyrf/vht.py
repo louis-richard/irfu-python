@@ -8,7 +8,7 @@ import logging
 import numpy as np
 
 # Local imports
-from pyrfu._core.frames import _check_frames, _frame_attrs
+from pyrfu._core.frames import _check_frame_is, _check_frames, _frame_attrs
 from pyrfu._core.units import _check_units
 
 from .resample import resample
@@ -40,7 +40,8 @@ def vht(e, b, no_ez: bool = False):
     b : xarray.DataArray
         Time series of the magnetic field [nT].
     no_ez : boolean, Optional
-        If True assumed no Ez. Default is False.
+        If True, only Ex and Ey are used (Ez not measured), in a despun frame
+        whose z is the spin axis (DSL, DMPA or DBCS). Default is False.
 
     Returns
     -------
@@ -55,8 +56,9 @@ def vht(e, b, no_ez: bool = False):
     Raises
     ------
     ValueError
-        If e and b are in different coordinate systems
-        (``COORDINATE_SYSTEM``).
+        If e and b are in different coordinate systems, or, with no_ez, if
+        they are labelled with another coordinate system than DSL, DMPA or
+        DBCS (``COORDINATE_SYSTEM``).
 
     References
     ----------
@@ -78,8 +80,11 @@ def vht(e, b, no_ez: bool = False):
     if not np.array_equal(e.time.data, b.time.data):
         b = resample(b, e)
 
-    # assume only Ex and Ey: put z component to 0 when using only Ex and Ey
+    # assume only Ex and Ey: put z component to 0 when using only Ex and Ey,
+    # in a despun frame (checked)
     if no_ez:
+        _check_frame_is(e, ["despun"], "e")
+        _check_frame_is(b, ["despun"], "b")
         n_comp = 2
     else:
         n_comp = 3

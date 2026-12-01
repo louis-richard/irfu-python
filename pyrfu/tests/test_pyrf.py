@@ -2947,6 +2947,24 @@ class ProductsFramesTestCase(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "same coordinate system"):
                     func()
 
+    def test_spin_plane_frames(self):
+        # edb, and vht with no_ez, use the spin-plane components: inputs in a
+        # despun frame (DSL, DMPA, DBCS) or unlabelled, GSE refused
+        e_dsl = self._vec([1.0, 2.0, 0.0], "DSL")
+        b_dmpa = self._vec([5.0, -3.0, 20.0], "DMPA")
+        e_gse = self._vec([1.0, 2.0, 0.0], "GSE")
+        b_gse = self._vec([5.0, -3.0, 20.0], "GSE")
+
+        pyrf.edb(e_dsl, b_dmpa)
+        pyrf.vht(e_dsl, b_dmpa, no_ez=True)
+        pyrf.vht(e_gse, b_gse)
+
+        with self.assertRaisesRegex(ValueError, "despun coordinates, not GSE"):
+            pyrf.edb(e_gse, b_gse)
+
+        with self.assertRaisesRegex(ValueError, "despun coordinates, not GSE"):
+            pyrf.vht(e_gse, b_gse, no_ez=True)
+
     def test_waves_frames(self):
         # ebsp, wave_detection, wavepolarize_means and match_phibe_dir: the
         # wave and background fields in one coordinate system

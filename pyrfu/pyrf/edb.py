@@ -9,7 +9,7 @@ import numpy as np
 import xarray as xr
 
 # Local imports
-from pyrfu._core.frames import _check_frames, _frame_attrs
+from pyrfu._core.frames import _check_frame_is, _check_frames, _frame_attrs
 
 from .resample import resample
 from .ts_scalar import ts_scalar
@@ -74,8 +74,10 @@ def edb(e_xyz, b_bgd, angle_lim: float = 20.0, flag_method: str = "E.B=0"):
         If e_xyz or b_bgd is not a xarray.DataArray, or angle_lim not a real
         number.
     ValueError
-        If flag_method is not "E.B=0", "e_par" or "e_perp+nan", or if e_xyz
-        and b_bgd are in different coordinate systems (``COORDINATE_SYSTEM``).
+        If flag_method is not "E.B=0", "e_par" or "e_perp+nan", if e_xyz and
+        b_bgd are in different coordinate systems, or if they are labelled
+        with another coordinate system than DSL, DMPA or DBCS (z along the
+        spin axis, ``COORDINATE_SYSTEM``).
 
     Examples
     --------
@@ -113,6 +115,10 @@ def edb(e_xyz, b_bgd, angle_lim: float = 20.0, flag_method: str = "E.B=0"):
 
     # The common coordinate system of the inputs (checked)
     frame = _check_frames({"e_xyz": e_xyz, "b_bgd": b_bgd})
+
+    # The spin-plane components: a despun frame, z along the spin axis
+    _check_frame_is(e_xyz, ["despun"], "e_xyz")
+    _check_frame_is(b_bgd, ["despun"], "b_bgd")
 
     # Make sure that background magnetic field sampling matches the
     # electric field sampling
