@@ -10,6 +10,7 @@ import numpy as np
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.units import _check_units
 
 from .avg_4sc import avg_4sc
@@ -55,14 +56,16 @@ def c_4_ddt(
     -------
     xarray.DataArray
         Time series of the time derivative of the field at the barycentre,
-        in the units of the field per second, on the time line of the field
-        at the first spacecraft.
+        in the units of the field per second (in the coordinate system of the
+        inputs for a vector), on the time line of the field at the first
+        spacecraft.
 
     Raises
     ------
     ValueError
         If flag is not one of the above, if v_mms is missing for
-        "convective", or if the field is not a scalar or a vector.
+        "convective", if the field is not a scalar or a vector, or if the
+        inputs are in different coordinate systems (``COORDINATE_SYSTEM``).
 
     See Also
     --------
@@ -110,8 +113,10 @@ def c_4_ddt(
     if f_mms[0].ndim not in [1, 2]:
         raise ValueError("f_mms must be time series of a scalar or a vector")
 
-    # The positions in km (and the velocities in km/s)
+    # The positions in km (and the velocities in km/s), and the common
+    # coordinate system of the inputs (checked)
     _check_units(r_mms[0], "km", "r_mms")
+    frame = _check_frames({"r_mms": r_mms, "f_mms": f_mms, "v_mms": v_mms})
 
     # Field and its gradient (d f / d x_i at [time, i], d f_j / d x_i at
     # [time, j, i] for a vector) at the barycentre
@@ -135,9 +140,12 @@ def c_4_ddt(
 
     if f_avg.ndim == 1:
         advection = np.einsum("ti,ti->t", v_adv, grad_f)
+        attrs = {}
     else:
         advection = np.einsum("ti,tji->tj", v_adv, grad_f)
+        attrs = _frame_attrs(frame)
 
     out = df_dt.copy(data=df_dt.data + advection)
+    out.attrs.update(attrs)
 
     return out

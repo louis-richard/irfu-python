@@ -54,3 +54,13 @@ def _check_frames(inps):
         out = None
 
     return out
+
+
+def _frame_attrs(frame):
+    r"""Attributes of an output in the coordinate system frame:
+    {"COORDINATE_SYSTEM": frame}, empty for None."""
+
+    if frame is None:
+        return {}
+
+    return {"COORDINATE_SYSTEM": frame}

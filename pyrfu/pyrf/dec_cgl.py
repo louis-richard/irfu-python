@@ -7,6 +7,7 @@ import xarray as xr
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.units import _attrs, _units
 from pyrfu.pyrf.resample import resample
 from pyrfu.pyrf.ts_scalar import ts_scalar
@@ -43,16 +44,17 @@ def dec_cgl(
     p_perp : xarray.DataArray
         Time series of the perpendicular pressure, in the units of p_xyz.
     p_agyro : xarray.DataArray
-        Time series of the agyrotropic pressure tensor, in the coordinates and
-        units of p_xyz: traceless, with :math:`\mathbf{b} \cdot \mathbf{\Pi}
-        \cdot \mathbf{b} = 0`.
+        Time series of the agyrotropic pressure tensor, in the coordinate
+        system of the inputs and the units of p_xyz: traceless, with
+        :math:`\mathbf{b} \cdot \mathbf{\Pi} \cdot \mathbf{b} = 0`.
 
     Raises
     ------
     TypeError
         If p_xyz or b_xyz is not a xarray.DataArray.
     ValueError
-        If p_xyz is not a time series of a tensor.
+        If p_xyz is not a time series of a tensor, or if p_xyz and b_xyz are
+        in different coordinate systems (``COORDINATE_SYSTEM``).
 
     See Also
     --------
@@ -94,6 +96,9 @@ def dec_cgl(
     if p_xyz.ndim != 3 or p_xyz.shape[1:] != (3, 3):
         raise ValueError("p_xyz must be a time series of a tensor")
 
+    # The common coordinate system of the inputs (checked)
+    frame = _check_frames({"p_xyz": p_xyz, "b_xyz": b_xyz})
+
     # Unit vector of the magnetic field at the times of the pressure
     b_data = resample(b_xyz, p_xyz).data[:, :3]
     b_hat = b_data / np.linalg.norm(b_data, axis=1, keepdims=True)
@@ -111,6 +116,7 @@ def dec_cgl(
     units = _attrs({}, _units(p_xyz))
     p_para_ts = ts_scalar(time, p_para, units)
     p_perp_ts = ts_scalar(time, p_perp, units)
-    p_agyro = ts_tensor_xyz(time, pres - p_cgl, dict(p_xyz.attrs))
+    attrs = {**p_xyz.attrs, **_frame_attrs(frame)}
+    p_agyro = ts_tensor_xyz(time, pres - p_cgl, attrs)
 
     return p_para_ts, p_perp_ts, p_agyro

@@ -11,6 +11,7 @@ from scipy import constants
 from xarray import DataArray, Dataset
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.species import _species_charge, _species_mass
 from pyrfu._core.units import _check_units
 
@@ -93,7 +94,8 @@ def c_4_drifts_fluid(
     Raises
     ------
     ValueError
-        If species is not one of the above.
+        If species is not one of the above, or if the inputs are in different
+        coordinate systems (``COORDINATE_SYSTEM``).
 
     See Also
     --------
@@ -155,9 +157,13 @@ def c_4_drifts_fluid(
 
     """
 
-    # Charge (C, signed) and mass (kg)
+    # Charge (C, signed) and mass (kg), and the common coordinate system of
+    # the inputs (checked)
     charge = constants.elementary_charge * _species_charge(species)
     mass = _species_mass(species)
+    frame = _check_frames(
+        {"r_mms": r_mms, "e_mms": e_mms, "b_mms": b_mms, "v_mms": v_mms, "p_mms": p_mms}
+    )
 
     # The factors assume positions in km, B in nT, n in cm^-3, V in km/s and
     # P in nPa (E in mV/m, checked by e_vxb)
@@ -195,7 +201,7 @@ def c_4_drifts_fluid(
     # Convective derivative of the bulk velocity (m/s^2)
     du_dt = 1e3 * c_4_ddt(r_mms, v_mms, v_mms, "convective").data
 
-    # Drifts in m/s (E x B in km/s, in the frame of E and B, checked)
+    # Drifts in m/s (E x B in km/s)
     v_exb = e_vxb(avg_4sc(e_mms), avg_4sc(b_mms), "exb")
     v_dia = np.cross(b_avg, grad_p_perp) / (charge * n_avg * b_sq)
     v_curv = (p_para - p_perp)[:, None] * np.cross(b_avg, curv_b)
@@ -217,8 +223,7 @@ def c_4_drifts_fluid(
     drifts["total"] = sum(drifts.values())
     drifts["u_perp"] = u_perp
 
-    frame = {k: v for k, v in v_exb.attrs.items() if k == "COORDINATE_SYSTEM"}
-    attrs = {"UNITS": "km/s", **frame}
+    attrs = {"UNITS": "km/s", **_frame_attrs(frame)}
 
     out = xr.Dataset(
         {name: (["time", "comp"], data, attrs) for name, data in drifts.items()},

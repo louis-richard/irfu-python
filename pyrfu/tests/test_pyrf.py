@@ -9134,6 +9134,18 @@ class DecCglTestCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "tensor"):
             pyrf.dec_cgl(b_xyz, b_xyz)
 
+    def test_dec_cgl_frames(self):
+        # P and B in different coordinate systems refused; the agyrotropic
+        # part in the coordinate system of B when P has none
+        p_xyz, b_xyz, _ = self._inputs(np.zeros((3, 3)))
+
+        with self.assertRaisesRegex(ValueError, "same coordinate system"):
+            pyrf.dec_cgl(p_xyz, b_xyz.assign_attrs(COORDINATE_SYSTEM="gsm"))
+
+        p_xyz.attrs.pop("COORDINATE_SYSTEM")
+        _, _, p_agyro = pyrf.dec_cgl(p_xyz, b_xyz.assign_attrs(COORDINATE_SYSTEM="gse"))
+        self.assertEqual(p_agyro.attrs["COORDINATE_SYSTEM"], "gse")
+
 
 class MddTestCase(unittest.TestCase):
     @staticmethod
@@ -9272,6 +9284,20 @@ class C4DdtTestCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "scalar or a vector"):
             pyrf.c_4_ddt(r_mms, tensors, v_mms)
 
+    def test_c_4_ddt_frames(self):
+        # The derivative of a vector in the coordinate system of the inputs
+        # (here of the positions only); inputs in different ones refused
+        r_mms, f_mms, v_mms = self._fields(lambda r, t: r + 0.0 * t)
+        r_mms = [r_xyz.assign_attrs(COORDINATE_SYSTEM="gse") for r_xyz in r_mms]
+
+        self.assertEqual(
+            pyrf.c_4_ddt(r_mms, f_mms, v_mms).attrs["COORDINATE_SYSTEM"], "gse"
+        )
+
+        v_mms[0] = v_mms[0].assign_attrs(COORDINATE_SYSTEM="gsm")
+        with self.assertRaisesRegex(ValueError, r"v_mms\[0\] \(gsm\)"):
+            pyrf.c_4_ddt(r_mms, f_mms, v_mms)
+
 
 class C4DriftsGcTestCase(unittest.TestCase):
     @staticmethod
@@ -9360,6 +9386,22 @@ class C4DriftsGcTestCase(unittest.TestCase):
 
         np.testing.assert_array_equal(result.time.data, ref.time.data)
         np.testing.assert_allclose(result.grad.data, ref.grad.data)
+
+    def test_c_4_drifts_gc_frames(self):
+        # Positions and fields of all the spacecraft in one coordinate
+        # system, the drifts labelled with it (with the fields unlabelled,
+        # that of the positions); another one at any spacecraft refused
+        r_mms, e_mms, b_mms = self._fields(lambda r: [0.0, 0.0, 20.0 + 0.1 * r[0]])
+        unlabelled = [b_xyz.assign_attrs(COORDINATE_SYSTEM="") for b_xyz in b_mms]
+        e_none = [e_xyz.assign_attrs(COORDINATE_SYSTEM="") for e_xyz in e_mms]
+        result = pyrf.c_4_drifts_gc(r_mms, e_none, unlabelled, "ions")
+
+        for name in ["exb", "grad", "curv"]:
+            self.assertEqual(result[name].attrs["COORDINATE_SYSTEM"], "gse")
+
+        b_mms[2] = b_mms[2].assign_attrs(COORDINATE_SYSTEM="gsm")
+        with self.assertRaisesRegex(ValueError, r"b_mms\[2\] \(gsm\)"):
+            pyrf.c_4_drifts_gc(r_mms, e_mms, b_mms, "ions")
 
 
 class C4DriftsFluidTestCase(unittest.TestCase):
@@ -9507,6 +9549,20 @@ class C4DriftsFluidTestCase(unittest.TestCase):
         np.testing.assert_allclose(
             alphas.pol.data, m_alpha / constants.m_p / 2 * result.pol.data
         )
+
+    def test_c_4_drifts_fluid_frames(self):
+        # A pressure tensor in another coordinate system refused
+        inputs = list(
+            self._inputs(
+                lambda r: [0.0, 0.0, 20.0],
+                self._gyrotropic(0.1, 0.1),
+                lambda r, t: [0.0, 0.0, 0.0],
+            )
+        )
+        inputs[5][3] = inputs[5][3].assign_attrs(COORDINATE_SYSTEM="gsm")
+
+        with self.assertRaisesRegex(ValueError, r"p_mms\[3\] \(gsm\)"):
+            pyrf.c_4_drifts_fluid(*inputs, "ions")
 
 
 class StDiffTestCase(unittest.TestCase):

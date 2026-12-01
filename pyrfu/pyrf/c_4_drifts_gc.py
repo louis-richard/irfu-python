@@ -10,6 +10,7 @@ import xarray as xr
 from xarray import DataArray, Dataset
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.species import _species_charge
 from pyrfu._core.units import _check_units
 
@@ -82,7 +83,7 @@ def c_4_drifts_gc(
         * grad : the gradient drift (time, comp).
         * curv : the curvature drift (time, comp).
 
-        In km/s, in the coordinate system of the fields, on the time line of
+        In km/s, in the coordinate system of the inputs, on the time line of
         the magnetic field of the first spacecraft, or on that of w_perp or
         w_para if sampled more slowly; the attributes give the species and
         its charge (elementary charges).
@@ -90,7 +91,8 @@ def c_4_drifts_gc(
     Raises
     ------
     ValueError
-        If species is not one of the above.
+        If species is not one of the above, or if the inputs are in different
+        coordinate systems (``COORDINATE_SYSTEM``).
 
     See Also
     --------
@@ -140,8 +142,10 @@ def c_4_drifts_gc(
 
     """
 
-    # Charge (elementary charges, signed)
+    # Charge (elementary charges, signed), and the common coordinate system
+    # of the inputs (checked)
     charge = _species_charge(species)
+    frame = _check_frames({"r_mms": r_mms, "e_mms": e_mms, "b_mms": b_mms})
 
     # The factors assume positions in km, E in mV/m and B in nT
     _check_units(r_mms[0], "km", "r_mms")
@@ -165,15 +169,14 @@ def c_4_drifts_gc(
     grad_b = c_4_grad(r_mms, [norm(b_xyz) for b_xyz in b_mms], "grad").data
     curv_b = c_4_grad(r_mms, b_mms, "curv").data
 
-    # E x B drift, in the frame of E and B (checked)
+    # E x B drift
     v_exb = e_vxb(avg_4sc(e_mms), avg_4sc(b_mms), "exb")
 
     # W / q in V, B in nT and gradients per km: 1e3 for km/s
     v_grad = 1e3 * (w_perp_data / charge) * np.cross(b_avg, grad_b) / b_abs**3
     v_curv = 1e3 * (2 * w_para_data / charge) * np.cross(b_avg, curv_b) / b_abs**2
 
-    frame = {k: v for k, v in v_exb.attrs.items() if k == "COORDINATE_SYSTEM"}
-    attrs = {"UNITS": "km/s", **frame}
+    attrs = {"UNITS": "km/s", **_frame_attrs(frame)}
 
     out = xr.Dataset(
         {
