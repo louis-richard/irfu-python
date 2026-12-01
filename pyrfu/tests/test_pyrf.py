@@ -29,7 +29,7 @@ import xarray as xr
 from ddt import data, ddt, idata, unpack
 from matplotlib import dates
 from matplotlib.backend_bases import MouseEvent
-from scipy import constants, interpolate, signal
+from scipy import constants, interpolate, signal, stats
 
 from pyrfu._core.time import _seconds
 from pyrfu._core.units import _attrs, _check_units, _power, _product, _ratio, _units
@@ -8320,6 +8320,59 @@ class PsdTestCase(unittest.TestCase):
             self.assertAlmostEqual(
                 np.sum(spectrum) * d_f, amplitude**2 / 2, delta=0.02 * amplitude**2
             )
+
+    def test_psd_confidence_coverage(self):
+        # White noise (variance 1, true density 2 / f_s): the 90 % interval
+        # contains the true density 90 % of the time with the equivalent
+        # degrees of freedom of the overlapping segments (Welch 1967; 2K
+        # without the overlap would give 88 %)
+        time = generate_timeline(self.F_S, 4096)
+        rng = np.random.default_rng(0)
+        inside = []
+
+        for _ in range(200):
+            noise = pyrf.ts_scalar(time, rng.normal(size=4096))
+            _, result = pyrf.psd(noise, confidence=0.9)
+            lower, upper = result.data[1:-1, 0], result.data[1:-1, 1]
+            inside.append(np.mean((lower <= 2 / self.F_S) & (2 / self.F_S <= upper)))
+
+        self.assertAlmostEqual(np.mean(inside), 0.9, delta=0.005)
+
+    def test_psd_confidence_values(self):
+        # The equivalent degrees of freedom of the Hamming segments half
+        # overlapping (K = 31), halved at f = 0 and at the Nyquist frequency;
+        # the bounds in the units of the spectrum, around it; one interval per
+        # component
+        time, data = self._sines([1.0, 2.0, 3.0], [2.5, 5.0, 10.0], n_pts=4096)
+        inp = pyrf.ts_vec_xyz(time, data, {"UNITS": "nT"})
+        result, conf = pyrf.psd(inp, confidence=0.95)
+
+        window = signal.get_window("hamming", 256)
+        rho = np.sum(window[:128] * window[128:]) ** 2 / np.sum(window**2) ** 2
+        edf = 62 / (1 + 2 * (30 / 31) * rho)
+        self.assertAlmostEqual(conf.attrs["edf"], edf, places=12)
+        self.assertAlmostEqual(conf.attrs["confidence"], 0.95)
+
+        ratio = conf.data[:, 0, 1] / conf.data[:, 0, 0]
+        for i_f, nu in [(0, edf / 2), (64, edf), (128, edf / 2)]:
+            expected = stats.chi2.ppf(0.975, nu) / stats.chi2.ppf(0.025, nu)
+            self.assertAlmostEqual(ratio[i_f] / expected, 1.0, places=12)
+
+        self.assertTupleEqual(conf.dims, ("f", "comp", "bound"))
+        self.assertListEqual(list(conf.bound.data), ["lower", "upper"])
+        self.assertEqual(conf.attrs["UNITS"], "nT^2/Hz")
+        self.assertTrue(np.all(conf.data[..., 0] <= result.data))
+        self.assertTrue(np.all(result.data <= conf.data[..., 1]))
+
+        # An odd n_fft: the last frequency below Nyquist, not halved
+        _, conf = pyrf.psd(inp[:, 0], n_fft=257, confidence=0.95)
+        expected = stats.chi2.ppf(0.975, edf) / stats.chi2.ppf(0.025, edf)
+        self.assertAlmostEqual(
+            float(conf[-1, 1] / conf[-1, 0]) / expected, 1.0, places=12
+        )
+
+        with self.assertRaisesRegex(ValueError, "between 0 and 1"):
+            pyrf.psd(inp, confidence=1.5)
 
     def test_psd_tensor_and_options(self):
         time, data = self._sines([1.0] * 9, [5.0] * 9, n_pts=2048)
