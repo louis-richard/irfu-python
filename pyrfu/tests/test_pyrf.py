@@ -10334,6 +10334,33 @@ class TimeClipTestCase(unittest.TestCase):
         result = pyrf.time_clip(inp, inp[5:13])
         np.testing.assert_array_equal(result.data, data_[5:13])
 
+    def test_time_clip_outside(self):
+        # The times before and after the interval (its ends excluded), the
+        # complement of the clip; the per-time attributes of a distribution
+        # selected likewise, its per-bin ones not
+        time = generate_timeline(10.0, 20)
+        data_ = np.arange(60.0).reshape(20, 3)
+        inp = pyrf.ts_vec_xyz(time, data_)
+        tint = time[[5, 12]]
+
+        result = pyrf.time_clip(inp, tint, outside=True)
+        np.testing.assert_array_equal(result.time.data, time[np.r_[0:5, 13:20]])
+        np.testing.assert_array_equal(result.data, data_[np.r_[0:5, 13:20]])
+        inside = pyrf.time_clip(inp, tint)
+        self.assertEqual(len(result.time) + len(inside.time), 20)
+
+        vdf = generate_vdf(64.0, 32, (32, 32, 16), energy01=True)
+        vdf.attrs["delta_theta_minus"] = np.full(32, 5.625)
+        result = pyrf.time_clip(vdf, vdf.time.data[[3, 10]], outside=True)
+        keep = np.r_[0:3, 11:32]
+        np.testing.assert_array_equal(result.time.data, vdf.time.data[keep])
+        np.testing.assert_array_equal(
+            result.attrs["esteptable"], vdf.attrs["esteptable"][keep]
+        )
+        np.testing.assert_array_equal(
+            result.attrs["delta_theta_minus"], np.full(32, 5.625)
+        )
+
     def test_time_clip_dataset(self):
         time = generate_timeline(10.0, 20)
         energy = np.arange(4.0)
