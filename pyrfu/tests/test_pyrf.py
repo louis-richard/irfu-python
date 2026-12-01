@@ -11428,6 +11428,34 @@ class VhtValuesTestCase(unittest.TestCase):
         np.testing.assert_allclose(e_ht.data, e_xyz, atol=1e-12)
         np.testing.assert_allclose(dv_ht, 0.0, atol=1e-9)
 
+    @data(False, True)
+    def test_vht_fit(self, no_ez):
+        # Slope 1, offset 0 and correlation coefficient 1 for an exact frame;
+        # with noise, the fit of the measured components only (Ex and Ey with
+        # no_ez, not the zeroed Ez)
+        time, b_xyz, _, e_xyz = _ht_frame()
+        e_ts, b_ts = pyrf.ts_vec_xyz(time, e_xyz), pyrf.ts_vec_xyz(time, b_xyz)
+        _, e_ht, _ = pyrf.vht(e_ts, b_ts, no_ez)
+
+        self.assertAlmostEqual(e_ht.attrs["slope"], 1.0, places=12)
+        self.assertAlmostEqual(e_ht.attrs["offset"], 0.0, places=12)
+        self.assertAlmostEqual(e_ht.attrs["cc"], 1.0, places=12)
+        self.assertEqual(e_ht.attrs["UNITS"], "mV/m")
+
+        rng = np.random.default_rng(0)
+        e_noisy = pyrf.ts_vec_xyz(time, e_xyz + rng.normal(0.0, 0.5, e_xyz.shape))
+        _, e_ht, _ = pyrf.vht(e_noisy, b_ts, no_ez)
+        n_comp = 3 - int(no_ez)
+        x_fit = e_ht.data[:, :n_comp].ravel()
+        y_fit = e_noisy.data[:, :n_comp].ravel()
+
+        slope, offset = np.polyfit(x_fit, y_fit, 1)
+        self.assertAlmostEqual(e_ht.attrs["slope"], slope, places=12)
+        self.assertAlmostEqual(e_ht.attrs["offset"], offset, places=12)
+        self.assertAlmostEqual(
+            e_ht.attrs["cc"], np.corrcoef(x_fit, y_fit)[0, 1], places=12
+        )
+
     def test_vht_gaps(self):
         # Gaps in E or B do not bias v_ht
         time, b_xyz, v_ht, e_xyz = _ht_frame()
