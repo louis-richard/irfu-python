@@ -2863,6 +2863,58 @@ class CrossTestCase(unittest.TestCase):
         )
 
 
+class ProductsFramesTestCase(unittest.TestCase):
+    # Products and projections of vectors: the inputs in one coordinate
+    # system, the vector outputs labelled with it (mean: field-aligned)
+    @staticmethod
+    def _vec(values, frame):
+        attrs = {}
+        if frame is not None:
+            attrs["COORDINATE_SYSTEM"] = frame
+        data = np.tile(values, (10, 1)) + 0.01 * np.arange(10)[:, None]
+        return pyrf.ts_vec_xyz(generate_timeline(1.0, 10), data, attrs)
+
+    def test_products_frames_labels(self):
+        e_xyz = self._vec([1.0, 2.0, 0.0], "GSE")
+        b_xyz = self._vec([0.0, 0.0, 20.0], None)
+        r_xyz = self._vec([1e4, 0.0, 0.0], None)
+        s_xyz, int_s = pyrf.poynting_flux(e_xyz, b_xyz)
+
+        for out in [
+            pyrf.cross(e_xyz, b_xyz),
+            s_xyz,
+            int_s,
+            pyrf.dec_par_perp(e_xyz, b_xyz)[1],
+        ]:
+            self.assertEqual(out.attrs["COORDINATE_SYSTEM"], "GSE")
+
+        result = pyrf.mean(e_xyz, r_xyz, b_xyz)
+        self.assertEqual(result.attrs["COORDINATE_SYSTEM"], "fac")
+        np.testing.assert_allclose(
+            result.data, pyrf.convert_fac(e_xyz, b_xyz, r_xyz).data, atol=1e-12
+        )
+
+    def test_products_frames_mismatch(self):
+        e_xyz = self._vec([1.0, 2.0, 0.0], "GSE")
+        b_xyz = self._vec([0.0, 0.0, 20.0], "GSM")
+        r_xyz = self._vec([1e4, 0.0, 0.0], "GSE")
+
+        for name, func in [
+            ("cross", lambda: pyrf.cross(e_xyz, b_xyz)),
+            ("dot", lambda: pyrf.dot(e_xyz, b_xyz)),
+            ("ang", lambda: pyrf.ang(e_xyz, b_xyz)),
+            ("poynting_flux", lambda: pyrf.poynting_flux(e_xyz, b_xyz)),
+            ("dec_par_perp", lambda: pyrf.dec_par_perp(e_xyz, b_xyz)),
+            ("convert_fac", lambda: pyrf.convert_fac(e_xyz, b_xyz)),
+            ("lmn", lambda: pyrf.lmn(e_xyz, b_xyz, [1.0, 0.0, 0.0])),
+            ("eb_nrf", lambda: pyrf.eb_nrf(e_xyz, b_xyz, [300.0, 0.0, 0.0])),
+            ("mean", lambda: pyrf.mean(e_xyz, r_xyz, b_xyz)),
+        ]:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "same coordinate system"):
+                    func()
+
+
 @ddt
 class DateStrTestCase(unittest.TestCase):
     def test_date_str_input(self):

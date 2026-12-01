@@ -6,6 +6,7 @@ import numpy as np
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.units import _attrs, _product, _units
 from pyrfu.pyrf.resample import resample
 from pyrfu.pyrf.ts_vec_xyz import ts_vec_xyz
@@ -24,14 +25,16 @@ def cross(inp1: DataArray, inp2: DataArray) -> DataArray:
     Returns
     -------
     DataArray
-        Time series of the cross product Z = XxY.
+        Time series of the cross product Z = XxY, in the coordinate system of
+        the inputs.
 
     Raises
     ------
     TypeError
         If inp1 or inp2 are not xarray.DataArray.
     ValueError
-        If inp1 or inp2 are not vectors timeseries.
+        If inp1 or inp2 are not vectors timeseries, or if they are in
+        different coordinate systems (``COORDINATE_SYSTEM``).
 
     Examples
     --------
@@ -74,15 +77,17 @@ def cross(inp1: DataArray, inp2: DataArray) -> DataArray:
     if inp2.ndim != 2 or inp2.shape[1] != 3:
         raise ValueError("inp2 must be a vector")
 
+    # The common coordinate system of the inputs (checked)
+    frame = _check_frames({"inp1": inp1, "inp2": inp2})
+
     # Resample if the times differ (same length is not enough)
     if not np.array_equal(inp1.time.data, inp2.time.data):
         inp2 = resample(inp2, inp1)
 
     out_data = np.cross(inp1.data, inp2.data, axis=1)
 
-    # Product of the units
-    out = ts_vec_xyz(
-        inp1.time.data, out_data, attrs=_attrs({}, _product(_units(inp1), _units(inp2)))
-    )
+    # Product of the units, in the coordinate system of the inputs
+    units = _product(_units(inp1), _units(inp2))
+    out = ts_vec_xyz(inp1.time.data, out_data, attrs=_attrs(_frame_attrs(frame), units))
 
     return out

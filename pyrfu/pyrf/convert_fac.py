@@ -7,6 +7,7 @@ import xarray as xr
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames
 from pyrfu._core.units import _attrs, _units
 from pyrfu.pyrf.calc_fs import calc_fs
 from pyrfu.pyrf.resample import resample
@@ -54,6 +55,8 @@ def convert_fac(
         * If inp is not a scalar or a vector.
         * If b_bgd is not a vector or a tensor.
         * If r_xyz is not a vector.
+        * If the inputs are in different coordinate systems
+          (``COORDINATE_SYSTEM``).
 
     Notes
     -----
@@ -94,6 +97,9 @@ def convert_fac(
         r_xyz = np.array([1, 0, 0])
     elif not isinstance(r_xyz, (xr.DataArray, np.ndarray, list)):
         raise TypeError("r_xyz must be a xarray.DataArray or ndarray or list")
+
+    # The inputs in one coordinate system (checked)
+    _check_frames({"inp": inp, "b_bgd": b_bgd, "r_xyz": r_xyz})
 
     # Resample if the times differ (same length is not enough)
     if not np.array_equal(inp.time.data, b_bgd.time.data):

@@ -6,6 +6,8 @@ import numpy as np
 import xarray as xr
 
 # Local imports
+from pyrfu._core.frames import _check_frames
+
 from .resample import resample
 from .ts_vec_xyz import ts_vec_xyz
 
@@ -43,7 +45,8 @@ def eb_nrf(e_xyz, b_xyz, v_xyz, flag="a"):
         array_like.
     ValueError
         If e_xyz, b_xyz, v_xyz or an array_like flag is not a vector, or a
-        str flag not "a" or "b".
+        str flag not "a" or "b", or if the inputs are in different
+        coordinate systems (``COORDINATE_SYSTEM``).
 
     """
 
@@ -54,6 +57,9 @@ def eb_nrf(e_xyz, b_xyz, v_xyz, flag="a"):
 
         if inp.ndim != 2 or inp.shape[1] != 3:
             raise ValueError(f"{name} must be a vector")
+
+    # The inputs in one coordinate system (checked)
+    _check_frames({"e_xyz": e_xyz, "b_xyz": b_xyz, "v_xyz": v_xyz})
 
     if isinstance(v_xyz, xr.DataArray):
         if v_xyz.ndim != 2 or v_xyz.shape[1] != 3:

@@ -7,6 +7,7 @@ import xarray as xr
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.units import _attrs, _units
 from pyrfu.pyrf.resample import resample
 from pyrfu.pyrf.ts_scalar import ts_scalar
@@ -37,7 +38,7 @@ def dec_par_perp(
         field.
     a_perp : xarray.DataArray
         Time series of the input field perpendicular to the background
-        magnetic field.
+        magnetic field (a vector in the coordinate system of the inputs).
     alpha : xarray.DataArray
         Time series of the angle between the background magnetic field and
         the XY plane, in radians (irfu-matlab ``irf_dec_parperp`` returns it
@@ -48,7 +49,8 @@ def dec_par_perp(
     TypeError
         If inp or b_bgd is not a DataArray, or flag_spin_plane not a bool.
     ValueError
-        If inp or b_bgd does not have the components above.
+        If inp or b_bgd does not have the components above, or if they are
+        in different coordinate systems (``COORDINATE_SYSTEM``).
 
     Examples
     --------
@@ -92,6 +94,9 @@ def dec_par_perp(
     if b_bgd.ndim != 2 or b_bgd.shape[1] != 3:
         raise ValueError("b_bgd must be a vector of 3 components")
 
+    # The common coordinate system of the inputs (checked)
+    frame = _check_frames({"inp": inp, "b_bgd": b_bgd})
+
     # Resample background magnetic field to input
     b_bgd = resample(b_bgd, inp)
 
@@ -116,7 +121,7 @@ def dec_par_perp(
         a_perp_arr = inp_data - (
             b_hat * np.tile(a_para_arr[:, np.newaxis], (1, inp_data.shape[1]))
         )
-        a_perp = ts_vec_xyz(inp_time, a_perp_arr)
+        a_perp = ts_vec_xyz(inp_time, a_perp_arr, _frame_attrs(frame))
 
         alpha_arr = np.zeros_like(a_para_arr)
         alpha = ts_scalar(inp_time, alpha_arr)

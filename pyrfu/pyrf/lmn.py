@@ -5,6 +5,8 @@
 import numpy as np
 
 # Local imports
+from pyrfu._core.frames import _check_frames
+
 from .resample import resample
 from .ts_vec_xyz import ts_vec_xyz
 
@@ -41,7 +43,8 @@ def lmn(inp, b_xyz, n, flag: str = "L"):
     Raises
     ------
     ValueError
-        If `n` is not 3 values or `flag` is not "L" or "N".
+        If `n` is not 3 values, `flag` is not "L" or "N", or if inp and b_xyz
+        are in different coordinate systems (``COORDINATE_SYSTEM``).
 
     Notes
     -----
@@ -75,6 +78,9 @@ def lmn(inp, b_xyz, n, flag: str = "L"):
     >>> e_lmn = pyrf.lmn(e_xyz, b_xyz, [0.0, 0.0, 1.0], "N")
 
     """
+
+    # The inputs in one coordinate system (checked)
+    _check_frames({"inp": inp, "b_xyz": b_xyz})
 
     n = np.asarray(n, dtype=np.float64)
 
