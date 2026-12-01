@@ -18,12 +18,14 @@ import warnings
 from unittest import mock
 
 # 3rd party imports
+import numpy as np
 from scipy import constants
 
 # Local imports
 import pyrfu
 from pyrfu._core import deprecation as _deprecation
 from pyrfu._core import user_config as _user_config
+from pyrfu._core.frames import _check_frames, _frame_code
 from pyrfu._core.species import (
     _MASS_RATIOS,
     _is_electron,
@@ -184,6 +186,47 @@ class DeprecationTestCase(unittest.TestCase):
         self.assertEqual(vdf_reduce.__name__, "vdf_reduce")
         self.assertEqual(vdf_reduce.__doc__, "Reduce.")
         self.assertEqual(reduce.__name__, "reduce")
+
+
+class FramesTestCase(unittest.TestCase):
+    """Tests of the coordinate-system checks of pyrfu._core.frames."""
+
+    @staticmethod
+    def _vector(frame):
+        attrs = {}
+        if frame is not None:
+            attrs["COORDINATE_SYSTEM"] = frame
+        time = np.array(["2019-01-01T00:00:00"], dtype="datetime64[ns]")
+        return pyrfu.pyrf.ts_vec_xyz(time, np.zeros((1, 3)), attrs)
+
+    def test_frame_code(self):
+        """The label before ">", lower case; the despun frames as one."""
+        self.assertEqual(_frame_code("GSE>Geocentric Solar Ecliptic"), "gse")
+        self.assertEqual(_frame_code(" gsm "), "gsm")
+        for frame in ["DSL", "DMPA>Despun Major Principal Axis", "dbcs"]:
+            self.assertEqual(_frame_code(frame), "despun")
+
+    def test_check_frames(self):
+        """The first label of the inputs in one frame, None without labels;
+        the inputs without a label (or attributes) not checked; ValueError
+        naming the two inputs in different frames, items of lists by index."""
+        r_mms = [self._vector("GSE>Geocentric Solar Ecliptic")] * 4
+        b_mms = [self._vector(None), self._vector("gse"), np.zeros(3)]
+
+        frame = _check_frames({"b_mms": b_mms, "r_mms": r_mms})
+        self.assertEqual(frame, "gse")
+        self.assertIsNone(_check_frames({"a": self._vector(None), "b": np.zeros(3)}))
+        self.assertEqual(
+            _check_frames({"e": self._vector("DSL"), "b": self._vector("DMPA")}), "DSL"
+        )
+
+        b_mms[1] = self._vector("GSM")
+        with self.assertRaisesRegex(
+            ValueError,
+            r"b_mms\[1\] \(GSM\) and r_mms\[0\] \(GSE>Geocentric Solar "
+            r"Ecliptic\) must be in the same coordinate system",
+        ):
+            _check_frames({"b_mms": b_mms, "r_mms": r_mms})
 
 
 class SpeciesTestCase(unittest.TestCase):

@@ -6,41 +6,11 @@ import numpy as np
 import xarray as xr
 
 # Local imports
+from pyrfu._core.frames import _check_frames
 from pyrfu._core.units import _check_units
 
 from .resample import resample
 from .ts_vec_xyz import ts_vec_xyz
-
-# The despun spacecraft frames, a few tenths of a degree apart, taken as one
-_DESPUN = ("dsl", "dmpa", "dbcs")
-
-
-def _frame(v_xyz, b_xyz):
-    # The frame of the inputs (COORDINATE_SYSTEM), checked: v_xyz and b_xyz
-    # must be in the same frame when both say which; None if neither does
-    frames = [inp.attrs.get("COORDINATE_SYSTEM") for inp in (v_xyz, b_xyz)]
-    known = [str(frame) for frame in frames if frame]
-
-    if len(known) == 2:
-        # The code before ">" of the MMS labels (e.g. "GSE>Geocentric Solar
-        # Ecliptic"), as cotrans
-        same = [frame.lower().split(">")[0].strip() for frame in known]
-
-        if all(frame in _DESPUN for frame in same):
-            same = ["despun", "despun"]
-
-        if same[0] != same[1]:
-            raise ValueError(
-                f"v_xyz ({known[0]}) and b_xyz ({known[1]}) must be in the same "
-                "coordinate system"
-            )
-
-    if known:
-        out = known[0]
-    else:
-        out = None
-
-    return out
 
 
 def e_vxb(v_xyz, b_xyz, flag: str = "vxb"):
@@ -112,7 +82,7 @@ def e_vxb(v_xyz, b_xyz, flag: str = "vxb"):
     else:
         raise TypeError("v_xyz must be a xarray.DataArray")
 
-    frame = _frame(v_xyz, b_xyz)
+    frame = _check_frames({"v_xyz": v_xyz, "b_xyz": b_xyz})
 
     if flag.lower() == "exb":
         res = 1e3 * np.cross(v_xyz.data, b_xyz.data, axis=1)
