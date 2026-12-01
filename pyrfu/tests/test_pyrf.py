@@ -5126,6 +5126,50 @@ class BrazilTestCase(unittest.TestCase):
             pyrf.brazil(beta_para, p_aniso[:-1], bins=15)
 
 
+class InstantaneousFrequencyTestCase(unittest.TestCase):
+    def test_instantaneous_frequency_chirp(self):
+        # Chirp f(t) = 10 + 2 t Hz, sampled at 256 Hz: the frequency of the
+        # phase derivative away from the ends (the Hilbert transform of a
+        # finite signal, periodic for the FFT, is wrong near them), per
+        # component, to 0.1 Hz
+        time = generate_timeline(256.0, 2048)
+        t_s = np.arange(2048) / 256.0
+        phase = 2 * np.pi * (10.0 * t_s + t_s**2)
+        inp = pyrf.ts_vec_xyz(
+            time, np.column_stack([np.cos(phase), np.sin(phase), np.cos(phase)])
+        )
+        result = pyrf.instantaneous_frequency(inp)
+
+        for i_c in range(3):
+            np.testing.assert_allclose(
+                result.data[256:-256, i_c], 10.0 + 2 * t_s[256:-256], atol=0.1
+            )
+        np.testing.assert_array_equal(result.time.data, time)
+        self.assertEqual(result.attrs["UNITS"], "Hz")
+
+    def test_instantaneous_frequency_options(self):
+        # A 20 Hz wave in noise: the band-pass filter and the moving median
+        # (or mean) give 20 Hz; another method refused
+        time = generate_timeline(256.0, 4096)
+        t_s = np.arange(4096) / 256.0
+        rng = np.random.default_rng(0)
+        data = np.sin(2 * np.pi * 20.0 * t_s) + 0.5 * rng.normal(size=4096)
+        inp = pyrf.ts_scalar(time, data, {"UNITS": "mV/m"})
+
+        for method in ["median", "mean"]:
+            result = pyrf.instantaneous_frequency(
+                inp, f_range=[15.0, 25.0], n_av=129, method=method
+            )
+            np.testing.assert_allclose(result.data[512:-512], 20.0, atol=0.5)
+            self.assertEqual(result.attrs["UNITS"], "Hz")
+
+        raw = pyrf.instantaneous_frequency(inp)
+        self.assertGreater(np.std(raw.data[512:-512]), 10.0)
+
+        with self.assertRaisesRegex(ValueError, "method"):
+            pyrf.instantaneous_frequency(inp, n_av=5, method="mode")
+
+
 @ddt
 class IncrementsTestCase(unittest.TestCase):
     @data(

@@ -141,6 +141,7 @@ Spectral and wave analysis
    psd
    wave_fft
    wavelet
+   instantaneous_frequency
    compress_cwt
    ebsp
    wavepolarize_means

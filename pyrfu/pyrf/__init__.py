@@ -57,6 +57,7 @@ from .gse2gsm import gse2gsm
 from .histogram import histogram
 from .histogram2d import histogram2d
 from .increments import increments
+from .instantaneous_frequency import instantaneous_frequency
 from .int_sph_dist import int_sph_dist
 from .integrate import integrate
 from .iplasma_calc import iplasma_calc
@@ -187,6 +188,7 @@ __all__ = [
     "histogram",
     "histogram2d",
     "increments",
+    "instantaneous_frequency",
     "int_sph_dist",
     "integrate",
     "iplasma_calc",
