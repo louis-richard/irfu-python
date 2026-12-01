@@ -2,42 +2,23 @@
 # -*- coding: utf-8 -*-
 
 # Built-in imports
-import bisect
 import logging
 from typing import Any
 
 # 3rd party imports
 import numpy as np
-import xarray as xr
 from scipy import linalg
 
 # Local imports
 from pyrfu._core.frames import _check_frames
 from pyrfu._core.units import _check_units
 from pyrfu.pyrf.avg_4sc import avg_4sc
+from pyrfu.pyrf.fk_power_spectrum_ampere import _fk_maps
 from pyrfu.pyrf.resample import resample
 from pyrfu.pyrf.time_clip import time_clip
 from pyrfu.pyrf.wavelet import wavelet
 
 logger = logging.getLogger(__name__)
-
-
-def _power_map(power, rows, cols, n_rows, num_k):
-    r"""Power summed in the bins (rows, cols) of an (n_rows, num_k) map, the
-    samples added in their order."""
-
-    flat = rows * num_k + cols
-    out = np.bincount(flat.ravel(), weights=power.ravel(), minlength=n_rows * num_k)
-    return out.reshape(n_rows, num_k)
-
-
-def _weighted_mean_std(x, weights):
-    r"""Mean and standard deviation of `x` weighted by `weights`, NaN weights
-    left out."""
-
-    avg = np.nansum(x * weights) / np.nansum(weights)
-    std = np.sqrt(np.nansum((x - avg) ** 2 * weights) / np.nansum(weights))
-    return avg, std
 
 
 def _average_windows(n_t: int, cav: int):
@@ -294,134 +275,14 @@ def fk_power_spectrum_4sc(
 
     k_x, k_y, k_z = [k / 1e3 for k in [k_x, k_y, k_z]]
 
-    k_mag = np.linalg.norm(np.array([k_x, k_y, k_z]), axis=0)
-
-    # Parallel and perpendicular wave numbers, along the background magnetic
-    # field averaged over the four spacecraft
+    # Parallel wave numbers, along the background magnetic field averaged over
+    # the four spacecraft
     b_avg_xyz = b_avg.data
     k_para = (
         k_x * b_avg_xyz[:, [0]] + k_y * b_avg_xyz[:, [1]] + k_z * b_avg_xyz[:, [2]]
     ) / np.linalg.norm(b_avg, axis=1)[:, np.newaxis]
-    k_perp = np.sqrt(np.maximum(k_mag**2 - k_para**2, 0.0))
 
-    # Points without a wave vector or a power are left out of the maps (their
-    # power set to 0)
-    valid = np.isfinite(k_mag) & np.isfinite(k_para) & np.isfinite(power_avg)
-
-    if not np.any(valid):
-        raise ValueError("no finite wave vector in tints")
-
-    k_x, k_y, k_z, k_mag, k_para, k_perp = [
-        np.where(valid, k_, 0.0) for k_ in [k_x, k_y, k_z, k_mag, k_para, k_perp]
-    ]
-    power_avg = np.where(valid, power_avg, 0.0)
-
-    # Determine the maximum and minimum wave numbers
-    k_max = np.max(k_mag) * 1.1
-    k_min = -k_max
-    dk_mag = k_max / num_k
-    dk = 2 * k_max / num_k
-
-    # Centres of the bins of the power maps, num_k of width dk from k_min (of
-    # width dk_mag from 0 for |k| and k_perp); irfu-matlab labels them with
-    # linspace(k_min, k_max, num_k), up to half a bin off
-    k_vec = k_min + (np.arange(num_k) + 0.5) * dk
-    k_mag_vec = (np.arange(num_k) + 0.5) * dk_mag
-
-    # Bins of the wave numbers, those out of range in the edge bins
-    i_x, i_y, i_z, i_para = [
-        np.clip(np.floor((k_ - k_min) / dk), 0, num_k - 1).astype(np.int64)
-        for k_ in [k_x, k_y, k_z, k_para]
-    ]
-    i_mag, i_perp = [
-        np.clip(np.floor(k_ / dk_mag), 0, num_k - 1).astype(np.int64)
-        for k_ in [k_mag, k_perp]
-    ]
-
-    # Sort power into frequency and wave vector
-    i_f = np.broadcast_to(np.arange(num_f), power_avg.shape)
-    power_k_x_f, power_k_y_f, power_k_z_f, power_k_mag_f = [
-        _power_map(power_avg, i_f, i_k, num_f, num_k) for i_k in [i_x, i_y, i_z, i_mag]
-    ]
-
-    idx_f = np.arange(num_f)
-
-    if f_range is not None:
-        idx_min_freq = bisect.bisect_left(frequencies, np.min(f_range))
-        idx_max_freq = bisect.bisect_left(frequencies, np.max(f_range))
-        idx_f = idx_f[idx_min_freq:idx_max_freq]
-
-    # Sort power into wave vector space for (k_x, k_y), (k_x, k_z), (k_y,
-    # k_z) and (k_perp, k_para), summed over the frequencies of f_range
-    power_f = power_avg[:, idx_f]
-    power_k_x_k_y, power_k_x_k_z, power_k_y_k_z, power_k_perp_k_para = [
-        _power_map(power_f, rows[:, idx_f], cols[:, idx_f], num_k, num_k)
-        for rows, cols in [(i_y, i_x), (i_z, i_x), (i_z, i_y), (i_para, i_perp)]
-    ]
-
-    maps = [
-        power_k_x_f,
-        power_k_y_f,
-        power_k_z_f,
-        power_k_mag_f,
-        power_k_x_k_y,
-        power_k_x_k_z,
-        power_k_y_k_z,
-        power_k_perp_k_para,
-    ]
-
-    # Normalize power to maximum value, and zero power to NaN, for plotting
-    for map_ in maps:
-        map_ /= np.max(map_)
-        map_[map_ == 0] = np.nan
-
-    # Find the wave numbers and frequencies weighted by power
-    stats = {
-        # kmag, f
-        "f": (frequencies[idx_f], np.nansum(power_k_mag_f[idx_f, :], axis=1)),
-        "k_mag": (k_mag_vec, np.nansum(power_k_mag_f[idx_f, :], axis=0)),
-        # kpara, kperp
-        "k_para": (k_vec, np.nansum(power_k_perp_k_para, axis=1)),
-        "k_perp": (k_mag_vec, np.nansum(power_k_perp_k_para, axis=0)),
-        # kx, ky, kz
-        "k_x": (k_vec, np.nansum(power_k_x_k_y, axis=0)),
-        "k_y": (k_vec, np.nansum(power_k_x_k_y, axis=1)),
-        "k_z": (k_vec, np.nansum(power_k_x_k_z, axis=1)),
-    }
-
-    attrs = {}
-
-    for name, (x, powers) in stats.items():
-        attrs[f"{name}_avg"], attrs[f"{name}_std"] = _weighted_mean_std(x, powers)
-
-    out_dict = {
-        "k_x_f": (["k_x", "f"], power_k_x_f.T),
-        "k_y_f": (["k_y", "f"], power_k_y_f.T),
-        "k_z_f": (["k_z", "f"], power_k_z_f.T),
-        "k_mag_f": (["k_mag", "f"], power_k_mag_f.T),
-        "k_x_k_y": (["k_x", "k_y"], power_k_x_k_y.T),
-        "k_x_k_z": (["k_x", "k_z"], power_k_x_k_z.T),
-        "k_y_k_z": (["k_y", "k_z"], power_k_y_k_z.T),
-        "k_perp_k_para": (["k_perp", "k_para"], power_k_perp_k_para.T),
-        "k_x": k_vec,
-        "k_y": k_vec,
-        "k_z": k_vec,
-        "k_mag": k_mag_vec,
-        "k_perp": k_mag_vec,
-        "k_para": k_vec,
-        "f": frequencies,
-    }
-
-    out = xr.Dataset(out_dict, attrs=attrs)
-
-    # Normalised powers, wave numbers (2 pi / lambda) in 1/m, as irfu-matlab,
-    # and frequencies in Hz
-    for var_name in out.data_vars:
-        out[var_name].attrs["UNITS"] = ""
-
-    for name in ["k_x", "k_y", "k_z", "k_mag", "k_perp", "k_para"]:
-        out[name].attrs["UNITS"] = "1/m"
-
-    out.f.attrs["UNITS"] = "Hz"
+    # Power maps of the wave numbers and frequencies
+    out = _fk_maps(k_x, k_y, k_z, k_para, power_avg, frequencies, num_k, f_range)
 
     return out

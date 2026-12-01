@@ -8564,9 +8564,9 @@ class FkPowerSpectrum4scTestCase(unittest.TestCase):
 
     def test_fk_power_spectrum_4sc_power_map(self):
         # Power summed in its (row, column) bins, the samples added in their
-        # order (the numba kernels); the edge bins of the wave numbers out of
-        # range
-        module = sys.modules["pyrfu.mms.fk_power_spectrum_4sc"]
+        # order (the numba kernels); the helper shared with
+        # pyrf.fk_power_spectrum_ampere
+        module = sys.modules["pyrfu.pyrf.fk_power_spectrum_ampere"]
         k_x, k_y, _, k_mag, power = self._k_power()
         i_f = np.broadcast_to(np.arange(6), power.shape)
 
@@ -8590,7 +8590,7 @@ class FkPowerSpectrum4scTestCase(unittest.TestCase):
     def test_fk_power_spectrum_4sc_weighted_mean_std(self):
         # Mean and standard deviation weighted by the power, NaN weights
         # (no power) left out
-        module = sys.modules["pyrfu.mms.fk_power_spectrum_4sc"]
+        module = sys.modules["pyrfu.pyrf.fk_power_spectrum_ampere"]
         x = np.array([1.0, 2.0, 4.0, 8.0])
         weights = np.array([1.0, np.nan, 3.0, 0.5])
         avg, std = module._weighted_mean_std(x, weights)

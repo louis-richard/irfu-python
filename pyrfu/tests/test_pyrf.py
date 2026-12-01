@@ -9781,6 +9781,92 @@ class FourScFramesTestCase(unittest.TestCase):
                     func()
 
 
+class FkPowerSpectrumAmpereTestCase(unittest.TestCase):
+    @staticmethod
+    def _plane_wave(k_xyz, a_1, a_2, f_w=1.0, n_t=2048, f_s=32.0):
+        # B = A1 cos(phi) + A2 sin(phi) (nT), phi = k . x - w t, at x = 0, and
+        # mu0 J = curl B = k x (-A1 sin(phi) + A2 cos(phi)) (k in 1/m, J in
+        # nA/m^2); background field along z
+        time = generate_timeline(f_s, n_t)
+        phi = -2 * np.pi * f_w * np.arange(n_t) / f_s
+        a_1, a_2, k_xyz = [np.asarray(x, dtype=np.float64) for x in [a_1, a_2, k_xyz]]
+        b_data = np.outer(np.cos(phi), a_1) + np.outer(np.sin(phi), a_2)
+        j_data = np.outer(-np.sin(phi), np.cross(k_xyz, a_1))
+        j_data += np.outer(np.cos(phi), np.cross(k_xyz, a_2))
+        j_data /= constants.mu_0
+        attrs = {"COORDINATE_SYSTEM": "gse"}
+        b_xyz = pyrf.ts_vec_xyz(time, b_data, {"UNITS": "nT", **attrs})
+        j_xyz = pyrf.ts_vec_xyz(time, j_data, {"UNITS": "nA/m^2", **attrs})
+        b_bgd = pyrf.ts_vec_xyz(time, np.tile([0.0, 0.0, 20.0], (n_t, 1)), attrs)
+        tint = [str(time[n_t // 4]), str(time[3 * n_t // 4 - 1])]
+        return j_xyz, b_xyz, b_bgd, tint
+
+    def test_fk_power_spectrum_ampere_values(self):
+        # Linearly and circularly polarised waves along k = 2e-6 (0.6, -0.48,
+        # 0.64) 1/m and along -k: the power-weighted wave vector is k (its
+        # direction from Ampere's law, its sign that of the propagation),
+        # k_para its z component, at the frequency of the wave (1 Hz), to the
+        # bin width (2e-8 1/m with k_max = 4e-6 1/m and 400 bins)
+        k_xyz = 2e-6 * np.array([0.6, -0.48, 0.64])
+        a_1 = np.array([0.8, 1.0, 0.0])
+        a_2 = np.cross(k_xyz, a_1) / np.linalg.norm(k_xyz)
+
+        for sign, amp_2 in [(1.0, 0.0), (-1.0, 0.0), (1.0, 1.0)]:
+            with self.subTest(sign=sign, circular=amp_2):
+                inputs = self._plane_wave(sign * k_xyz, a_1, amp_2 * a_2)
+                result = pyrf.fk_power_spectrum_ampere(*inputs, num_k=400, k_max=4e-6)
+                k_avg = [result.attrs[f"k_{c}_avg"] for c in "xyz"]
+
+                np.testing.assert_allclose(k_avg, sign * k_xyz, atol=2e-8)
+                self.assertAlmostEqual(
+                    result.attrs["k_para_avg"], sign * k_xyz[2], delta=2e-8
+                )
+                self.assertAlmostEqual(result.attrs["f_avg"], 1.0, delta=0.05)
+                self.assertEqual(result.k_x.attrs["UNITS"], "1/m")
+
+    def test_fk_power_spectrum_ampere_options(self):
+        # The current in A/m^2 gives the same spectrum; the power of E (here
+        # 2 B) instead of B the same maps; a k_max below |k| leaves the wave
+        # out of the wave-number maps;
+        # B and J in different coordinate systems refused; no wave, no map
+        # (a given k_max: the frequencies without power give large |k|)
+        k_xyz = 2e-6 * np.array([0.6, -0.48, 0.64])
+        j_xyz, b_xyz, b_bgd, tint = self._plane_wave(k_xyz, [0.8, 1.0, 0.0], [0.0] * 3)
+        options = {"num_k": 200, "k_max": 1e-5}
+        ref = pyrf.fk_power_spectrum_ampere(j_xyz, b_xyz, b_bgd, tint, **options)
+
+        # The current in A/m^2: the power-weighted averages to a bin (the
+        # rounding of the conversion moves samples at the edges of the bins)
+        j_si = (1e-9 * j_xyz).assign_attrs(UNITS="A/m^2")
+        result = pyrf.fk_power_spectrum_ampere(j_si, b_xyz, b_bgd, tint, **options)
+
+        for name, value in ref.attrs.items():
+            self.assertAlmostEqual(result.attrs[name], value, delta=1e-7)
+
+        result = pyrf.fk_power_spectrum_ampere(
+            j_xyz, b_xyz, b_bgd, tint, e_xyz=2.0 * b_xyz, **options
+        )
+        np.testing.assert_allclose(
+            np.nan_to_num(result.k_x_f.data), np.nan_to_num(ref.k_x_f.data), rtol=1e-12
+        )
+
+        # (an odd number of times in the interval: the last left out)
+        tint_odd = [tint[0], str(j_xyz.time.data[3 * len(j_xyz) // 4])]
+        result = pyrf.fk_power_spectrum_ampere(
+            j_xyz, b_xyz, b_bgd, tint_odd, num_k=200, k_max=1e-6, df=0.25
+        )
+        self.assertTrue(np.all(np.isnan(result.k_mag_f.sel(f=1.0).data)))
+        self.assertAlmostEqual(float(result.k_mag[-1]), 1e-6 * (1 - 0.5 / 200))
+
+        with self.assertRaisesRegex(ValueError, "same coordinate system"):
+            pyrf.fk_power_spectrum_ampere(
+                j_xyz, b_xyz.assign_attrs(COORDINATE_SYSTEM="gsm"), b_bgd, tint
+            )
+
+        with self.assertRaisesRegex(ValueError, "no finite wave vector"):
+            pyrf.fk_power_spectrum_ampere(j_xyz, 0.0 * b_xyz, b_bgd, tint)
+
+
 class StDiffTestCase(unittest.TestCase):
     def test_st_diff_values(self):
         # Field B0 + A (r - V t), with A symmetric of eigenvectors l, m, n

@@ -50,6 +50,7 @@ from .estimate import estimate
 from .extend_tint import extend_tint
 from .filt import filt
 from .find_closest import find_closest
+from .fk_power_spectrum_ampere import fk_power_spectrum_ampere
 from .get_omni_data import get_omni_data
 from .gradient import gradient
 from .gse2gsm import gse2gsm
@@ -179,6 +180,7 @@ __all__ = [
     "extend_tint",
     "filt",
     "find_closest",
+    "fk_power_spectrum_ampere",
     "get_omni_data",
     "gradient",
     "gse2gsm",

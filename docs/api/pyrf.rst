@@ -145,6 +145,7 @@ Spectral and wave analysis
    ebsp
    wavepolarize_means
    wave_detection
+   fk_power_spectrum_ampere
    poynting_flux
    match_phibe_dir
    match_phibe_v
