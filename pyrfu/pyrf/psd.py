@@ -96,7 +96,9 @@ def psd(
 
     for K segments overlapping by L - D of their L samples (w the window):
     2K without overlap, about 1.8 K for the default Hamming window and half
-    overlap. :math:`\nu` is halved at f = 0 and at the Nyquist frequency.
+    overlap, 2 for an input shorter than a segment (a single periodogram of
+    the whole input, as scipy.signal.welch). :math:`\nu` is halved at f = 0
+    and at the Nyquist frequency.
     irfu-matlab irf_psd uses 2K whatever the overlap (with a warning) and
     does not scale its interval as the spectrum (a factor 2 / f_s). The
     detrending of the segments removes a little more.
@@ -155,7 +157,10 @@ def psd(
         raise ValueError(f"confidence must be between 0 and 1, not {confidence}")
 
     # Equivalent degrees of freedom of the average of the K overlapping
-    # segments (Welch 1967), halved at f = 0 and at the Nyquist frequency
+    # segments (Welch 1967), halved at f = 0 and at the Nyquist frequency;
+    # the segments as scipy.signal.welch, a single one of the whole input if
+    # it is shorter than a segment
+    n_persegs = min(n_persegs, len(inp))
     step = n_persegs - n_overlap
     n_seg = (len(inp) - n_overlap) // step
     w_s = signal.get_window(window, n_persegs)
