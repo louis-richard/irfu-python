@@ -12,6 +12,7 @@ from scipy import constants
 from xarray import DataArray, Dataset
 
 # Local imports
+from pyrfu._core.frames import _check_frames
 from pyrfu._core.time import _seconds, _timedelta
 from pyrfu._core.units import _check_units
 from pyrfu.pyrf.ebsp import ebsp
@@ -323,8 +324,9 @@ def wave_detection(
     Raises
     ------
     ValueError
-        If wave or background is not one of the values above, or if the band
-        is above the Nyquist frequency of b_wave.
+        If wave or background is not one of the values above, if the band
+        is above the Nyquist frequency of b_wave, or if b_wave and b_bgd are
+        in different coordinate systems (``COORDINATE_SYSTEM``).
 
     See Also
     --------
@@ -388,6 +390,9 @@ def wave_detection(
 
     if wave not in _PRESETS:
         raise ValueError(f"wave must be 'whistler' or 'emic', not {wave!r}")
+
+    # The wave and background fields in one coordinate system (checked)
+    _check_frames({"b_wave": b_wave, "b_bgd": b_bgd})
 
     options = dict(_PRESETS[wave])
     given = {

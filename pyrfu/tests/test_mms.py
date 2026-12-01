@@ -3257,6 +3257,15 @@ class LhWaveAnalysisTestCase(unittest.TestCase):
         self.assertGreater(np.max(corrs), 0.99)
         self.assertFalse(np.any(np.isnan(phi_eb.data)))
 
+    def test_lh_wave_analysis_frames(self):
+        # E, delta B and B in one coordinate system: B in GSM refused
+        tints, e_xyz, b_scm, b_xyz, n_e, _ = _lh_wave(300.0, np.deg2rad(30.0))
+        e_xyz.attrs["COORDINATE_SYSTEM"] = "GSE"
+        b_xyz.attrs["COORDINATE_SYSTEM"] = "GSM"
+
+        with self.assertRaisesRegex(ValueError, r"b_xyz \(GSM\)"):
+            mms.lh_wave_analysis(tints, e_xyz, b_scm, b_xyz, n_e, min_freq=10.0)
+
     def test_lh_wave_analysis_vmax(self):
         tints, e_xyz, b_scm, b_xyz, n_e, _ = _lh_wave(1200.0, np.deg2rad(30.0))
         with self.assertLogs("pyrfu", level="WARNING"):

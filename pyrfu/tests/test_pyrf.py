@@ -2947,6 +2947,22 @@ class ProductsFramesTestCase(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "same coordinate system"):
                     func()
 
+    def test_waves_frames(self):
+        # ebsp, wave_detection, wavepolarize_means and match_phibe_dir: the
+        # wave and background fields in one coordinate system
+        e_xyz = self._vec([1.0, 2.0, 0.5], "GSE")
+        b_gsm = self._vec([5.0, -3.0, 20.0], "GSM")
+
+        for name, func in [
+            ("ebsp", lambda: pyrf.ebsp(e_xyz, e_xyz, b_gsm, b_gsm, None, "pc12")),
+            ("wave_detection", lambda: pyrf.wave_detection(e_xyz, b_gsm, 1e-7)),
+            ("wavepolarize_means", lambda: pyrf.wavepolarize_means(e_xyz, b_gsm)),
+            ("match_phibe_dir", lambda: pyrf.match_phibe_dir(b_gsm, e_xyz)),
+        ]:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "same coordinate system"):
+                    func()
+
 
 @ddt
 class DateStrTestCase(unittest.TestCase):

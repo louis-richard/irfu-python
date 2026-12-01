@@ -13,6 +13,7 @@ import xarray as xr
 from scipy import fft
 
 # Local imports
+from pyrfu._core.frames import _check_frames
 from pyrfu._core.time import _unix
 from pyrfu._core.units import _check_units, _power, _ratio, _units
 from pyrfu.pyrf.calc_fs import calc_fs
@@ -437,7 +438,8 @@ def ebsp(
     ValueError
         If freq_int has not two elements or is not "pc12" or "pc35", or if
         no_resample is set with E and delta_b at different sampling
-        frequencies.
+        frequencies, or if the fields and the position are in different
+        coordinate systems (``COORDINATE_SYSTEM``).
 
     Other Parameters
     ----------------
@@ -549,6 +551,11 @@ def ebsp(
             raise ValueError("freq_int list must contain two elements")
     elif freq_int.lower() not in ["pc12", "pc35"]:
         raise ValueError("string freq_int must be pc12 or pc35")
+
+    # The fields and the position in one coordinate system (checked)
+    _check_frames(
+        {"e_xyz": e_xyz, "delta_b": db_xyz, "full_b": b_xyz, "b0": b_bgd, "xyz": xyz}
+    )
 
     # Compute magnetic field fluctuations sampling frequency
     fs_b = calc_fs(db_xyz)
