@@ -9194,6 +9194,95 @@ class MddTestCase(unittest.TestCase):
         self.assertTrue(np.all(np.isnan(result.dim.data)))
 
 
+class C4DriftsGcTestCase(unittest.TestCase):
+    @staticmethod
+    def _fields(b_func, f_s=8.0, n_t=16):
+        # Static fields at the four spacecraft (tetrahedron of ~10 km, its
+        # barycentre at the origin), E = 1 mV/m along x
+        rng = np.random.default_rng(0)
+        r_sc = 10.0 * rng.normal(size=(4, 3))
+        r_sc -= np.mean(r_sc, axis=0)
+        time = generate_timeline(f_s, n_t)
+        r_attrs = {"UNITS": "km", "COORDINATE_SYSTEM": "gse"}
+        r_mms = [pyrf.ts_vec_xyz(time, np.tile(r, (n_t, 1)), r_attrs) for r in r_sc]
+        b_attrs = {"UNITS": "nT", "COORDINATE_SYSTEM": "gse"}
+        b_mms = [
+            pyrf.ts_vec_xyz(time, np.tile(b_func(r), (n_t, 1)), b_attrs) for r in r_sc
+        ]
+        e_attrs = {"UNITS": "mV/m", "COORDINATE_SYSTEM": "gse"}
+        e_mms = [
+            pyrf.ts_vec_xyz(time, np.tile([1.0, 0.0, 0.0], (n_t, 1)), e_attrs)
+            for _ in r_sc
+        ]
+        return r_mms, e_mms, b_mms
+
+    def test_c_4_drifts_gc_gradient(self):
+        # B = (B0 + g x) z: E x B = -E / B0 y (50 km/s), gradient drift
+        # W g / (q B0^2) y (250 km/s for 1 keV protons, g = 0.1 nT/km, B0 =
+        # 20 nT), opposite for electrons and halved for alphas, no curvature
+        fields = self._fields(lambda r: [0.0, 0.0, 20.0 + 0.1 * r[0]])
+        result = pyrf.c_4_drifts_gc(*fields, "ions")
+
+        np.testing.assert_allclose(result.exb.data, np.tile([0.0, -50.0, 0.0], (16, 1)))
+        np.testing.assert_allclose(
+            result.grad.data, np.tile([0.0, 250.0, 0.0], (16, 1)), atol=1e-9
+        )
+        np.testing.assert_allclose(result.curv.data, 0.0, atol=1e-9)
+        self.assertEqual(result.grad.attrs["UNITS"], "km/s")
+        self.assertEqual(result.grad.attrs["COORDINATE_SYSTEM"], "gse")
+        self.assertEqual(result.attrs["charge"], 1.0)
+
+        electrons = pyrf.c_4_drifts_gc(*fields, "electrons")
+        np.testing.assert_allclose(electrons.exb.data, result.exb.data)
+        np.testing.assert_allclose(electrons.grad.data, -result.grad.data)
+        alphas = pyrf.c_4_drifts_gc(*fields, "alphas", w_perp=500.0)
+        np.testing.assert_allclose(alphas.grad.data, result.grad.data / 4)
+
+        with self.assertRaisesRegex(ValueError, "Invalid species"):
+            pyrf.c_4_drifts_gc(*fields, "bazinga")
+
+    def test_c_4_drifts_gc_curvature(self):
+        # Circular field lines of radius R = 10^4 km about an axis along z
+        # through (-R, 0, 0), B0 = 20 nT: no gradient of |B|, curvature -x / R,
+        # curvature drift 2 W / (q B0 R) z (10 km/s for 1 keV protons), to the
+        # accuracy of the linear estimate over an irregular tetrahedron, of
+        # order L / R ~ 1e-3
+        def b_func(r_xyz):
+            x_c, y_c = r_xyz[0] + 1e4, r_xyz[1]
+            return 20.0 * np.array([-y_c, x_c, 0.0]) / np.hypot(x_c, y_c)
+
+        result = pyrf.c_4_drifts_gc(*self._fields(b_func), "ions")
+
+        np.testing.assert_allclose(result.grad.data, 0.0, atol=1e-6)
+        np.testing.assert_allclose(
+            result.curv.data, np.tile([0.0, 0.0, 10.0], (16, 1)), rtol=2e-3, atol=1e-6
+        )
+
+    def test_c_4_drifts_gc_time_line(self):
+        # Energies as time series: on the time line of the field (8 Hz) if
+        # faster, else on theirs (1 Hz), the field averaged onto it; the
+        # drifts proportional to the energies at each time
+        fields = self._fields(lambda r: [0.0, 0.0, 20.0 + 0.1 * r[0]], n_t=80)
+        ref = pyrf.c_4_drifts_gc(*fields, "ions")
+
+        t_slow = generate_timeline(1.0, 10)
+        w_slow = pyrf.ts_scalar(t_slow, 1e3 * np.arange(1.0, 11.0), {"UNITS": "eV"})
+        result = pyrf.c_4_drifts_gc(*fields, "ions", w_perp=w_slow)
+
+        np.testing.assert_array_equal(result.time.data, t_slow)
+        np.testing.assert_allclose(
+            result.grad.data[:, 1], 250.0 * np.arange(1.0, 11.0), rtol=1e-12
+        )
+        np.testing.assert_allclose(result.curv.data, 0.0, atol=1e-9)
+
+        t_fast = generate_timeline(32.0, 320)
+        w_fast = pyrf.ts_scalar(t_fast, np.full(320, 1e3), {"UNITS": "eV"})
+        result = pyrf.c_4_drifts_gc(*fields, "ions", w_para=w_fast)
+
+        np.testing.assert_array_equal(result.time.data, ref.time.data)
+        np.testing.assert_allclose(result.grad.data, ref.grad.data)
+
+
 class StDiffTestCase(unittest.TestCase):
     def test_st_diff_values(self):
         # Field B0 + A (r - V t), with A symmetric of eigenvectors l, m, n

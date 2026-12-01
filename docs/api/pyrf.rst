@@ -175,6 +175,7 @@ Multi-spacecraft methods
    c_4_r
    c_4_grad
    c_4_j
+   c_4_drifts_gc
    jz
    c_4_v
    c_4_v_xcorr
