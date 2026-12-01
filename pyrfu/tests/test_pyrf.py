@@ -9071,6 +9071,65 @@ class Sph2CartTestCase(unittest.TestCase):
         np.testing.assert_allclose(pyrf.sph2cart(*pyrf.cart2sph(*xyz)), xyz)
 
 
+class DecCglTestCase(unittest.TestCase):
+    @staticmethod
+    def _inputs(pi_fac):
+        # Pressure tensor (nPa) of parallel and perpendicular pressures 2 and 1,
+        # plus pi_fac (field-aligned, b along the first axis), in random frames
+        # with b along a random direction at each time
+        rng = np.random.default_rng(0)
+        rot = np.linalg.qr(rng.normal(size=(6, 3, 3)))[0]
+        p_fac = np.diag([2.0, 1.0, 1.0]) + pi_fac
+        pres = np.einsum("tij,jk,tlk->til", rot, p_fac, rot)
+        time = generate_timeline(1.0, 6)
+        attrs = {"UNITS": "nPa", "COORDINATE_SYSTEM": "gse"}
+        p_xyz = pyrf.ts_tensor_xyz(time, pres, attrs)
+        b_xyz = pyrf.ts_vec_xyz(time, 20.0 * rot[:, :, 0], {"UNITS": "nT"})
+        return p_xyz, b_xyz, rot
+
+    def test_dec_cgl_gyrotropic(self):
+        p_xyz, b_xyz, _ = self._inputs(np.zeros((3, 3)))
+        p_para, p_perp, p_agyro = pyrf.dec_cgl(p_xyz, b_xyz)
+
+        np.testing.assert_allclose(p_para.data, 2.0)
+        np.testing.assert_allclose(p_perp.data, 1.0)
+        np.testing.assert_allclose(p_agyro.data, 0.0, atol=1e-14)
+        self.assertEqual(p_para.attrs["UNITS"], "nPa")
+        self.assertEqual(p_agyro.attrs["COORDINATE_SYSTEM"], "gse")
+
+    def test_dec_cgl_agyrotropic(self):
+        # Traceless agyrotropic part with b . Pi . b = 0, returned in the frame
+        # of the pressure tensor; the gyrotropic pressures unchanged
+        pi_fac = np.array([[0.0, 0.1, -0.2], [0.1, 0.3, 0.05], [-0.2, 0.05, -0.3]])
+        p_xyz, b_xyz, rot = self._inputs(pi_fac)
+        p_para, p_perp, p_agyro = pyrf.dec_cgl(p_xyz, b_xyz)
+
+        expected = np.einsum("tij,jk,tlk->til", rot, pi_fac, rot)
+        np.testing.assert_allclose(p_agyro.data, expected, atol=1e-14)
+        np.testing.assert_allclose(p_para.data, 2.0)
+        np.testing.assert_allclose(p_perp.data, 1.0)
+
+    def test_dec_cgl_resample(self):
+        # Magnetic field on another time line, resampled to the pressure
+        p_xyz, _, rot = self._inputs(np.zeros((3, 3)))
+        time = generate_timeline(10.0, 60)
+        b_xyz = pyrf.ts_vec_xyz(time, np.tile([0.0, 0.0, 20.0], (60, 1)))
+        p_para, _, _ = pyrf.dec_cgl(p_xyz, b_xyz)
+
+        expected = np.einsum("i,tij,j->t", [0, 0, 1.0], p_xyz.data, [0, 0, 1.0])
+        np.testing.assert_allclose(p_para.data, expected)
+        np.testing.assert_array_equal(p_para.time.data, p_xyz.time.data)
+
+    def test_dec_cgl_errors(self):
+        p_xyz, b_xyz, _ = self._inputs(np.zeros((3, 3)))
+
+        with self.assertRaises(TypeError):
+            pyrf.dec_cgl(p_xyz.data, b_xyz)
+
+        with self.assertRaisesRegex(ValueError, "tensor"):
+            pyrf.dec_cgl(b_xyz, b_xyz)
+
+
 class MddTestCase(unittest.TestCase):
     @staticmethod
     def _linear(a_mat, b_0=(5.0, -3.0, 20.0), n_t=5):

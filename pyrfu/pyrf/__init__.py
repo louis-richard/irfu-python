@@ -32,6 +32,7 @@ from .datetime2iso8601 import datetime2iso8601
 from .datetime642iso8601 import datetime642iso8601
 from .datetime642ttns import datetime642ttns
 from .datetime642unix import datetime642unix
+from .dec_cgl import dec_cgl
 from .dec_par_perp import dec_par_perp
 from .dist_append import dist_append
 from .dot import dot
@@ -157,6 +158,7 @@ __all__ = [
     "datetime642iso8601",
     "datetime642ttns",
     "datetime642unix",
+    "dec_cgl",
     "dec_par_perp",
     "dist_append",
     "dot",

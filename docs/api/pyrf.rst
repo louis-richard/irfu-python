@@ -209,6 +209,7 @@ Pressure tensor, anisotropy and agyrotropy
    :nosignatures:
 
    pres_anis
+   dec_cgl
    anisotropy_thresholds
    calc_ag
    calc_agyro
