@@ -2914,6 +2914,39 @@ class ProductsFramesTestCase(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "same coordinate system"):
                     func()
 
+    def test_physics_frames(self):
+        # vht, walen, jz and edb: the vector outputs in the coordinate system
+        # of the inputs (that of E or V when B has none); inputs in different
+        # ones refused
+        e_xyz = self._vec([1.0, 2.0, 0.5], "GSE")
+        v_xyz = self._vec([-300.0, 50.0, 20.0], "GSE")
+        b_xyz = self._vec([5.0, -3.0, 20.0], None)
+        n_i = pyrf.ts_scalar(e_xyz.time.data, np.full(10, 10.0))
+        b_t = b_xyz + self._vec([0.0, 1.0, 0.0], None) * np.arange(10)[:, None]
+
+        _, e_ht, _ = pyrf.vht(e_xyz, b_xyz)
+        _, _, _, v_tht, v_a = pyrf.walen(v_xyz, b_xyz, n_i, [-300.0, 0.0, 0.0])
+        j_b = pyrf.jz(v_xyz, b_t)[0]
+        n_j = pyrf.jz(v_xyz, b_t, method="A")[2]
+        e_dsl = self._vec([1.0, 2.0, 0.0], "DSL")
+        e_z = pyrf.edb(e_dsl, b_xyz.assign_attrs(COORDINATE_SYSTEM="DMPA"))[0]
+
+        for out in [e_ht, v_tht, v_a, j_b, n_j]:
+            self.assertEqual(out.attrs["COORDINATE_SYSTEM"], "GSE")
+
+        self.assertEqual(e_z.attrs["COORDINATE_SYSTEM"], "DSL")
+
+        b_gsm = b_xyz.assign_attrs(COORDINATE_SYSTEM="GSM")
+        for name, func in [
+            ("vht", lambda: pyrf.vht(e_xyz, b_gsm)),
+            ("walen", lambda: pyrf.walen(v_xyz, b_gsm, n_i, [0.0, 0.0, 0.0])),
+            ("jz", lambda: pyrf.jz(v_xyz, b_gsm)),
+            ("edb", lambda: pyrf.edb(e_dsl, b_gsm)),
+        ]:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "same coordinate system"):
+                    func()
+
 
 @ddt
 class DateStrTestCase(unittest.TestCase):

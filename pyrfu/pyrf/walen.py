@@ -6,6 +6,7 @@ import numpy as np
 from scipy import constants
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.units import _check_units
 
 from .pres_anis import pres_anis
@@ -59,15 +60,19 @@ def walen(v_xyz, b_xyz, n_i, v_ht, p_fac=None):
         :math:`\mathbf{V}_A \sqrt{1 - \alpha}`.
     v_tht : xarray.DataArray
         Time series of the velocity in the de Hoffmann-Teller frame,
-        :math:`\mathbf{V} - \mathbf{V}_{HT}` [km/s], on the times of `v_xyz`.
+        :math:`\mathbf{V} - \mathbf{V}_{HT}` [km/s], on the times of `v_xyz`,
+        in the coordinate system of the inputs.
     v_a : xarray.DataArray
         Time series of the Alfvén velocity, :math:`\mathbf{V}_A \sqrt{1 -
-        \alpha}` with `p_fac` [km/s], on the times of `v_xyz`.
+        \alpha}` with `p_fac` [km/s], on the times of `v_xyz`, in the
+        coordinate system of the inputs.
 
     Raises
     ------
     ValueError
-        If `v_ht` is not 3 values, or if no sample has both velocities.
+        If `v_ht` is not 3 values, if no sample has both velocities, or if
+        `v_xyz` and `b_xyz` are in different coordinate systems
+        (``COORDINATE_SYSTEM``).
 
     Notes
     -----
@@ -128,6 +133,9 @@ def walen(v_xyz, b_xyz, n_i, v_ht, p_fac=None):
     _check_units(b_xyz, "nT", "b_xyz")
     _check_units(n_i, "cm^-3", "n_i")
 
+    # The common coordinate system of the inputs (checked)
+    frame = _check_frames({"v_xyz": v_xyz, "b_xyz": b_xyz})
+
     v_ht = np.asarray(v_ht, dtype=np.float64)
 
     if v_ht.shape != (3,):
@@ -161,7 +169,8 @@ def walen(v_xyz, b_xyz, n_i, v_ht, p_fac=None):
     slope, offset = np.polyfit(v_a_fit, v_tht_fit, 1)
     cc = np.corrcoef(v_a_fit, v_tht_fit)[0, 1]
 
-    v_tht = ts_vec_xyz(time, v_tht, {"UNITS": "km/s"})
-    v_a = ts_vec_xyz(time, v_a, {"UNITS": "km/s"})
+    attrs = {"UNITS": "km/s", **_frame_attrs(frame)}
+    v_tht = ts_vec_xyz(time, v_tht, attrs)
+    v_a = ts_vec_xyz(time, v_a, attrs)
 
     return float(slope), float(offset), float(cc), v_tht, v_a
