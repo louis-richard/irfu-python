@@ -64,3 +64,16 @@ def _frame_attrs(frame):
         return {}
 
     return {"COORDINATE_SYSTEM": frame}
+
+
+def _check_frame_is(inp, codes, name):
+    r"""ValueError if inp has a COORDINATE_SYSTEM whose code (_frame_code) is
+    not one of codes, e.g. a transformation from DSL applied to GSE data; no
+    check without it."""
+
+    frame = getattr(inp, "attrs", {}).get("COORDINATE_SYSTEM")
+
+    if frame and _frame_code(frame) not in codes:
+        raise ValueError(
+            f"{name} must be in {' or '.join(codes)} coordinates, not {frame}"
+        )

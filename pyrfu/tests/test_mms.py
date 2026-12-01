@@ -1735,6 +1735,54 @@ class Dsl2GsmTestCase(unittest.TestCase):
         self.assertIsInstance(result, xr.DataArray)
 
 
+class DslFramesTestCase(unittest.TestCase):
+    # dsl2gse, dsl2gsm and rotate_tensor transform from the despun frame (to
+    # it for direction -1): an input labelled with another coordinate system
+    # refused (it would be rotated twice); remove_imoms_background with V and
+    # P in different ones refused
+    @staticmethod
+    def _vec(frame):
+        time = generate_timeline(1.0, 5)
+        return pyrf.ts_vec_xyz(
+            time, np.tile([1.0, 2.0, 3.0], (5, 1)), {"COORDINATE_SYSTEM": frame}
+        )
+
+    def test_dsl_frames(self):
+        spin_axis = np.array([0.0, 0.1, 1.0])
+
+        for func, target in [(mms.dsl2gse, "GSE"), (mms.dsl2gsm, "GSM")]:
+            with self.subTest(target=target):
+                out = func(self._vec("DMPA>Despun Major Principal Axis"), spin_axis)
+                self.assertEqual(out.attrs["COORDINATE_SYSTEM"], target)
+                back = func(out, spin_axis, -1)
+                self.assertEqual(back.attrs["COORDINATE_SYSTEM"], "DSL")
+
+                with self.assertRaisesRegex(ValueError, "despun coordinates"):
+                    func(self._vec(target), spin_axis)
+
+                with self.assertRaisesRegex(ValueError, "coordinates, not DSL"):
+                    func(self._vec("DSL"), spin_axis, -1)
+
+    def test_rotate_tensor_frames(self):
+        time = generate_timeline(1.0, 5)
+        p_gse = pyrf.ts_tensor_xyz(
+            time, np.tile(np.eye(3), (5, 1, 1)), {"COORDINATE_SYSTEM": "GSE"}
+        )
+
+        with self.assertRaisesRegex(ValueError, "despun coordinates, not GSE"):
+            mms.rotate_tensor(p_gse, "gse", np.zeros(3))
+
+        with self.assertRaisesRegex(ValueError, "same coordinate system"):
+            mms.rotate_tensor(p_gse, "fac", self._vec("GSM"))
+
+        v_gse = self._vec("GSE")
+        n_i = pyrf.ts_scalar(time, np.ones(5))
+        p_gsm = p_gse.assign_attrs(COORDINATE_SYSTEM="GSM")
+
+        with self.assertRaisesRegex(ValueError, "same coordinate system"):
+            mms.remove_imoms_background(n_i, v_gse, p_gsm, 0.1 * n_i, 0.01 * n_i)
+
+
 class DslSpinAxisTestCase(unittest.TestCase):
     # The spin axis from the body z axis (default, as irfu-matlab) or from
     # the angular momentum L of DEFATT (the z axis of DMPA)

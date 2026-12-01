@@ -6,6 +6,7 @@ import numpy as np
 from scipy import constants
 
 # Local imports
+from pyrfu._core.frames import _check_frame_is
 from pyrfu._core.units import _check_units
 
 from .resample import resample
@@ -32,6 +33,12 @@ def pres_anis(p_fac, b_xyz):
     p_anis : xarray.DataArray
         Time series of the pressure anisotropy (dimensionless), on the time
         line of p_fac.
+
+    Raises
+    ------
+    ValueError
+        If p_fac is labelled with another coordinate system than
+        field-aligned ("fac", ``COORDINATE_SYSTEM``).
 
     See also
     --------
@@ -68,6 +75,9 @@ def pres_anis(p_fac, b_xyz):
     # The factors assume P in nPa and B in nT
     _check_units(p_fac, "nPa", "p_fac")
     _check_units(b_xyz, "nT", "b_xyz")
+
+    # The pressure in field-aligned coordinates (checked)
+    _check_frame_is(p_fac, ["fac"], "p_fac")
 
     # Get parallel and perpendicular pressure
     p_para = p_fac.data[:, 0, 0]

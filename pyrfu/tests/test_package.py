@@ -25,7 +25,12 @@ from scipy import constants
 import pyrfu
 from pyrfu._core import deprecation as _deprecation
 from pyrfu._core import user_config as _user_config
-from pyrfu._core.frames import _check_frames, _frame_attrs, _frame_code
+from pyrfu._core.frames import (
+    _check_frame_is,
+    _check_frames,
+    _frame_attrs,
+    _frame_code,
+)
 from pyrfu._core.species import (
     _MASS_RATIOS,
     _is_electron,
@@ -227,6 +232,16 @@ class FramesTestCase(unittest.TestCase):
             r"Ecliptic\) must be in the same coordinate system",
         ):
             _check_frames({"b_mms": b_mms, "r_mms": r_mms})
+
+    def test_check_frame_is(self):
+        """An input in one of the expected coordinate systems (or without
+        one) accepted, another refused."""
+        _check_frame_is(self._vector("DMPA"), ["despun"], "inp")
+        _check_frame_is(self._vector(None), ["despun"], "inp")
+        _check_frame_is(np.zeros(3), ["gse"], "inp")
+
+        with self.assertRaisesRegex(ValueError, "inp must be in gse or gsm"):
+            _check_frame_is(self._vector("DSL"), ["gse", "gsm"], "inp")
 
     def test_frame_attrs(self):
         """The attributes of an output in a coordinate system, none for None."""

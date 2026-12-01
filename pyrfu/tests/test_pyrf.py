@@ -8481,6 +8481,18 @@ class PresAnisTestCase(unittest.TestCase):
         )
         self.assertIsInstance(result, xr.DataArray)
 
+    def test_pres_anis_frames(self):
+        # The pressure in field-aligned coordinates ("FAC" of rotate_tensor):
+        # a tensor labelled GSE refused, as walen with it
+        p_fac = generate_ts(64.0, 100, tensor_order=2)
+        b_xyz = generate_ts(64.0, 100, tensor_order=1)
+        p_fac.attrs["COORDINATE_SYSTEM"] = "FAC"
+        pyrf.pres_anis(p_fac, b_xyz)
+
+        p_fac.attrs["COORDINATE_SYSTEM"] = "GSE"
+        with self.assertRaisesRegex(ValueError, "fac coordinates, not GSE"):
+            pyrf.pres_anis(p_fac, b_xyz)
+
 
 class PviTestCase(unittest.TestCase):
     def test_pvi_scalar(self):

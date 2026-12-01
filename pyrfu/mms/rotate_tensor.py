@@ -11,6 +11,7 @@ from numpy.typing import NDArray
 from xarray import DataArray, Dataset
 
 # Local imports
+from pyrfu._core.frames import _check_frame_is, _check_frames
 from pyrfu._core.typing import FloatArray, TimeArray
 from pyrfu.mms.dsl2gse import _transformation_matrix
 from pyrfu.pyrf.calc_fs import calc_fs
@@ -118,6 +119,11 @@ def rotate_tensor(
         * If vec is not a xarray.DataArray, numpy.ndarray or xarray.Dataset.
         * If rot_flag is not a string.
         * If perp is not a string.
+    ValueError
+        If rot_flag is 'fac' and inp and vec are in different coordinate
+        systems, or if rot_flag is 'gse' or 'gsm' and inp is labelled with
+        another coordinate system than DSL, DMPA or DBCS
+        (``COORDINATE_SYSTEM``).
     NotImplementedError
         * If rot_flag is not 'fac', 'rot', 'gse', or 'gsm'.
         * If rot_flag is 'rot' and vec is time dependent.
@@ -184,6 +190,9 @@ def rotate_tensor(
         # field, i.e., vector time series DataArray
         if not isinstance(vec, xr.DataArray):
             raise TypeError("vec must be a xarray.DataArray when rot_flag is 'fac'")
+
+        # The tensor and the magnetic field in one coordinate system (checked)
+        _check_frames({"inp": inp, "vec": vec})
 
         # Resample magnetic field to the same time as the tensor
         b_back: DataArray = resample(vec, inp, f_s=calc_fs(inp))
@@ -257,6 +266,9 @@ def rotate_tensor(
         rot_mat[:, 2, :] = np.ones((n_t, 1), dtype=np.float64) * r_z
 
     elif rot_flag.lower() in ["gse", "gsm"]:
+        # The tensor in the despun frame of the attitude (checked)
+        _check_frame_is(inp, ["despun"], "inp")
+
         # If GSE or GSM coordinates vec must be the spacecraft attitude, i.e.,
         # Dataset with z_ra and z_dec variables
         if not isinstance(vec, xr.Dataset):
