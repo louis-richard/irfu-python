@@ -11,6 +11,7 @@ from numpy.typing import NDArray
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.units import _attrs, _power, _ratio, _units
 from pyrfu.pyrf.avg_4sc import avg_4sc
 from pyrfu.pyrf.c_4_k import c_4_k
@@ -134,7 +135,8 @@ def c_4_grad(
     ValueError
         If r_list or b_list doesn't have 4 elements, if method is not one of
         the above, or if the field is a tensor and method is not "div", or
-        if the field is a scalar and method is not "grad".
+        if the field is a scalar and method is not "grad", or if the inputs
+        are in different coordinate systems (``COORDINATE_SYSTEM``).
 
     Notes
     -----
@@ -192,6 +194,9 @@ def c_4_grad(
     if not all(isinstance(b, DataArray) for b in b_list):
         raise TypeError("All elements of b_list must be xarray.DataArray")
 
+    # The common coordinate system of the positions and fields (checked)
+    frame = _check_frames({"r_list": r_list, "b_list": b_list})
+
     if method not in ["grad", "div", "curl", "bdivb", "curv"]:
         raise ValueError(
             "Invalid method. Must be one of 'grad', 'div', 'curl', 'bdivb', 'curv'"
@@ -242,7 +247,11 @@ def c_4_grad(
     else:
         out_data = _derivative(k_s, b_s, method)
 
+    # A vector or a tensor in the common coordinate system
+    if out_data.ndim == 1:
+        frame = None
+
     out = _to_ts(out_data, time)
-    out.attrs = _attrs({}, units)
+    out.attrs = _attrs(_frame_attrs(frame), units)
 
     return out

@@ -12,6 +12,7 @@ import xarray as xr
 from scipy import linalg
 
 # Local imports
+from pyrfu._core.frames import _check_frames
 from pyrfu._core.units import _check_units
 from pyrfu.pyrf.avg_4sc import avg_4sc
 from pyrfu.pyrf.resample import resample
@@ -106,7 +107,9 @@ def fk_power_spectrum_4sc(
     Raises
     ------
     ValueError
-        If no wave vector in tints is finite.
+        If no wave vector in tints is finite, or if the positions and the
+        magnetic fields, or the fields e, are in different coordinate systems
+        (``COORDINATE_SYSTEM``).
 
     Notes
     -----
@@ -155,6 +158,11 @@ def fk_power_spectrum_4sc(
 
     # The wave numbers are in 1/m for positions in km
     _check_units(r[0], "km", "r")
+
+    # The positions and magnetic fields, and the fields e, each in one
+    # coordinate system (checked)
+    _check_frames({"r": r, "b": b})
+    _check_frames({"e": e})
 
     ic = np.arange(1, 5)
 

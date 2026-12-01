@@ -10,6 +10,7 @@ import xarray as xr
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.units import _check_same_units
 from pyrfu.pyrf.calc_fs import calc_fs
 from pyrfu.pyrf.resample import resample
@@ -35,7 +36,8 @@ def avg_4sc(b_list: Sequence[DataArray]) -> DataArray:
     TypeError
         If b_list is not a list of DataArray or Dataset
     ValueError
-        If the spacecraft have different UNITS.
+        If the spacecraft have different UNITS, or if they are in different
+        coordinate systems (``COORDINATE_SYSTEM``).
 
     Notes
     -----
@@ -76,9 +78,11 @@ def avg_4sc(b_list: Sequence[DataArray]) -> DataArray:
             raise TypeError("elements of b_list must be DataArray or Dataset")
 
     _check_same_units(b_list, "spacecraft")
+    frame = _check_frames({"b_list": b_list})
 
-    # Attributes of the first spacecraft, labelled as the average (copy)
-    attrs = dict(b_list_r[0].attrs)
+    # Attributes of the first spacecraft, labelled as the average, in the
+    # common coordinate system (copy)
+    attrs = {**b_list_r[0].attrs, **_frame_attrs(frame)}
 
     for key in ["probe", "mms", "MMS", "mmsId"]:
         if key in attrs:

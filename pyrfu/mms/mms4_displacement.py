@@ -10,6 +10,8 @@ import xarray as xr
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames
+
 from ..pyrf.resample import resample
 
 # Spacecraft pairs (0-based), as irfu-matlab: 12, 13, 14, 23, 24, 34
@@ -51,7 +53,8 @@ def mms4_displacement(
     Raises
     ------
     ValueError
-        If `b_mms` or `r_mms` does not have four time series.
+        If `b_mms` or `r_mms` does not have four time series, or if the
+        inputs are in different coordinate systems (``COORDINATE_SYSTEM``).
 
     Notes
     -----
@@ -78,6 +81,9 @@ def mms4_displacement(
 
     if len(b_mms) != 4 or len(r_mms) != 4:
         raise ValueError("b_mms and r_mms must have the time series of 4 spacecraft")
+
+    # The fields and positions in one coordinate system (checked)
+    _check_frames({"b_mms": b_mms, "r_mms": r_mms})
 
     b_ref = b_mms[0]
     b_xyz = [resample(b, b_ref).data[:, :3] for b in b_mms]

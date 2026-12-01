@@ -10,6 +10,7 @@ from scipy import constants
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.units import _check_units
 from pyrfu.pyrf.avg_4sc import avg_4sc
 from pyrfu.pyrf.c_4_grad import _derivative, _to_ts
@@ -74,7 +75,8 @@ def c_4_j(
     TypeError
         If r_list or b_list is not a list or a tuple.
     ValueError
-        If r_list or b_list doesn't contain the 4 spacecraft.
+        If r_list or b_list doesn't contain the 4 spacecraft, or if the
+        inputs are in different coordinate systems (``COORDINATE_SYSTEM``).
 
     See also
     --------
@@ -134,6 +136,9 @@ def c_4_j(
     if b_list[0].ndim != 2:
         raise ValueError("b_list must be time series of vectors (time, 3)")
 
+    # The common coordinate system of the inputs (checked)
+    frame = _check_frames({"r_list": r_list, "b_list": b_list})
+
     # The factors assume positions in km and fields in nT
     _check_units(r_list[0], "km", "r_list")
     _check_units(b_list[0], "nT", "b_list")
@@ -171,11 +176,12 @@ def c_4_j(
     div_pb = div_t_shear.copy()
     div_pb.data -= jxb.data
 
-    # SI units
+    # SI units, the vectors in the common coordinate system
+    div_b.attrs["UNITS"] = "A/m^2"
+
     for out, units in zip(
-        [j, div_b, jxb, div_t_shear, div_pb],
-        ["A/m^2", "A/m^2", "N/m^3", "N/m^3", "N/m^3"],
+        [j, jxb, div_t_shear, div_pb], ["A/m^2", "N/m^3", "N/m^3", "N/m^3"]
     ):
-        out.attrs["UNITS"] = units
+        out.attrs = {"UNITS": units, **_frame_attrs(frame)}
 
     return j, div_b, b_avg, jxb, div_t_shear, div_pb

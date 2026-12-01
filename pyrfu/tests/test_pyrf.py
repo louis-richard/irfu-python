@@ -9650,6 +9650,91 @@ class C4DriftsFluidTestCase(unittest.TestCase):
             pyrf.c_4_drifts_fluid(*inputs, "ions")
 
 
+class FourScFramesTestCase(unittest.TestCase):
+    # Four-spacecraft routines: the positions and fields of all the
+    # spacecraft in one coordinate system, the vector and tensor outputs
+    # labelled with it
+    @staticmethod
+    def _inputs(n_t=8):
+        # Linear field B0 + A r (nT) on a tetrahedron of ~10 km, positions in
+        # GSE, fields unlabelled; velocities and pressures (FPI-like)
+        rng = np.random.default_rng(0)
+        r_sc = 10.0 * rng.normal(size=(4, 3))
+        a_mat = 0.1 * rng.normal(size=(3, 3))
+        time = generate_timeline(1.0, n_t)
+        jitter = 0.01 * np.arange(n_t)[:, None]
+        r_mms = [
+            pyrf.ts_vec_xyz(
+                time, np.tile(r, (n_t, 1)), {"UNITS": "km", "COORDINATE_SYSTEM": "GSE"}
+            )
+            for r in r_sc
+        ]
+        b_mms = [
+            pyrf.ts_vec_xyz(
+                time, [5.0, -3.0, 20.0] + a_mat @ r + jitter, {"UNITS": "nT"}
+            )
+            for r in r_sc
+        ]
+        v_mms = [
+            pyrf.ts_vec_xyz(time, [-300.0, 50.0, 0.0] + a_mat @ r + jitter)
+            for r in r_sc
+        ]
+        p_mms = [
+            pyrf.ts_tensor_xyz(time, np.tile(np.eye(3), (n_t, 1, 1)) * (1.0 + r[0]))
+            for r in r_sc
+        ]
+        return r_mms, b_mms, v_mms, p_mms
+
+    def test_four_sc_frames_labels(self):
+        r_mms, b_mms, v_mms, p_mms = self._inputs()
+        b_gse = [b_xyz.assign_attrs(COORDINATE_SYSTEM="GSE") for b_xyz in b_mms]
+        j_xyz, div_b, _, jxb, _, _ = pyrf.c_4_j(r_mms, b_mms)
+        d_xyz, pi_xyz, _, _ = pyrf.pid_4sc(r_mms, v_mms, p_mms)
+
+        for out in [
+            pyrf.c_4_grad(r_mms, b_mms, "curl"),
+            pyrf.c_4_grad(r_mms, b_mms, "grad"),
+            pyrf.c_4_k(r_mms)[0],
+            pyrf.c_4_r(r_mms)[0],
+            pyrf.avg_4sc([b_mms[0], *b_gse[1:]]),
+            pyrf.nanavg_4sc([b_mms[0], *b_gse[1:]]),
+            j_xyz,
+            jxb,
+            d_xyz,
+            pi_xyz,
+            pyrf.mdd(r_mms, b_mms).n_max,
+        ]:
+            self.assertEqual(out.attrs["COORDINATE_SYSTEM"], "GSE")
+
+        # Scalars without coordinate system
+        self.assertNotIn("COORDINATE_SYSTEM", pyrf.c_4_grad(r_mms, b_mms, "div").attrs)
+        self.assertNotIn("COORDINATE_SYSTEM", div_b.attrs)
+
+    def test_four_sc_frames_mismatch(self):
+        r_mms, b_mms, v_mms, p_mms = self._inputs()
+        b_gsm = [b_xyz.assign_attrs(COORDINATE_SYSTEM="GSE") for b_xyz in b_mms]
+        b_gsm[2] = b_gsm[2].assign_attrs(COORDINATE_SYSTEM="GSM")
+        r_gsm = [*r_mms[:3], r_mms[3].assign_attrs(COORDINATE_SYSTEM="GSM")]
+        tint = [str(r_mms[0].time.data[0]), str(r_mms[0].time.data[-1])]
+
+        for name, func in [
+            ("c_4_grad", lambda: pyrf.c_4_grad(r_mms, b_gsm)),
+            ("c_4_j", lambda: pyrf.c_4_j(r_mms, b_gsm)),
+            ("c_4_k", lambda: pyrf.c_4_k(r_gsm)),
+            ("c_4_r", lambda: pyrf.c_4_r(r_gsm)),
+            ("avg_4sc", lambda: pyrf.avg_4sc(b_gsm)),
+            ("nanavg_4sc", lambda: pyrf.nanavg_4sc(b_gsm)),
+            ("mdd", lambda: pyrf.mdd(r_mms, b_gsm)),
+            ("pid_4sc", lambda: pyrf.pid_4sc(r_mms, b_gsm, p_mms)),
+            ("pvi_4sc", lambda: pyrf.pvi_4sc(b_gsm)),
+            ("c_4_v", lambda: pyrf.c_4_v(r_gsm, list(r_mms[0].time.data[:4]))),
+            ("c_4_v_xcorr", lambda: pyrf.c_4_v_xcorr(tint, b_gsm, r_mms)),
+        ]:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "same coordinate system"):
+                    func()
+
+
 class StDiffTestCase(unittest.TestCase):
     def test_st_diff_values(self):
         # Field B0 + A (r - V t), with A symmetric of eigenvectors l, m, n

@@ -10,6 +10,7 @@ import xarray as xr
 from xarray import DataArray, Dataset
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.units import _attrs, _power, _units
 
 from .c_4_grad import c_4_grad
@@ -51,12 +52,18 @@ def mdd(
           (time, idx), in the units of the gradient squared ((nT/km)^2 for
           MMS).
         * n_max, n_mid, n_min : the unit eigenvectors (time, comp), in the
-          frame of the positions.
+          coordinate system of the inputs.
         * dim : the dimensionality D1, D2 and D3 (time, idx) of Rezeau et al.
           (2018) [2]_, (lambda_max - lambda_mid) / lambda_max, (lambda_mid -
           lambda_min) / lambda_max and lambda_min / lambda_max, between 0 and
           1 and of sum 1: close to 1 for a one-, two- or three-dimensional
           structure, respectively; NaN where the gradient is zero.
+
+    Raises
+    ------
+    ValueError
+        If the inputs are in different coordinate systems
+        (``COORDINATE_SYSTEM``).
 
     See Also
     --------
@@ -131,8 +138,8 @@ def mdd(
             / lam[:, :1]
         )
 
-    # The eigenvectors in the frame of the positions
-    attrs = {k: v for k, v in r_mms[0].attrs.items() if k == "COORDINATE_SYSTEM"}
+    # The eigenvectors in the common coordinate system (checked by c_4_grad)
+    attrs = _frame_attrs(_check_frames({"r_mms": r_mms, "b_mms": b_mms}))
 
     out = xr.Dataset(
         {

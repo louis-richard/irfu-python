@@ -4598,6 +4598,28 @@ class Mms4DisplacementTestCase(unittest.TestCase):
             r_perp.data[:, 0], np.linalg.norm(r_12 - (r_12 @ b_hat) * b_hat)
         )
 
+    def test_mms4_displacement_frames(self):
+        # Positions and fields of the spacecraft in one coordinate system:
+        # one position in GSM refused (as fk_power_spectrum_4sc)
+        time = generate_timeline(16.0, 32)
+        b_mms = [self._constant(time, [0.0, 0.0, 20.0]) for _ in range(4)]
+        r_mms = [self._constant(time, o) for o in self.offsets]
+        for r_xyz in r_mms[:3]:
+            r_xyz.attrs["COORDINATE_SYSTEM"] = "GSE"
+        r_mms[3].attrs["COORDINATE_SYSTEM"] = "GSM"
+        tint = [str(time[0]), str(time[-1])]
+
+        with self.assertRaisesRegex(ValueError, r"r_mms\[3\] \(GSM\)"):
+            mms.mms4_displacement(b_mms, r_mms)
+
+        with self.assertRaisesRegex(ValueError, r"r\[3\] \(GSM\)"):
+            mms.fk_power_spectrum_4sc(b_mms, r_mms, b_mms, tint)
+
+        e_mms = [b_xyz.assign_attrs(COORDINATE_SYSTEM="GSE") for b_xyz in b_mms]
+        e_mms[1] = e_mms[1].assign_attrs(COORDINATE_SYSTEM="GSM")
+        with self.assertRaisesRegex(ValueError, r"e\[1\] \(GSM\)"):
+            mms.fk_power_spectrum_4sc(e_mms, [r_mms[0]] * 4, b_mms, tint)
+
     def test_mms4_displacement_resamples_to_mms1_field(self):
         # Positions at 1 Hz drifting along z at 2 km/s, B at 16 Hz: R is
         # interpolated to the B times of MMS1

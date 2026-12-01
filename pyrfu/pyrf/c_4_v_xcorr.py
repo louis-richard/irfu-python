@@ -12,6 +12,7 @@ from scipy import optimize, signal
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames
 from pyrfu._core.time import _seconds
 
 from .iso86012datetime64 import iso86012datetime64
@@ -499,8 +500,9 @@ def c_4_v_xcorr(
         If fit is not "none", "scale" or "scale_offset", if f_max is not
         positive, if frame is not "spacecraft" or "positions", if a signal
         does not cover tint extended by the search window, has NaN or a gap
-        there, if the pattern does not cover tint, or if the positions do not
-        cover the middle of tint.
+        there, if the pattern does not cover tint, if the positions do not
+        cover the middle of tint, or if the signals, or the positions, of the
+        spacecraft are in different coordinate systems (``COORDINATE_SYSTEM``).
 
     Warns
     -----
@@ -640,6 +642,11 @@ def c_4_v_xcorr(
 
     if not all(isinstance(inp, DataArray) for inp in [*s_mms, *r_mms]):
         raise TypeError("s_mms and r_mms must be lists of xarray.DataArray")
+
+    # The signals, and the positions, of the spacecraft each in one coordinate
+    # system (checked)
+    _check_frames({"s_mms": s_mms})
+    _check_frames({"r_mms": r_mms})
 
     if fit not in ("none", "scale", "scale_offset"):
         raise ValueError(f'fit must be "none", "scale" or "scale_offset", not {fit}')
