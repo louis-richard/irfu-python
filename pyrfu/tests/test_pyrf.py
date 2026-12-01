@@ -9194,6 +9194,85 @@ class MddTestCase(unittest.TestCase):
         self.assertTrue(np.all(np.isnan(result.dim.data)))
 
 
+class C4DdtTestCase(unittest.TestCase):
+    @staticmethod
+    def _fields(f_func, w_b=(0.0, 0.0, 0.0), n_t=40):
+        # Field f_func(r, t) at 8 Hz at the four spacecraft (tetrahedron of
+        # ~10 km), moving at w_b (km/s, positions at 1 Hz); flow velocity
+        # u = (100, -50, 20) km/s at 8 Hz
+        rng = np.random.default_rng(0)
+        r_sc = 10.0 * rng.normal(size=(4, 3))
+        t_r = generate_timeline(1.0, n_t // 8 + 1)
+        t_f = generate_timeline(8.0, n_t)
+        s_r = np.arange(len(t_r))[:, None]
+        s_f = np.arange(n_t)[:, None] / 8.0
+        r_attrs = {"UNITS": "km"}
+        r_mms = [pyrf.ts_vec_xyz(t_r, r + s_r * np.array(w_b), r_attrs) for r in r_sc]
+        f_mms = [
+            pyrf.ts_vec_xyz(t_f, f_func(r + s_f * np.array(w_b), s_f), {"UNITS": "nT"})
+            for r in r_sc
+        ]
+        v_data = np.tile([100.0, -50.0, 20.0], (n_t, 1))
+        v_mms = [pyrf.ts_vec_xyz(t_f, v_data, {"UNITS": "km/s"}) for _ in r_sc]
+        return r_mms, f_mms, v_mms
+
+    def test_c_4_ddt_vector(self):
+        # f = B0 + A r + C t (nT): partial C, convective C + A u (nT/s)
+        rng = np.random.default_rng(1)
+        a_mat = 0.1 * rng.normal(size=(3, 3))
+        c_vec = np.array([0.5, -0.2, 0.1])
+        u_vec = np.array([100.0, -50.0, 20.0])
+
+        def f_func(r_xyz, t_s):
+            return np.array([5.0, -3.0, 20.0]) + r_xyz @ a_mat.T + t_s * c_vec
+
+        r_mms, f_mms, v_mms = self._fields(f_func)
+        partial = pyrf.c_4_ddt(r_mms, f_mms, flag="partial")
+        convective = pyrf.c_4_ddt(r_mms, f_mms, v_mms)
+
+        np.testing.assert_allclose(partial.data, np.tile(c_vec, (40, 1)), atol=1e-9)
+        np.testing.assert_allclose(
+            convective.data, np.tile(c_vec + a_mat @ u_vec, (40, 1)), rtol=1e-9
+        )
+        np.testing.assert_array_equal(convective.time.data, f_mms[0].time.data)
+        self.assertEqual(convective.attrs["UNITS"], "nT/s")
+
+    def test_c_4_ddt_moving_barycentre(self):
+        # Static scalar f = g . r seen by spacecraft moving at w_b = (3, 1, -2)
+        # km/s: the average changes at g . w_b, the partial derivative is
+        # zero and the convective one u . g (nT/s)
+        g_vec = np.array([0.2, -0.1, 0.3])
+        w_b = (3.0, 1.0, -2.0)
+        r_mms, f_mms, v_mms = self._fields(
+            lambda r, t: (r @ g_vec)[:, None] * np.ones((1, 3)), w_b
+        )
+        f_mms = [pyrf.ts_scalar(f_s.time.data, f_s.data[:, 0]) for f_s in f_mms]
+
+        np.testing.assert_allclose(
+            pyrf.gradient(pyrf.avg_4sc(f_mms)).data, g_vec @ w_b, rtol=1e-9
+        )
+        partial = pyrf.c_4_ddt(r_mms, f_mms, v_mms, flag="partial")
+        np.testing.assert_allclose(partial.data, 0.0, atol=1e-9)
+        convective = pyrf.c_4_ddt(r_mms, f_mms, v_mms)
+        np.testing.assert_allclose(
+            convective.data, g_vec @ [100.0, -50.0, 20.0], rtol=1e-9
+        )
+
+    def test_c_4_ddt_input_errors(self):
+        r_mms, f_mms, v_mms = self._fields(lambda r, t: r + 0.0 * t)
+
+        with self.assertRaisesRegex(ValueError, "flag"):
+            pyrf.c_4_ddt(r_mms, f_mms, v_mms, flag="total")
+
+        with self.assertRaisesRegex(ValueError, "v_mms"):
+            pyrf.c_4_ddt(r_mms, f_mms)
+
+        t_f = f_mms[0].time.data
+        tensors = [pyrf.ts_tensor_xyz(t_f, np.zeros((len(t_f), 3, 3)))] * 4
+        with self.assertRaisesRegex(ValueError, "scalar or a vector"):
+            pyrf.c_4_ddt(r_mms, tensors, v_mms)
+
+
 class C4DriftsGcTestCase(unittest.TestCase):
     @staticmethod
     def _fields(b_func, f_s=8.0, n_t=16):
