@@ -8,6 +8,7 @@ from .average_vdf import average_vdf
 from .avg_4sc import avg_4sc
 from .brazil import brazil
 from .c_4_ddt import c_4_ddt
+from .c_4_drifts_fluid import c_4_drifts_fluid
 from .c_4_drifts_gc import c_4_drifts_gc
 from .c_4_grad import c_4_grad
 from .c_4_j import c_4_j
@@ -136,6 +137,7 @@ __all__ = [
     "avg_4sc",
     "brazil",
     "c_4_ddt",
+    "c_4_drifts_fluid",
     "c_4_drifts_gc",
     "c_4_grad",
     "c_4_j",

@@ -9362,6 +9362,153 @@ class C4DriftsGcTestCase(unittest.TestCase):
         np.testing.assert_allclose(result.grad.data, ref.grad.data)
 
 
+class C4DriftsFluidTestCase(unittest.TestCase):
+    @staticmethod
+    def _inputs(b_func, p_func, v_func, n_t=16):
+        # Fields at 16 Hz (E = 1 mV/m along y), moments at 4 Hz (n = 10
+        # cm^-3) at the four spacecraft (tetrahedron of ~10 km, barycentre at
+        # the origin); P = p_func(r, b) and V = v_func(r, t)
+        rng = np.random.default_rng(0)
+        r_sc = 10.0 * rng.normal(size=(4, 3))
+        r_sc -= np.mean(r_sc, axis=0)
+        t_mom = generate_timeline(4.0, n_t)
+        t_fld = generate_timeline(16.0, 4 * n_t)
+        t_s = np.arange(n_t) / 4.0
+        attrs = {"COORDINATE_SYSTEM": "gse"}
+        r_mms, e_mms, b_mms, n_mms, v_mms, p_mms = [], [], [], [], [], []
+
+        for r_xyz in r_sc:
+            b_xyz = np.asarray(b_func(r_xyz), dtype=np.float64)
+            b_hat = b_xyz / np.linalg.norm(b_xyz)
+            r_mms.append(
+                pyrf.ts_vec_xyz(t_mom, np.tile(r_xyz, (n_t, 1)), {"UNITS": "km"})
+            )
+            e_data = np.tile([0.0, 1.0, 0.0], (4 * n_t, 1))
+            e_mms.append(pyrf.ts_vec_xyz(t_fld, e_data, {"UNITS": "mV/m", **attrs}))
+            b_data = np.tile(b_xyz, (4 * n_t, 1))
+            b_mms.append(pyrf.ts_vec_xyz(t_fld, b_data, {"UNITS": "nT", **attrs}))
+            n_mms.append(pyrf.ts_scalar(t_mom, np.full(n_t, 10.0), {"UNITS": "cm^-3"}))
+            v_data = np.array([v_func(r_xyz, t) for t in t_s])
+            v_mms.append(pyrf.ts_vec_xyz(t_mom, v_data, {"UNITS": "km/s", **attrs}))
+            p_data = np.tile(p_func(r_xyz, b_hat), (n_t, 1, 1))
+            p_mms.append(pyrf.ts_tensor_xyz(t_mom, p_data, {"UNITS": "nPa"}))
+
+        return r_mms, e_mms, b_mms, n_mms, v_mms, p_mms
+
+    @staticmethod
+    def _gyrotropic(p_para, p_perp):
+        return lambda r, b: p_perp * np.eye(3) + (p_para - p_perp) * np.outer(b, b)
+
+    def test_c_4_drifts_fluid_diamagnetic(self):
+        # B = 20 nT z, p = 0.1 + 1e-3 x nPa (isotropic), V = (100, 0, 50)
+        # km/s: E x B = 50 km/s along x, diamagnetic drift g / (q n B0) y
+        # (31.2 km/s for the ions, opposite for the electrons), no other
+        # drift, u_perp = (100, 0, 0) km/s, on the time line of the moments
+        g_si = 1e-3 * 1e-9 / 1e3
+        v_dia = 1e-3 * g_si / (constants.e * 1e7 * 20e-9)
+        inputs = self._inputs(
+            lambda r: [0.0, 0.0, 20.0],
+            lambda r, b: (0.1 + 1e-3 * r[0]) * np.eye(3),
+            lambda r, t: [100.0, 0.0, 50.0],
+        )
+        result = pyrf.c_4_drifts_fluid(*inputs, "ions")
+
+        np.testing.assert_array_equal(result.time.data, inputs[3][0].time.data)
+        np.testing.assert_allclose(result.exb.data, np.tile([50.0, 0.0, 0.0], (16, 1)))
+        np.testing.assert_allclose(
+            result.dia.data, np.tile([0.0, v_dia, 0.0], (16, 1)), atol=1e-9
+        )
+        for name in ["curv", "agyro", "pol"]:
+            np.testing.assert_allclose(result[name].data, 0.0, atol=1e-9)
+
+        np.testing.assert_allclose(
+            result.total.data, result.exb.data + result.dia.data, atol=1e-9
+        )
+        np.testing.assert_allclose(
+            result.u_perp.data, np.tile([100.0, 0.0, 0.0], (16, 1)), atol=1e-9
+        )
+        self.assertEqual(result.dia.attrs["UNITS"], "km/s")
+        self.assertEqual(result.dia.attrs["COORDINATE_SYSTEM"], "gse")
+        self.assertEqual(result.attrs["charge"], 1.0)
+
+        electrons = pyrf.c_4_drifts_fluid(*inputs, "electrons")
+        np.testing.assert_allclose(electrons.exb.data, result.exb.data)
+        np.testing.assert_allclose(electrons.dia.data, -result.dia.data)
+
+        with self.assertRaisesRegex(ValueError, "Invalid species"):
+            pyrf.c_4_drifts_fluid(*inputs, "bazinga")
+
+    def test_c_4_drifts_fluid_curvature(self):
+        # Circular field lines of radius R = 10^4 km about an axis along z
+        # through (-R, 0, 0), B0 = 20 nT, gyrotropic pressure p_para = 0.3,
+        # p_perp = 0.2 nPa: curvature drift (p_para - p_perp) / (q n B0 R) z
+        # (0.312 km/s), to the linear estimate (order L / R ~ 1e-3)
+        def b_func(r_xyz):
+            x_c, y_c = r_xyz[0] + 1e4, r_xyz[1]
+            return 20.0 * np.array([-y_c, x_c, 0.0]) / np.hypot(x_c, y_c)
+
+        v_curv = 1e-3 * 0.1e-9 / (constants.e * 1e7 * 20e-9 * 1e7)
+        inputs = self._inputs(
+            b_func, self._gyrotropic(0.3, 0.2), lambda r, t: [0.0, 0.0, 0.0]
+        )
+        result = pyrf.c_4_drifts_fluid(*inputs, "ions")
+
+        np.testing.assert_allclose(
+            result.curv.data, np.tile([0.0, 0.0, v_curv], (16, 1)), rtol=2e-3, atol=1e-9
+        )
+        for name in ["dia", "agyro", "pol"]:
+            np.testing.assert_allclose(result[name].data, 0.0, atol=1e-9)
+
+    def test_c_4_drifts_fluid_agyrotropic(self):
+        # B = 20 nT z, P = 0.1 I + Pi with Pi_xy = Pi_yx = 1e-3 x nPa:
+        # div Pi = 1e-3 nPa/km y, agyrotropic drift -h / (q n B0) x
+        # (-31.2 km/s), no diamagnetic or curvature drift
+        def p_func(r_xyz, _):
+            p_xyz = 0.1 * np.eye(3)
+            p_xyz[0, 1] = p_xyz[1, 0] = 1e-3 * r_xyz[0]
+            return p_xyz
+
+        v_agyro = 1e-3 * 1e-15 / (constants.e * 1e7 * 20e-9)
+        inputs = self._inputs(
+            lambda r: [0.0, 0.0, 20.0], p_func, lambda r, t: [0.0, 0.0, 0.0]
+        )
+        result = pyrf.c_4_drifts_fluid(*inputs, "ions")
+
+        np.testing.assert_allclose(
+            result.agyro.data, np.tile([-v_agyro, 0.0, 0.0], (16, 1)), atol=1e-9
+        )
+        for name in ["dia", "curv"]:
+            np.testing.assert_allclose(result[name].data, 0.0, atol=1e-9)
+
+    def test_c_4_drifts_fluid_polarisation(self):
+        # B = 20 nT z, V = a t (1 + k x) x (a = 1 km/s^2, k = 0.01 /km):
+        # du/dt = a + (a t) (a t k) = a (1 + a k t^2) x at the barycentre,
+        # polarisation drift m du/dt / (q B0) y, proportional to m / q (O+
+        # 15.88, alphas 1.99)
+        a_acc, k_x = 1.0, 0.01
+        t_s = np.arange(16) / 4.0
+        inputs = self._inputs(
+            lambda r: [0.0, 0.0, 20.0],
+            self._gyrotropic(0.1, 0.1),
+            lambda r, t: [a_acc * t * (1.0 + k_x * r[0]), 0.0, 0.0],
+        )
+        result = pyrf.c_4_drifts_fluid(*inputs, "ions")
+        du_dt = 1e3 * a_acc * (1.0 + a_acc * k_x * t_s**2)
+        v_pol = 1e-3 * constants.m_p * du_dt / (constants.e * 20e-9)
+
+        np.testing.assert_allclose(result.pol.data[:, 1], v_pol, rtol=1e-9)
+        np.testing.assert_allclose(result.pol.data[:, [0, 2]], 0.0, atol=1e-12)
+
+        oxygen = pyrf.c_4_drifts_fluid(*inputs, "oxygen+")
+        ratio = (15.99491461957 * constants.atomic_mass - constants.m_e) / constants.m_p
+        np.testing.assert_allclose(oxygen.pol.data, ratio * result.pol.data)
+        alphas = pyrf.c_4_drifts_fluid(*inputs, "alphas")
+        m_alpha = constants.physical_constants["alpha particle mass"][0]
+        np.testing.assert_allclose(
+            alphas.pol.data, m_alpha / constants.m_p / 2 * result.pol.data
+        )
+
+
 class StDiffTestCase(unittest.TestCase):
     def test_st_diff_values(self):
         # Field B0 + A (r - V t), with A symmetric of eigenvectors l, m, n
