@@ -3384,6 +3384,11 @@ class DynamicPressTestCase(unittest.TestCase):
         self.assertAlmostEqual(p_ion, 1.338, places=3)
         self.assertEqual(result.attrs["UNITS"], "nPa")
 
+        # Any species of the table: alphas (He2+) are 3.97 times heavier
+        result = pyrf.dynamic_press(n_s, v_xyz, "alphas")
+        m_alpha = constants.physical_constants["alpha particle mass"][0]
+        np.testing.assert_allclose(result.data, p_ion * m_alpha / constants.m_p)
+
         result = pyrf.dynamic_press(n_s, v_xyz, "electrons")
         p_ele = p_ion * constants.m_e / constants.m_p
         np.testing.assert_allclose(result.data, p_ele, rtol=1e-12)

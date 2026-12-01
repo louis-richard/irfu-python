@@ -555,8 +555,9 @@ def psd_moments(
         phase-space density or a differential energy or particle flux, see
         `vdf_convert`. The ``species`` attribute gives the mass (e.g. "ions",
         "electrons", "oxygen+", "helium++") and the optional ``charge``
-        attribute the charge of the ions (1 by default, e.g. 2 for the HPCA
-        He++ skymaps).
+        attribute the charge of the ions (by default that of the species, 2
+        for the alphas, e.g. the HPCA He++ skymaps, and O++, 1 for the other
+        ions).
     sc_pot : xarray.DataArray
         Time series of the spacecraft potential. The ions gain q V and the
         electrons lose e V (the energies at infinity, see Notes).

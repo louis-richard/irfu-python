@@ -51,7 +51,8 @@ def vdf_velocity(vdf, sc_pot=None, rotation=None):
         Spacecraft potential (V): a time series, resampled to the times of
         `vdf`, a scalar or (time,) values. The energies are corrected as in
         irfu-matlab PDist.v and `psd_moments`: the ions gain q V, with q the
-        ``charge`` attribute (1 by default, 2 for the HPCA He++), and the
+        ``charge`` attribute (by default that of the species, 2 for the
+        alphas, e.g. the HPCA He++, and O++, 1 for the other ions), and the
         electrons lose e V. Default is no correction.
     rotation : array_like, Optional
         3x3 matrix, or (time, 3, 3) matrices, whose rows are the new unit

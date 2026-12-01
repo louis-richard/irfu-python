@@ -7,6 +7,7 @@ import xarray as xr
 from scipy import constants
 
 # Local imports
+from pyrfu._core.species import _CHARGES, _is_electron
 from pyrfu._core.time_attrs import _TIME_ATTRS
 from pyrfu.mms._internal.psd_units import _mass_ratio
 from pyrfu.pyrf.resample import resample
@@ -91,22 +92,23 @@ def _mass(vdf):
 
 def _charge_sign(vdf):
     r"""Sign of the charge of the species of the distribution."""
-    is_electron = str(vdf.attrs["species"]).lower() in ["electrons", "electron", "e"]
-
-    if is_electron:
+    if _is_electron(vdf.attrs["species"]):
         return -1.0
     return 1.0
 
 
 def _charge(vdf):
     r"""Charge of the species of the distribution in elementary charges: -1
-    for the electrons, else the ``charge`` attribute (1 by default, 2 for the
-    HPCA He++), as psd_moments and vdf_projection."""
+    for the electrons, else the ``charge`` attribute (2 for the HPCA He++),
+    else that of the species (2 for the alphas and O++, 1 otherwise), as
+    psd_moments and vdf_projection."""
 
     if _charge_sign(vdf) < 0:
         return -1.0
 
-    return float(vdf.attrs.get("charge", 1))
+    species = str(vdf.attrs["species"]).lower()
+
+    return float(vdf.attrs.get("charge", _CHARGES.get(species, 1.0)))
 
 
 def _sc_pot(vdf, sc_pot):

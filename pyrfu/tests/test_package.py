@@ -17,10 +17,19 @@ import unittest
 import warnings
 from unittest import mock
 
+# 3rd party imports
+from scipy import constants
+
 # Local imports
 import pyrfu
 from pyrfu._core import deprecation as _deprecation
 from pyrfu._core import user_config as _user_config
+from pyrfu._core.species import (
+    _MASS_RATIOS,
+    _is_electron,
+    _species_charge,
+    _species_mass,
+)
 
 
 class PackageLoggerTestCase(unittest.TestCase):
@@ -175,6 +184,25 @@ class DeprecationTestCase(unittest.TestCase):
         self.assertEqual(vdf_reduce.__name__, "vdf_reduce")
         self.assertEqual(vdf_reduce.__doc__, "Reduce.")
         self.assertEqual(reduce.__name__, "reduce")
+
+
+class SpeciesTestCase(unittest.TestCase):
+    """Tests of the species table of pyrfu._core.species."""
+
+    def test_species_masses_charges(self):
+        """Masses in kg and charges in elementary charges, by name."""
+        self.assertEqual(_species_mass("Electrons"), constants.m_e)
+        self.assertEqual(_species_mass("ions"), constants.m_p)
+        self.assertAlmostEqual(_MASS_RATIOS["alphas"], 3.9726, places=4)
+        self.assertAlmostEqual(_MASS_RATIOS["oxygen+"], 15.879, places=3)
+        self.assertEqual(_species_charge("helium++"), 2.0)
+        self.assertEqual(_species_charge("oxygen+"), 1.0)
+        self.assertEqual(_species_charge("e"), -1.0)
+        self.assertTrue(_is_electron("electron"))
+        self.assertFalse(_is_electron("ions"))
+
+        with self.assertRaisesRegex(ValueError, "Invalid species"):
+            _species_mass("bazinga")
 
 
 class UserConfigTestCase(unittest.TestCase):

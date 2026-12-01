@@ -5332,18 +5332,24 @@ class PsdMomentsTestCase(unittest.TestCase):
         np.testing.assert_allclose(np.diag(t.data[0]), 1000.0 * ratio, rtol=0.01)
 
     def test_psd_moments_charge(self):
-        # Ions of charge q gain q V: He++ (charge 2) at V is He at 2 V
+        # Ions of charge q gain q V: He++ (charge 2) at V is charge 1 at 2 V;
+        # without the charge attribute, that of the species (2 for He++)
         vdf, sc_pot = self._drifting_maxwellian(1.0, 1000.0, [0.0] * 3)
         vdf.attrs["species"] = "helium++"
         sc_pot.data[:] = 20.0
         vdf_2 = vdf.copy()
         vdf_2.attrs = {**vdf.attrs, "charge": 2}
+        vdf_1 = vdf.copy()
+        vdf_1.attrs = {**vdf.attrs, "charge": 1}
         n_2 = mms.psd_moments(vdf_2, sc_pot)[0]
-        n_1 = mms.psd_moments(vdf, 2.0 * sc_pot)[0]
+        n_1 = mms.psd_moments(vdf_1, 2.0 * sc_pot)[0]
 
         np.testing.assert_allclose(n_2.data, n_1.data, rtol=1e-12)
+        np.testing.assert_allclose(
+            mms.psd_moments(vdf, sc_pot)[0].data, n_2.data, rtol=1e-12
+        )
         self.assertFalse(
-            np.allclose(n_2.data, mms.psd_moments(vdf, sc_pot)[0].data, rtol=1e-6)
+            np.allclose(n_2.data, mms.psd_moments(vdf_1, sc_pot)[0].data, rtol=1e-6)
         )
 
         vdf.attrs["species"] = "bazinga"
@@ -16073,7 +16079,8 @@ class VdfProjectionTestCase(unittest.TestCase):
 
     def test_vdf_projection_species(self):
         # O+ Maxwellian with the speeds of the proton one: the same peak
-        # speed. He++ (charge 2) at V is He at 2 V.
+        # speed. He++ (charge 2) at V is charge 1 at 2 V; without the charge
+        # attribute, that of the species (2 for He++).
         vdf = self._maxwellian([400.0, 0.0, 0.0])
         m_o = 15.99491461957 * constants.atomic_mass - constants.electron_mass
         ratio = m_o / constants.proton_mass
@@ -16087,11 +16094,14 @@ class VdfProjectionTestCase(unittest.TestCase):
 
         vdf.attrs["species"] = "helium++"
         sc_pot = pyrf.ts_scalar(vdf.time.data, np.full(2, 20.0))
+        v_2 = mms.vdf_projection(vdf, tint, sc_pot=sc_pot)[0]
+        vdf.attrs["charge"] = 1
         v_1 = mms.vdf_projection(vdf, tint, sc_pot=2.0 * sc_pot)[0]
         vdf.attrs["charge"] = 2
         np.testing.assert_allclose(
             mms.vdf_projection(vdf, tint, sc_pot=sc_pot)[0], v_1, rtol=1e-12
         )
+        np.testing.assert_allclose(v_2, v_1, rtol=1e-12)
 
         vdf.attrs["species"] = "bazinga"
         with self.assertRaisesRegex(ValueError, "Invalid species"):

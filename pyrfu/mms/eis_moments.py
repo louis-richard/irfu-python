@@ -11,8 +11,8 @@ from scipy import constants
 
 # Local imports
 from pyrfu._core.deprecation import deprecated_kwarg
+from pyrfu._core.species import _MASS_RATIOS
 from pyrfu.mms._internal.epd import _check_flux
-from pyrfu.mms._internal.psd_units import _MASS_RATIOS
 
 from ..pyrf.resample import resample
 from ..pyrf.ts_scalar import ts_scalar

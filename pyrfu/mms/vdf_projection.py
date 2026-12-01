@@ -394,7 +394,8 @@ def vdf_projection(
         Electron or ion 3D skymap velocity distribution function. The
         ``species`` attribute gives the mass (e.g. "ions", "electrons",
         "oxygen+", "helium++"; electrons without it) and the optional
-        ``charge`` attribute the charge of the ions (1 by default).
+        ``charge`` attribute the charge of the ions (by default that of the
+        species, 2 for the alphas and O++, 1 for the other ions).
     tint : list of str
         Computes data for time interval if len(tint) = 2 or closest time if
         len(tint) = 1. For tint includes two or more distributions the

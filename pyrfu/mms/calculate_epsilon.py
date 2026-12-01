@@ -97,8 +97,9 @@ def calculate_epsilon(
         density, and epsilon can exceed 1.
     sc_pot : DataArray
         Time series of the spacecraft potential in V. The ions gain q V, with
-        q the ``charge`` attribute (1 by default), and the electrons lose
-        e V, as `psd_moments`.
+        q the ``charge`` attribute (by default that of the species, 2 for the
+        alphas and O++, 1 for the other ions), and the electrons lose e V, as
+        `psd_moments`.
     en_channels : list, Optional
         Energy channels to integrate over, as 0-based indices [start, stop)
         (stop excluded), e.g., [3, 32] for all but the three lowest of 32
