@@ -80,10 +80,9 @@ def estimate(what_to_estimate: str, radius: float, length: float | None = None):
 
     Raises
     ------
-    NotImplementedError
-        If what_to_estimate is not one of the above.
     ValueError
-        If length is missing or too short for a wire or a cylinder.
+        If what_to_estimate is not one of the above, or if length is missing
+        or too short for a wire or a cylinder.
 
     References
     ----------
@@ -118,6 +117,6 @@ def estimate(what_to_estimate: str, radius: float, length: float | None = None):
 
         out = _estimate_capa_cyli(radius, length)
     else:
-        raise NotImplementedError(f"unknown estimate {what_to_estimate!r}")
+        raise ValueError(f"unknown estimate {what_to_estimate!r}")
 
     return out

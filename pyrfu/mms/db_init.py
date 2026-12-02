@@ -286,8 +286,8 @@ def db_init(
 
     Raises
     ------
-    NotImplementedError
-        If the default resource is not implemented.
+    ValueError
+        If the default resource is not "local", "sdc" or "aws".
     FileNotFoundError
         If the local path doesn't exist.
     TypeError
@@ -325,7 +325,9 @@ def db_init(
     # Check and set the given settings only
     if default is not None:
         if default.lower() not in ["local", "sdc", "aws"]:
-            raise NotImplementedError(f"Resource {default} is not implemented!!")
+            raise ValueError(
+                f"default must be 'local', 'sdc' or 'aws', not {default!r}"
+            )
 
         config["default"] = default.lower()
 

@@ -714,12 +714,12 @@ class LoginLaspCredentialsTestCase(unittest.TestCase):
         self.assertTupleEqual(session.auth, ("u", "secret"))
         self.assertIn("/sitl/", lasp_url)
 
-        with self.assertRaises(EnvironmentError):
+        with self.assertRaises(OSError):
             self._login("sitl", None)
 
     def test_login_lasp_invalid_rights(self):
         # Rights of a configuration written by hand (db_init checks them)
-        with self.assertRaises(EnvironmentError):
+        with self.assertRaisesRegex(ValueError, "'team'"):
             self._login("team", None)
 
 
@@ -1275,7 +1275,7 @@ class DbInitTestCase(unittest.TestCase):
         self.addCleanup(self.tmp_dir.cleanup)
 
     def test_db_init_input(self):
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             mms.db_init(default="bazinga!", local=os.getcwd(), sdc="public")
 
         with self.assertRaises(FileNotFoundError):
@@ -8869,14 +8869,15 @@ class GetDataDownloadTestCase(unittest.TestCase):
 
     def test_source_not_implemented(self):
         # An unknown source is a ValueError, as in db_get_ts and the other
-        # readers; the internal helpers keep their NotImplementedError
+        # readers, also in the internal helpers (NotImplementedError before
+        # 2.6.6)
         with self.assertRaisesRegex(ValueError, "Invalid source"):
             mms.get_data("b_gse_fgm_srvy_l2", [], 1, source="cdaweb")
 
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             self.module._list_files_sources("cdaweb", TEST_TINT, "1", {})
 
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             self.module._get_file_content_sources("cdaweb", "file.cdf")
 
 
@@ -10701,7 +10702,7 @@ class GetDistTestCase(unittest.TestCase):
             mms.get_dist(_cdf_fpi_dist(4), "mms1_dis_dist_brst", tint)
 
     def test_get_dist_species_error(self):
-        with self.assertRaises(AttributeError):
+        with self.assertRaisesRegex(ValueError, "not a DIS or DES variable"):
             mms.get_dist(_cdf_fpi_dist(4), "mms1_hpca_hplus_phase_space_density")
 
     def test_get_dist_mode_error(self):
@@ -12234,23 +12235,26 @@ class RotateTensorTestCase(unittest.TestCase):
             "bazinga!!",
             generate_ts(64.0, 100, tensor_order=1),
             "pp",
+            ValueError,
         ),
         (
             generate_ts(64.0, 100, tensor_order=2),
             "rot",
             generate_data(100, tensor_order=2),
             "",
+            NotImplementedError,
         ),
         (
             generate_ts(64.0, 100, tensor_order=2),
             "fac",
             generate_ts(64.0, 100, tensor_order=1),
             "bazinga!!",
+            ValueError,
         ),
     )
     @unpack
-    def test_rotate_tensor_input_method(self, inp, flag, vec, perp):
-        with self.assertRaises(NotImplementedError):
+    def test_rotate_tensor_input_method(self, inp, flag, vec, perp, error):
+        with self.assertRaises(error):
             mms.rotate_tensor(inp, flag, vec, perp)
 
     @data(

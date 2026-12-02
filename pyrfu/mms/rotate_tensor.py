@@ -124,9 +124,11 @@ def rotate_tensor(
         systems, or if rot_flag is 'gse' or 'gsm' and inp is labelled with
         another coordinate system than DSL, DMPA or DBCS
         (``COORDINATE_SYSTEM``).
+    ValueError
+        If rot_flag is not 'fac', 'rot', 'gse' or 'gsm', or perp not '', 'pp'
+        or 'qq'.
     NotImplementedError
-        * If rot_flag is not 'fac', 'rot', 'gse', or 'gsm'.
-        * If rot_flag is 'rot' and vec is time dependent.
+        If rot_flag is 'rot' and vec is time dependent.
 
     Examples
     --------
@@ -296,7 +298,9 @@ def rotate_tensor(
         rot_mat = _transformation_matrix(spin_ax_rot.data, 1)
 
     else:
-        raise NotImplementedError(f"{rot_flag} method is not implemented.")
+        raise ValueError(
+            f"rot_flag must be 'fac', 'rot', 'gse' or 'gsm', not {rot_flag!r}"
+        )
 
     # R P R^T at all times at once
     rot_mat = rot_mat.astype(precision)
@@ -335,7 +339,7 @@ def rotate_tensor(
 
         p_tensor_p = _rotate_perp(p_tensor_p, -thetas)
     else:
-        raise NotImplementedError(f"{perp} method is not implemented.")
+        raise ValueError(f"perp must be '', 'pp' or 'qq', not {perp!r}")
 
     # Construct output, with the COORDINATE_SYSTEM of rot_flag, none for "rot"
     attrs = dict(inp.attrs)

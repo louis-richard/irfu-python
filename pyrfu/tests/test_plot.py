@@ -305,12 +305,20 @@ class PlTxTestCase(unittest.TestCase):
         _close_new_figures(self)
 
     @data(
-        ([generate_ts(64.0, 100, tensor_order=3) for _ in range(4)], "cluster"),
-        ([generate_ts(64.0, 100, tensor_order=0) for _ in range(4)], "bazinga"),
+        (
+            [generate_ts(64.0, 100, tensor_order=3) for _ in range(4)],
+            "cluster",
+            NotImplementedError,
+        ),
+        (
+            [generate_ts(64.0, 100, tensor_order=0) for _ in range(4)],
+            "bazinga",
+            ValueError,
+        ),
     )
     @unpack
-    def test_pl_tx_input(self, value, colors):
-        with self.assertRaises(NotImplementedError):
+    def test_pl_tx_input(self, value, colors, error):
+        with self.assertRaises(error):
             plot.pl_tx(plt.subplots(1)[1], value, colors=colors)
 
     @data(
@@ -1455,7 +1463,7 @@ class PlotProjectionTestCase(unittest.TestCase):
         self.assertIsNone(caxis)
         self.assertEqual(len(f.axes), 1)
 
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             plot.plot_projection(ax, self.v_x, self.v_y, self.f_mat, colorbar="left")
 
     def test_plot_projection_cmap(self):
@@ -1733,7 +1741,7 @@ class PlotSpectrTestCase(unittest.TestCase):
         self.assertIs(plot.plot_spectr(ax, self.inp, colorbar="none"), ax)
         self.assertEqual(len(f.axes), 1)
 
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             plot.plot_spectr(ax, self.inp, colorbar="left")
 
     def test_plot_spectr_pad_zero(self):

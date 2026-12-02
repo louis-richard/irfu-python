@@ -288,7 +288,7 @@ class AverageVDFTestCase(unittest.TestCase):
             pyrf.average_vdf(generate_vdf(64.0, 100, [32, 32, 16]), 2)
 
     def test_average_vdf_method_value(self):
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             pyrf.average_vdf(
                 generate_vdf(64.0, 100, [32, 32, 16]), 3, method="bazinga!"
             )
@@ -4397,7 +4397,7 @@ class EstimateTestCase(unittest.TestCase):
     )
     @unpack
     def test_estimate_input(self, what_to_estimate, radius, length):
-        with self.assertRaises((NotImplementedError, ValueError)):
+        with self.assertRaises(ValueError):
             pyrf.estimate(what_to_estimate, radius, length)
 
     @data(
@@ -6811,7 +6811,7 @@ class MagnetosphereTestCase(unittest.TestCase):
         self.assertAlmostEqual(x_bs[0], self._standoff(self._r_zero(2.0, 0.0), 8.0))
 
     def test_magnetosphere_unknown_model(self):
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             pyrf.magnetosphere("mp_bazinga")
 
     def test_magnetosphere_solar_wind(self):

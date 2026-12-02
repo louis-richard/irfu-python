@@ -119,7 +119,7 @@ def plot_spectr(
     ------
     TypeError
         If `inp` is not a DataArray or a Dataset.
-    NotImplementedError
+    ValueError
         If `colorbar` is not "right", "top" or "none".
 
     Warns
@@ -252,6 +252,6 @@ def plot_spectr(
     elif colorbar.lower() == "none":
         out = axis
     else:
-        raise NotImplementedError("colorbar must be: 'right', 'top', or 'none'")
+        raise ValueError(f"colorbar must be 'right', 'top' or 'none', not {colorbar!r}")
 
     return out

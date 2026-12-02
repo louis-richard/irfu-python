@@ -37,7 +37,10 @@ def pl_tx(
 
     Raises
     ------
-    NotImplementedError: if invalid color style of inp_list.ndim > 3
+    ValueError
+        If `colors` is not "cluster" or "mms".
+    NotImplementedError
+        If the time series have more than 3 dimensions.
 
     """
 
@@ -45,7 +48,7 @@ def pl_tx(
         _, axis = plt.subplots(1)
 
     if colors.lower() not in ["cluster", "mms"]:
-        raise NotImplementedError("Unknown color cycle")
+        raise ValueError(f"colors must be 'cluster' or 'mms', not {colors!r}")
 
     for i, inp in enumerate(inp_list):
         if inp.ndim == 1:

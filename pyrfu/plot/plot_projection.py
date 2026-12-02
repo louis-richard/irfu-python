@@ -56,7 +56,7 @@ def plot_projection(
     ------
     TypeError
         If `cmap` is not a string.
-    NotImplementedError
+    ValueError
         If `colorbar` is not "right", "top" or "none".
 
     """
@@ -90,6 +90,6 @@ def plot_projection(
     elif colorbar == "none":
         caxis = None
     else:
-        raise NotImplementedError("invalid position")
+        raise ValueError(f"colorbar must be 'right', 'top' or 'none', not {colorbar!r}")
 
     return axis, caxis

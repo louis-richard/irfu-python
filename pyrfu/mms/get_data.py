@@ -269,7 +269,7 @@ def _list_files_sources(
         sdc_session = None
         headers = {}
     else:
-        raise NotImplementedError(f"Resource {source} is not yet implemented!!")
+        raise ValueError(f"source must be 'local', 'sdc' or 'aws', not {source!r}")
 
     return file_names, sdc_session, headers
 
@@ -323,7 +323,7 @@ def _get_file_content_sources(
     elif source == "aws":
         file_content = _read_s3_object(file_name)
     else:
-        raise NotImplementedError(f"Resource {source} is not yet implemented!!")
+        raise ValueError(f"source must be 'local', 'sdc' or 'aws', not {source!r}")
 
     return file_content
 
