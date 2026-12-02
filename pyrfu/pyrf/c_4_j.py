@@ -95,7 +95,7 @@ def c_4_j(
     .. [2]	Robert, P., et al. (1998), Accuracy of current determination,
             in Analysis Methods for Multi-Spacecraft Data, edited by G.
             Paschmann and P. W. Daly, pp. 395–418, Int. Space Sci. Inst.,
-            Bern. url : http://www.issibern.ch/forads/sr-001-16.pdf
+            Bern. url : https://www.issibern.ch/PDF-Files/analysis_methods_1_1a.pdf
 
     Examples
     --------

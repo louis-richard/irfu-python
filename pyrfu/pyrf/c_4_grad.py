@@ -163,7 +163,7 @@ def c_4_grad(
     .. [3]	Robert, P., et al. (1998), Accuracy of current determination, in
             Analysis Methods for Multi-Spacecraft Data, edited by G.
             Paschmann and P. W. Daly, pp. 395–418, Int. Space Sci. Inst.,
-            Bern. doi : https://www.issibern.ch/forads/sr-001-16.pdf
+            Bern. url : https://www.issibern.ch/PDF-Files/analysis_methods_1_1a.pdf
 
     Examples
     --------
