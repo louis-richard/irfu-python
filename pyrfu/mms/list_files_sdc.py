@@ -20,7 +20,7 @@ from ..pyrf.datetime642iso8601 import datetime642iso8601
 from ..pyrf.iso86012datetime64 import iso86012datetime64
 from ..pyrf.time_clip import _time_interval
 from .db_init import _config_stamp, _get_credential, _read_config
-from .list_files_aws import _tint_bounds
+from .list_files import _tint_bounds
 
 LASP_PUBL = "https://lasp.colorado.edu/mms/sdc/public/files/api/v1/"
 LASP_SITL = "https://lasp.colorado.edu/mms/sdc/sitl/files/api/v1/"

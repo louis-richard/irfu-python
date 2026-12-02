@@ -7,10 +7,38 @@ import os
 import re
 from collections.abc import Mapping
 
+# 3rd party imports
+import numpy as np
+
 # Local imports
 from pyrfu.mms.db_init import _read_config
-from pyrfu.mms.list_files_aws import _file_time, _tint_bounds
 from pyrfu.pyrf.time_clip import _time_interval
+
+
+def _file_time(time_tag: str) -> datetime.datetime:
+    r"""Start time of a file from its time tag (YYYYMMDD[hh[mm[ss]]])."""
+    return datetime.datetime.strptime(time_tag.ljust(14, "0"), "%Y%m%d%H%M%S")
+
+
+def _version_rank(inst: str, version: tuple[int, ...]) -> tuple[bool, tuple[int, ...]]:
+    r"""Rank of a file version, the highest one kept: the version, except
+    that for EIS the reprocessed files (patch number 100 or more, e.g.
+    v2.1.100) come before the files not reprocessed (e.g. v3.0.0, with the old
+    variable names that get_eis_allt refuses), whatever their major numbers.
+    """
+    reprocessed = inst == "epd-eis" and version[2] >= 100
+    return reprocessed, version
+
+
+def _tint_bounds(tint) -> tuple[datetime.datetime, datetime.datetime]:
+    r"""Start of the time interval `tint` to the second below and end to the
+    second above. The files start at whole seconds: those starting at or before
+    the start, and before the end, are the same as with the exact times."""
+
+    t_start, t_end = np.array(tint).astype("datetime64[ns]")
+    t_start = t_start.astype("datetime64[s]")
+    t_end = (t_end + np.timedelta64(999_999_999, "ns")).astype("datetime64[s]")
+    return t_start.item(), t_end.item()
 
 
 def list_files(
@@ -84,7 +112,7 @@ def list_files(
     # of the time interval (a file starting then can cover it, e.g. a burst
     # segment across midnight) to its end, as list_files_aws; each directory
     # is walked once
-    files: dict[str, tuple[tuple[int, ...], str]] = {}
+    files: dict[str, tuple[tuple[bool, tuple[int, ...]], str]] = {}
     walked = set()
     day = datetime.datetime.combine(t_start.date(), datetime.time())
     day -= datetime.timedelta(days=1)
@@ -118,10 +146,10 @@ def list_files(
                     continue
 
                 time_tag, *version_str = matches.groups()
-                version = tuple(map(int, version_str))
+                rank = _version_rank(var["inst"], tuple(map(int, version_str)))
 
-                if time_tag not in files or version > files[time_tag][0]:
-                    files[time_tag] = (version, os.path.join(root, file_name))
+                if time_tag not in files or rank > files[time_tag][0]:
+                    files[time_tag] = (rank, os.path.join(root, file_name))
 
     # Files starting within the time interval, and the last one starting before
     # (or at) its start, which covers it (as list_files_aws)

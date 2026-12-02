@@ -10908,7 +10908,7 @@ class GetEisAlltTestCase(unittest.TestCase):
         content = _cdf_eis(
             "mms1_epd_eis_extof", ["proton", "alpha"], 2, "2021-07-11T00:10:00"
         )
-        with self.assertRaisesRegex(ValueError, r"reprocessed \(v\*\.100\)"):
+        with self.assertRaisesRegex(ValueError, r"\(v\*\.100\).*source='sdc'"):
             self._get_eis_allt("flux_extof_proton_srvy_l2", [content])
 
     def test_get_eis_allt_species(self):
@@ -11088,6 +11088,20 @@ class ListFilesAwsTestCase(unittest.TestCase):
         out, _, _ = self._list(keys, tint, self.FGM_BRST, prefix, mms_id="1")
 
         self.assertListEqual([f["full_name"] for f in out], [keys[3]])
+
+    def test_list_files_aws_eis_reprocessed(self):
+        # EIS: the reprocessed file (v2.1.100) before the old v3.0.0 one, which
+        # get_eis_allt refuses, as both are on the CDAWeb copy of the archive
+        directory = f"{self.HELIO}/mms1/epd-eis/brst/l2/extof/2015/10"
+        stem = f"{directory}/mms1_epd-eis_brst_l2_extof_20151016130524"
+        keys = [f"{stem}_v2.1.100.cdf", f"{stem}_v3.0.0.cdf"]
+        var = {"inst": "epd-eis", "tmmode": "brst", "lev": "l2", "dtype": "extof"}
+        tint = ["2015-10-16T13:05:30", "2015-10-16T13:06:00"]
+        prefix = f"{self.BUCKET}/{self.HELIO}"
+
+        out, _, _ = self._list(keys, tint, var, prefix, mms_id=1)
+
+        self.assertListEqual([f["full_name"] for f in out], [keys[0]])
 
     def test_list_files_aws_brst_day_directory(self):
         # SDC layout: burst files in a day directory, looked at only if there is
@@ -14997,6 +15011,27 @@ class ListFilesTestCase(unittest.TestCase):
         self.assertListEqual(
             [os.path.basename(f) for f in result],
             ["mms1_fgm_srvy_l2_20190914_v5.211.0.cdf"],
+        )
+
+    def test_list_files_eis_reprocessed(self):
+        # EIS: the reprocessed files first, then the latest version
+        with tempfile.TemporaryDirectory() as root:
+            self._touch(
+                root,
+                "mms1/epd-eis/srvy/l2/extof/2015/10",
+                [
+                    "mms1_epd-eis_srvy_l2_extof_20151016_v2.1.100.cdf",
+                    "mms1_epd-eis_srvy_l2_extof_20151016_v3.0.0.cdf",
+                    "mms1_epd-eis_srvy_l2_extof_20151016_v2.1.101.cdf",
+                ],
+            )
+            var = {"inst": "epd-eis", "tmmode": "srvy", "lev": "l2", "dtype": "extof"}
+            tint = ["2015-10-16T13:00:00", "2015-10-16T14:00:00"]
+            result = mms.list_files(tint, 1, var, root)
+
+        self.assertListEqual(
+            [os.path.basename(f) for f in result],
+            ["mms1_epd-eis_srvy_l2_extof_20151016_v2.1.101.cdf"],
         )
 
     def test_list_files_brst_segments(self):
