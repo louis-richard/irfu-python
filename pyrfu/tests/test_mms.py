@@ -41,6 +41,7 @@ from botocore.exceptions import (
     ResponseStreamingError,
 )
 from ddt import data, ddt, idata, unpack
+from s3transfer.exceptions import RetriesExceededError
 from scipy import constants
 from scipy.special import gammainc
 
@@ -8641,7 +8642,7 @@ class GetDataDownloadTestCase(unittest.TestCase):
     def test_get_file_content_aws_error(self):
         # S3 errors are raised
         s3_object = mock.Mock(key="mms1/file.cdf")
-        s3_object.get.side_effect = ClientError(
+        s3_object.download_fileobj.side_effect = ClientError(
             {"Error": {"Code": "InternalError", "Message": "We encountered an error"}},
             "GetObject",
         )
@@ -8649,25 +8650,41 @@ class GetDataDownloadTestCase(unittest.TestCase):
         with self.assertLogs("pyrfu", level="ERROR"), self.assertRaises(ClientError):
             self.module._get_file_content_sources("aws", s3_object)
 
-        s3_object.get.assert_called_once()  # not retried
+        s3_object.download_fileobj.assert_called_once()  # not retried
 
     @staticmethod
     def _s3_object(reads):
-        # S3 object whose successive responses read the given contents, or
-        # raise the given errors
+        # S3 object whose successive downloads write the given contents to the
+        # buffer, or raise the given errors
         s3_object = mock.Mock(key="mms1/file.cdf")
-        responses = []
-        for read in reads:
-            body = mock.Mock()
-            body.read.side_effect = [read]
-            responses.append({"Body": body})
-        s3_object.get.side_effect = responses
+        reads = iter(reads)
+
+        def download_fileobj(buffer):
+            read = next(reads)
+            if isinstance(read, Exception):
+                raise read
+            buffer.write(read)
+
+        s3_object.download_fileobj.side_effect = download_fileobj
         return s3_object
+
+    def test_get_file_content_aws_parts(self):
+        # Downloaded with the boto3 transfer manager (ranged parts, several at
+        # a time), not as one stream of get()
+        s3_object = self._s3_object([b"cdfdata"])
+
+        content = self.module._get_file_content_sources("aws", s3_object)
+
+        self.assertEqual(content, b"cdfdata")
+        s3_object.download_fileobj.assert_called_once()
+        s3_object.get.assert_not_called()
 
     _READ_ERRORS = [
         ResponseStreamingError(error=ConnectionResetError("Connection reset by peer")),
         ReadTimeoutError(endpoint_url="https://s3", error="timed out"),
         IncompleteReadError(actual_bytes=1, expected_bytes=7),
+        # a part still failing after the retries of the transfer manager
+        RetriesExceededError(ReadTimeoutError(endpoint_url="https://s3", error="t")),
     ]
 
     @idata(_READ_ERRORS)
@@ -8683,13 +8700,13 @@ class GetDataDownloadTestCase(unittest.TestCase):
             content = self.module._get_file_content_sources("aws", s3_object)
 
         self.assertEqual(content, b"cdfdata")
-        self.assertEqual(s3_object.get.call_count, 2)
+        self.assertEqual(s3_object.download_fileobj.call_count, 2)
         sleep.assert_called_once_with(1)
         self.assertIn("mms1/file.cdf", logs.output[0])
 
     def test_get_file_content_aws_retry_exhausted(self):
         # Raised after three attempts, 1 s then 2 s apart
-        s3_object = self._s3_object(self._READ_ERRORS)
+        s3_object = self._s3_object(self._READ_ERRORS[:3])
 
         with (
             mock.patch.object(self.module.time, "sleep") as sleep,
@@ -8698,7 +8715,7 @@ class GetDataDownloadTestCase(unittest.TestCase):
             with self.assertRaises(IncompleteReadError):
                 self.module._get_file_content_sources("aws", s3_object)
 
-        self.assertEqual(s3_object.get.call_count, 3)
+        self.assertEqual(s3_object.download_fileobj.call_count, 3)
         self.assertListEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
         self.assertTrue(logs.output[-1].startswith("ERROR"))
 

@@ -224,6 +224,7 @@ module = [
     "pandas.*",
     "pycdfpp.*",
     "pytest.*",
+    "s3transfer.*",
     "scipy.*",
     "tqdm.*",
 ]
