@@ -7,13 +7,15 @@ import xarray as xr
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.deprecation import deprecated_kwarg
 from pyrfu._core.species import _species_mass
 from pyrfu._core.units import _check_units
 from pyrfu.pyrf.resample import resample
 from pyrfu.pyrf.ts_scalar import ts_scalar
 
 
-def dynamic_press(n_s: DataArray, v_xyz: DataArray, specie: str = "ions") -> DataArray:
+@deprecated_kwarg("specie", "2.6.6", "3.0.0", new="species")
+def dynamic_press(n_s: DataArray, v_xyz: DataArray, species: str = "ions") -> DataArray:
     r"""Computes dynamic pressure.
 
     .. math::
@@ -26,17 +28,20 @@ def dynamic_press(n_s: DataArray, v_xyz: DataArray, specie: str = "ions") -> Dat
     Parameters
     ----------
     n_s : DataArray
-        Time series of the number density of the specie [cm^{-3}].
+        Time series of the number density of the species [cm^{-3}].
     v_xyz : DataArray
-        Time series of the bulk velocity of the specie [km/s].
-    specie : str, Optional
+        Time series of the bulk velocity of the species [km/s].
+    species : str, Optional
         Species, giving the mass: "ions" (protons, default), "electrons",
         "alphas" (He2+), "helium+", "oxygen+" or "oxygen++".
+
+        .. deprecated:: 2.6.6
+            Its former name `specie` will be removed in pyrfu 3.0.0.
 
     Returns
     -------
     DataArray
-        Time series of the dynamic pressure of the specie [nPa].
+        Time series of the dynamic pressure of the species [nPa].
 
     Examples
     --------
@@ -62,7 +67,7 @@ def dynamic_press(n_s: DataArray, v_xyz: DataArray, specie: str = "ions") -> Dat
 
     Compute dynamic pressure
 
-    >>> p = pyrf.dynamic_press(n_i, v_xyz_i, specie="ions")
+    >>> p = pyrf.dynamic_press(n_i, v_xyz_i, species="ions")
 
     """
 
@@ -77,8 +82,8 @@ def dynamic_press(n_s: DataArray, v_xyz: DataArray, specie: str = "ions") -> Dat
     if not isinstance(v_xyz, xr.DataArray):
         raise TypeError("v_xyz must be a xarray.DataArray")
 
-    if not isinstance(specie, str):
-        raise TypeError("specie must be a string")
+    if not isinstance(species, str):
+        raise TypeError("species must be a string")
 
     # Check n_s and v_xyz shapes
     if n_s.ndim != 1:
@@ -88,7 +93,7 @@ def dynamic_press(n_s: DataArray, v_xyz: DataArray, specie: str = "ions") -> Dat
         raise ValueError("v_xyz must be a vector")
 
     # Mass of the species (ValueError for an unknown one)
-    mass = _species_mass(specie)
+    mass = _species_mass(species)
 
     # Bulk velocity at the times of the number density
     if not np.array_equal(n_s.time.data, v_xyz.time.data):

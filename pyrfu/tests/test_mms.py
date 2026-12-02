@@ -2269,6 +2269,16 @@ class EisMomentsTestCase(unittest.TestCase):
             t_i.data, 1e-9 * p_i.data / (1e6 * n_i.data * constants.e)
         )
 
+    def test_eis_moments_specie(self):
+        # species, formerly specie (deprecated since 2.6.6)
+        flux = self._maxwellian_flux(constants.proton_mass)
+
+        with self.assertWarnsRegex(FutureWarning, "'specie' of eis_moments"):
+            old = mms.eis_moments(flux, specie="alpha")
+
+        for value, ref in zip(old, mms.eis_moments(flux, species="alpha")):
+            xr.testing.assert_identical(value, ref)
+
     def test_eis_moments_units_attrs(self):
         # Units of the moments in UNITS (none), kept with a background
         flux = self._maxwellian_flux(constants.proton_mass)

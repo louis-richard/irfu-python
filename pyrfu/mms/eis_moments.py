@@ -32,14 +32,15 @@ from ..pyrf.ts_scalar import ts_scalar
     reason="The EIS files have no background product: subtract a background "
     "from the moments instead.",
 )
+@deprecated_kwarg("specie", "2.6.6", "3.0.0", new="species")
 def eis_moments(
     inp,
-    specie: Literal["proton", "helium", "alpha", "oxygen"] = "proton",
+    species: Literal["proton", "helium", "alpha", "oxygen"] = "proton",
     n_bg: xr.DataArray | None = None,
     p_bg: xr.DataArray | None = None,
 ):
     r"""Computes the partial moments given the omni-directional differential
-    particle flux and the ion specie under the assumption of angular isotropy,
+    particle flux and the ion species under the assumption of angular isotropy,
     with the relativistic speeds and momenta (as [1]_ for non-relativistic
     ions, which it gives below 1 MeV to 0.1 %)
 
@@ -66,9 +67,12 @@ def eis_moments(
         Omni-directional differential particle flux, with the energy widths of
         the channels in its attributes (``delta_energy_minus`` and
         ``delta_energy_plus``, as :func:`pyrfu.mms.eis_omni` gives them).
-    specie : {"proton", "helium", "alpha", "oxygen"}, Optional
-        Particle specie ("alpha" is "helium", He2+; "oxygen" is O+). Default
+    species : {"proton", "helium", "alpha", "oxygen"}, Optional
+        Particle species ("alpha" is "helium", He2+; "oxygen" is O+). Default
         is "proton".
+
+        .. deprecated:: 2.6.6
+            Its former name `specie` will be removed in pyrfu 3.0.0.
     n_bg : xarray.DataArray, Optional
         Time series of the background density of EIS in cm^-3, to subtract.
         If None (default), no background is removed.
@@ -99,7 +103,7 @@ def eis_moments(
     Raises
     ------
     ValueError
-        If the specie is not supported, if `inp` has no energy widths, or if
+        If the species is not supported, if `inp` has no energy widths, or if
         its ``UNITS`` are not those of a flux.
 
     Notes
@@ -131,15 +135,15 @@ def eis_moments(
 
     """
 
-    if specie not in ["proton", "helium", "alpha", "oxygen"]:
+    if species not in ["proton", "helium", "alpha", "oxygen"]:
         raise ValueError(
-            f"Invalid specie {specie}. Must be 'proton', 'helium', 'alpha' or "
+            f"Invalid species {species}. Must be 'proton', 'helium', 'alpha' or "
             "'oxygen'"
         )
 
     # Masses of the PSD/flux conversions, 3.9726 (He2+) and 15.879 (O+) proton
     # masses
-    mass = constants.proton_mass * _MASS_RATIOS[specie]
+    mass = constants.proton_mass * _MASS_RATIOS[species]
 
     _check_flux(inp)
 

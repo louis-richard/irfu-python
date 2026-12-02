@@ -160,6 +160,18 @@ class DeprecationTestCase(unittest.TestCase):
                 load(1, **{name: 2})
             self.assertEqual(ctx.filename, __file__)
 
+        # A renamed argument below another deprecated one
+        @_deprecation.deprecated_kwarg("download", "2.5.0", "3.0.0")
+        @_deprecation.deprecated_kwarg("path", "2.6.6", "3.0.0", new="data_path")
+        def load_renamed(tint, data_path=None, download=None):
+            return tint, data_path, download
+
+        with self.assertWarnsRegex(FutureWarning, "'path' of load_renamed"):
+            self.assertEqual(load_renamed(1, path=2), (1, 2, None))
+
+        with self.assertWarnsRegex(FutureWarning, "'download' of load_renamed"):
+            self.assertEqual(load_renamed(1, 2, 3), (1, 2, 3))
+
     def test_deprecated_kwarg_names(self):
         """Arguments that are not parameters of the function."""
 

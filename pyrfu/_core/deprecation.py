@@ -141,6 +141,10 @@ def deprecated_kwarg(
         if new is not None and new not in signature.parameters:
             raise ValueError(f"{func.__name__} has no argument {new!r}")
 
+        # Not bound to the signature (bind_partial), which would fail on the
+        # former name of an argument renamed by a decorator below
+        names = list(signature.parameters)
+
         @functools.wraps(func)
         def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
             if new is not None:
@@ -157,7 +161,7 @@ def deprecated_kwarg(
 
                     kwargs[new] = kwargs.pop(old)
 
-            elif old in signature.bind_partial(*args, **kwargs).arguments:
+            elif old in kwargs or old in names[: len(args)]:
                 warn_deprecated(
                     name, since, removed_in, alternative, reason, stacklevel=1
                 )

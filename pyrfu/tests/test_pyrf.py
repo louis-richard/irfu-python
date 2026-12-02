@@ -134,7 +134,7 @@ class AnisotropyThresholdsTestCase(unittest.TestCase):
 
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            result = pyrf.anisotropy_thresholds(beta, specie="e", gamma=0.1)
+            result = pyrf.anisotropy_thresholds(beta, species="e", gamma=0.1)
 
         expected = {"firehose": (-1.32, 0.61), "whistler": (1.0, 0.49)}
 
@@ -147,7 +147,7 @@ class AnisotropyThresholdsTestCase(unittest.TestCase):
         beta = np.array([-0.5, 0.1, 0.5, 1.0, 2.0])
         inp = wrap(beta.copy())
         pyrf.anisotropy_thresholds(inp)
-        pyrf.anisotropy_thresholds(inp, specie="e")
+        pyrf.anisotropy_thresholds(inp, species="e")
 
         np.testing.assert_array_equal(np.asarray(inp), beta)
 
@@ -181,9 +181,19 @@ class AnisotropyThresholdsTestCase(unittest.TestCase):
 
     @data(("p", 0.01), ("i", 0.5), ("e", 0.001))
     @unpack
-    def test_anisotropy_thresholds_input_values(self, specie, gamma):
+    def test_anisotropy_thresholds_input_values(self, species, gamma):
         with self.assertRaises(ValueError):
-            pyrf.anisotropy_thresholds(1.0, specie=specie, gamma=gamma)
+            pyrf.anisotropy_thresholds(1.0, species=species, gamma=gamma)
+
+    def test_anisotropy_thresholds_specie(self):
+        # species, formerly specie (deprecated since 2.6.6)
+        beta = np.array([0.5, 2.0])
+
+        with self.assertWarnsRegex(FutureWarning, "'specie' of anisotropy"):
+            old = pyrf.anisotropy_thresholds(beta, specie="e", gamma=0.1)
+
+        result = pyrf.anisotropy_thresholds(beta, species="e", gamma=0.1)
+        np.testing.assert_equal(old, result)
 
 
 @ddt
@@ -3527,6 +3537,17 @@ class DynamicPressTestCase(unittest.TestCase):
         expected = 2e6 * constants.m_p * (1e3 * v_x) ** 2 * 1e9
         np.testing.assert_allclose(result.data, expected, rtol=1e-9)
         np.testing.assert_array_equal(result.time.data, time)
+
+    def test_dynamic_press_specie(self):
+        # species, formerly specie (deprecated since 2.6.6)
+        n_s = generate_ts(64.0, 100, tensor_order=0)
+        v_xyz = generate_ts(64.0, 100, tensor_order=1)
+
+        with self.assertWarnsRegex(FutureWarning, "'specie' of dynamic_press"):
+            old = pyrf.dynamic_press(n_s, v_xyz, specie="alphas")
+
+        result = pyrf.dynamic_press(n_s, v_xyz, species="alphas")
+        xr.testing.assert_identical(old, result)
 
 
 @ddt
