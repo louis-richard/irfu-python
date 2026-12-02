@@ -128,7 +128,9 @@ def reduce(
     base : {"pol", "cart"}, Optional
         Base of the projection grid: polar "pol" (default; "1d" or "2d") or
         cartesian "cart" ("1d", "2d" or "3d"). In 1d, the grids differ only
-        by default (see Notes). dim and base are case-insensitive.
+        by default (see Notes). dim and base are case-insensitive. The
+        default of irfu-matlab PDist.reduce is "cart": in 1d, its default grid
+        is 100 speeds from -v_max to v_max, not the channel speeds.
     sc_pot : xarray.DataArray, Optional
         Spacecraft potential V (V), 0 V by default. The energies are those at
         infinity, E + q V for a charge q (energy conservation): the electrons

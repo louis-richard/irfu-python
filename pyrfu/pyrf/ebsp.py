@@ -451,7 +451,7 @@ def ebsp(
     fac : bool
         Uses FAC coordinate system (defined by b0 and optionally xyz),
         otherwise no coordinate system transformation is performed. Default
-        True.
+        True (irfu-matlab irf_ebsp transforms only with its 'fac' flag).
     de_dot_b0 : bool
         Computes dEz from delta_b dot B = 0, uses full_b. Default False.
     full_b_db : bool
