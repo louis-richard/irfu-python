@@ -137,9 +137,10 @@ def remove_edist_background(
     -----
     The scaling factor of the des-moms files was tuned by the FPI team so that
     the electron and ion bulk velocities along x agree inside the
-    magnetosphere, and is constant over a region of the orbit [2]_ (0.75 cm^-3
-    in June 2015, 0.35 cm^-3 from the end of 2015 [1]_). n_p is a property of
-    the instrument, not of the plasma: a value refined on part of an orbit
+    magnetosphere, and is constant over a region of the orbit [2]_. It
+    changes over the mission (0.75 cm^-3 in June 2015 and 0.35 cm^-3 at the
+    end of 2015 [1]_; 0.55 cm^-3 for MMS1 on 2015-10-16). n_p is a property
+    of the instrument, not of the plasma: a value refined on part of an orbit
     applies to the rest of it. It can be refined by the same criterion [2]_,
     or by the ratio of the measured spectrum to the model in the first
     channels above the spacecraft potential. The latter holds only where the
