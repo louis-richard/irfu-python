@@ -24,8 +24,8 @@ def db_get_variable(
     cdf_name: str,
     tint: list[str],
     verbose: bool = True,
-    data_path: str = "",
-    source: str | None = "default",
+    data_path: str | None = None,
+    source: str | None = None,
 ) -> DataArray:
     r"""Get variable in the cdf file.
 

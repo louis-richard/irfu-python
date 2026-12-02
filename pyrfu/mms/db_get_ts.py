@@ -63,8 +63,8 @@ def _db_get_ts_dict(
     cdf_names: list[str],
     tint: list[str],
     verbose: bool = True,
-    data_path: str = "",
-    source: str | None = "default",
+    data_path: str | None = None,
+    source: str | None = None,
     support_names: list[str] | None = None,
 ) -> dict[str, Any]:
     r"""Time series of several variables of a dataset, reading each file once
@@ -130,8 +130,8 @@ def db_get_ts(
     cdf_name: str,
     tint: list[str],
     verbose: bool = True,
-    data_path: str = "",
-    source: str | None = "default",
+    data_path: str | None = None,
+    source: str | None = None,
 ) -> DataArray:
     r"""Get variable time series in the cdf file.
 

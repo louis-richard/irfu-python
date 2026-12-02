@@ -20,7 +20,7 @@ def _make_path_local(
     file: dict,
     product: Literal["predatt", "predeph", "predq", "defatt", "defeph", "defq"],
     mms_id: str | int,
-    data_path: str = "",
+    data_path: str | None = None,
 ) -> str:
     r"""Construct path of the data file using the standard convention.
 
@@ -67,7 +67,7 @@ def download_ancillary(
     product: Literal["predatt", "predeph", "predq", "defatt", "defeph", "defq"],
     tint: list,
     mms_id: str | int,
-    data_path: str = "",
+    data_path: str | None = None,
 ):
     r"""Download files from MMS SDC.
 

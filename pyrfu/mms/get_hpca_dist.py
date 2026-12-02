@@ -32,8 +32,8 @@ def get_hpca_dist(
     inp,
     azimuth,
     elevation=None,
-    source: str = "default",
-    data_path: str = "",
+    source: str | None = None,
+    data_path: str | None = None,
 ):
     r"""Returns pseudo-3D particle data structures containing mms hpca data
     for use with spd_slice2d, as SPEDAS mms_get_hpca_dist.

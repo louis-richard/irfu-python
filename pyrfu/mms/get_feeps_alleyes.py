@@ -75,8 +75,8 @@ def get_feeps_alleyes(
     tint,
     mms_id,
     verbose: bool = True,
-    data_path: str = "",
-    source: str = "default",
+    data_path: str | None = None,
+    source: str | None = None,
     quality_flag: int | None = 3,
 ):
     r"""Read energy spectrum of the selected specie in the selected energy

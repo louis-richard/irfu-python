@@ -219,7 +219,7 @@ def _remote_files(source: str, tint: list, mms_id: str, var: Mapping) -> list:
     ]
 
 
-def _resolve_source(source: str | None = "default") -> str:
+def _resolve_source(source: str | None = None) -> str:
     r"""Resource to fetch the data from: `source` ("local", "sdc" or "aws", in any
     case), or the default resource of the MMS configuration
     (`pyrfu.mms.MMS_CFG_PATH`) if it is empty or "default"."""
@@ -238,7 +238,7 @@ def _list_files_sources(
     tint: list[str],
     mms_id: str,
     var: Mapping[str, str],
-    data_path: str = "",
+    data_path: str | None = None,
 ):
     # Time interval in the forms of time_clip, as datetime64; the cache key
     # of the listing is then the same for all the forms
@@ -409,8 +409,8 @@ def get_data(
     tint: list,
     mms_id: int | str,
     verbose: bool = ...,
-    data_path: str = ...,
-    source: str = ...,
+    data_path: str | None = ...,
+    source: str | None = ...,
 ) -> DataArray | Dataset: ...
 
 
@@ -420,8 +420,8 @@ def get_data(
     tint: list,
     mms_id: list[int | str] | tuple[int | str, ...] | range,
     verbose: bool = ...,
-    data_path: str = ...,
-    source: str = ...,
+    data_path: str | None = ...,
+    source: str | None = ...,
 ) -> list[DataArray | Dataset]: ...
 
 
@@ -430,8 +430,8 @@ def get_data(
     tint: list,
     mms_id: int | str | list[int | str] | tuple[int | str, ...] | range,
     verbose: bool = True,
-    data_path: str = "",
-    source: str = "",
+    data_path: str | None = None,
+    source: str | None = None,
 ) -> DataArray | Dataset | list[DataArray | Dataset]:
     r"""Load a variable `var_str`.
 
@@ -817,8 +817,8 @@ def _get_data(
     tint: list,
     mms_id: str,
     verbose: bool,
-    data_path: str,
-    source: str,
+    data_path: str | None,
+    source: str | None,
 ) -> DataArray | Dataset:
     r"""Time series of the variable `var_str` of the spacecraft `mms_id`
     (str), see `get_data`."""

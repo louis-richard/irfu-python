@@ -466,6 +466,32 @@ class LiteralFlagsTestCase(unittest.TestCase):
         self.assertGreaterEqual(n_literals, 38)
 
 
+class DataSourceDefaultsTestCase(unittest.TestCase):
+    """The data_path and source arguments of the public routines."""
+
+    def test_default_none(self):
+        """None, the path and resource of the configuration (as "" and
+        "default", still accepted), in all the routines alike."""
+        n_params = 0
+
+        for sub in pyrfu.__all__:
+            module = getattr(pyrfu, sub)
+
+            for name in getattr(module, "__all__", []):
+                func = getattr(module, name)
+
+                if not inspect.isfunction(func):
+                    continue
+
+                for param in inspect.signature(func).parameters.values():
+                    if param.name in ["data_path", "source"]:
+                        n_params += 1
+                        with self.subTest(func=f"{sub}.{name}", param=param.name):
+                            self.assertIsNone(param.default)
+
+        self.assertGreaterEqual(n_params, 30)
+
+
 class SubPackageNamesTestCase(unittest.TestCase):
     """The names of the sub-packages: written twice by hand, in the imports of
     their __init__.py and in __all__."""

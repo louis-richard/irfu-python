@@ -4356,7 +4356,7 @@ class GetHpcaDistTestCase(unittest.TestCase):
             out = mms.get_hpca_dist(vdf, aze, source="aws")
 
         self.assertIs(read.call_args.args[0], vdf)
-        self.assertEqual(read.call_args.args[1:], ("aws", ""))
+        self.assertEqual(read.call_args.args[1:], ("aws", None))
         np.testing.assert_array_equal(out["theta"][0, 0], [-33.75, -11.25, 11.25])
 
     def test_get_hpca_dist_errors(self):
