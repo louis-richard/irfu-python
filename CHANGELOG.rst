@@ -1,6 +1,147 @@
 Changelog
 =========
 
+2.6.6 (2026-12-02)
+------------------
+
+This release adds four-spacecraft analysis (drifts, time derivatives,
+minimum directional derivative), wave packet detection, two frequency-wave
+number spectra and the instantaneous frequency. The routines that combine
+vectors or tensors now check that their inputs are in one coordinate
+system. Three argument and two function names are renamed, with the former
+names deprecated, and the invalid option values raise ``ValueError``.
+
+New features
+^^^^^^^^^^^^
+
+- ``pyrf.c_4_drifts_gc``: guiding-centre drifts (E x B, gradient,
+  curvature) at the barycentre of four spacecraft, for particles of given
+  perpendicular and parallel energies of a species.
+- ``pyrf.c_4_drifts_fluid``: fluid drifts of a species at the barycentre of
+  four spacecraft (E x B, diamagnetic, curvature, agyrotropic,
+  polarisation), their sum and the measured perpendicular velocity.
+- ``pyrf.c_4_ddt``: time derivative of a scalar or vector field at the
+  barycentre of four spacecraft, convective (along a flow) or partial (at a
+  fixed point), accounting for the motion of the barycentre.
+- ``pyrf.mdd``: minimum directional derivative analysis (Shi et al. 2005):
+  the eigenvalues and eigenvectors of the field gradient and the
+  dimensionality of the structure.
+- ``pyrf.dec_cgl``: decomposition of a pressure tensor into its gyrotropic
+  (p_para, p_perp) and agyrotropic parts.
+- ``pyrf.eig_ts``: eigenvalues and eigenvectors of a time series of
+  symmetric tensors.
+- ``pyrf.wave_detection``: detection of whistler and EMIC wave packets in
+  magnetic field fluctuations, with presets checked against Svenningsson et
+  al. (2024, 10 of their 10 whistler packets) and Toledo-Redondo et al.
+  (2024, their EMIC event at 0.16 Hz).
+- ``pyrf.fk_power_spectrum_ampere``: frequency-wave number power spectrum
+  of a single spacecraft, the wave vector from the current density and the
+  magnetic field by Ampere's law (Bellan 2016).
+- ``mms.fk_power_spectrum_e80``: frequency-wave number power spectra in two
+  directions of the spin plane from the four spin-plane probes.
+- ``pyrf.instantaneous_frequency``: instantaneous frequency of a signal from
+  the phase of its analytic signal, with an optional band-pass filter and a
+  moving mean or median.
+- ``pyrf.psd``: ``confidence`` (e.g. 0.95) also returns the confidence
+  interval of the spectrum, with the equivalent degrees of freedom of the
+  overlapping segments (Welch 1967).
+- ``pyrf.vht``: the slope, offset and correlation coefficient of the fit of
+  E against -V_HT x B in the attributes of ``e_ht``; with ``no_ez``, the
+  fit of Ex and Ey only.
+- ``pyrf.time_clip``: ``outside=True`` keeps the times outside the interval.
+- ``pyrf.st_diff``: a frame that changes with time, e.g. the eigenvectors
+  of ``pyrf.mdd``.
+- ``pyrf.dynamic_press``: any species of the species table (e.g.
+  ``"alphas"``), not only ions and electrons.
+- The options of these new routines, and ``confidence`` and ``outside``,
+  are keyword-only.
+
+Fixes that change results
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- ``mms.psd_moments``, ``mms.vdf_projection``, ``mms.reduce``,
+  ``mms.vdf_velocity``, ``mms.calculate_epsilon`` and the model
+  distributions: a distribution without a ``charge`` attribute takes the
+  charge of its species, 2 for the alphas and O++ (it was 1). Ions and
+  electrons unchanged.
+
+Changed behaviour
+^^^^^^^^^^^^^^^^^
+
+- The routines that combine vectors or tensors raise ``ValueError`` naming
+  the two inputs when they are in different coordinate systems
+  (``COORDINATE_SYSTEM``; DSL, DMPA and DBCS taken as one; inputs without it
+  not checked), and label their vector outputs with it: the products and
+  projections (``pyrf.cross``, ``dot``, ``ang``, ``poynting_flux``,
+  ``dec_par_perp``, ``convert_fac``, ``lmn``, ``eb_nrf``, ``mean``), ``vht``,
+  ``walen``, ``jz``, ``edb``, the four-spacecraft routines (``c_4_grad``,
+  ``c_4_j``, ``c_4_k``, ``c_4_r``, ``avg_4sc``, ``pid_4sc``, ``c_4_v``,
+  ``c_4_v_xcorr``, ``mms.fk_power_spectrum_4sc``, ...) and the wave routines
+  (``ebsp``, ``wavepolarize_means``, ``match_phibe_dir``,
+  ``mms.lh_wave_analysis``).
+- ``mms.dsl2gse``, ``mms.dsl2gsm`` and ``mms.rotate_tensor`` refuse an input
+  labelled with another coordinate system than the transform expects; data
+  already in GSE were rotated again. ``pyrf.pres_anis`` refuses a pressure
+  tensor labelled with another coordinate system than field-aligned.
+- ``pyrf.edb``, and ``pyrf.vht`` with ``no_ez``, refuse inputs labelled with
+  another coordinate system than DSL, DMPA or DBCS: they use the spin-plane
+  components.
+- ``ValueError`` instead of ``NotImplementedError`` for an invalid option
+  value, with the valid values in the message: ``plot.plot_spectr`` and
+  ``plot.plot_projection`` (``colorbar``), ``plot.pl_tx`` (``colors``),
+  ``models.magnetopause_normal`` (``model``), ``models.igrf`` (``flag``),
+  ``mms.rotate_tensor`` (``rot_flag``, ``perp``), ``mms.db_init``
+  (``default``), ``pyrf.magnetosphere`` (``model``), ``pyrf.estimate``
+  (``what_to_estimate``) and ``pyrf.average_vdf`` (``method``). Unsupported
+  cases (e.g. more than three dimensions) still raise
+  ``NotImplementedError``.
+- ``mms.get_dist``: ``ValueError`` instead of ``AttributeError`` for a
+  variable that is not an FPI DIS or DES distribution.
+- SDC access: ``ValueError`` instead of ``EnvironmentError`` for invalid SDC
+  rights in the MMS configuration; incomplete SITL credentials still raise
+  ``OSError``.
+- ``data_path`` and ``source`` default to ``None`` in all the data access
+  routines (``mms``, ``maven``, ``solo``); ``""`` and ``"default"`` are
+  still accepted, with the same meaning.
+
+Other fixes
+^^^^^^^^^^^
+
+- ``pyrf.mean``: the output labelled ``COORDINATE_SYSTEM="fac"`` (it is in
+  field-aligned coordinates), not with the coordinate system of the input.
+- ``pyrf.cross``, ``poynting_flux``, ``dec_par_perp``, ``vht``, ``walen``,
+  ``jz``, ``c_4_grad``, ``c_4_j``, ``pid_4sc`` and ``avg_4sc``: the vector and
+  tensor outputs keep the coordinate system of the inputs, which they
+  dropped.
+
+Deprecations
+^^^^^^^^^^^^
+
+- ``specie`` of ``mms.eis_moments``, ``pyrf.dynamic_press`` and
+  ``pyrf.anisotropy_thresholds``: use ``species``.
+- ``mms.eis_pad_spinavg`` and ``mms.feeps_pad_spinavg``: use
+  ``mms.eis_pad_spin_avg`` and ``mms.feeps_pad_spin_avg``.
+- ``vg``, ``vg_edges`` and ``phig`` of ``mms.reduce``: use
+  ``velocity_grid``, ``velocity_grid_edges`` and ``phi_grid``.
+
+The former names keep working with a ``FutureWarning`` until pyrfu 3.0.0.
+
+Documentation
+^^^^^^^^^^^^^
+
+- ``pyrf.ebsp``: the SVD polarisation (Santolík et al. 2003) and the sign of
+  the ellipticity.
+- ``pyrf.ebsp`` (``fac``) and ``mms.reduce`` (``base``): their defaults
+  differ from irfu-matlab, and so do the results.
+- ``pyrf.edb``: example on the spin-plane (despun) coordinates.
+
+Development
+^^^^^^^^^^^
+
+- One table of the masses and charges of the particle species, and one check
+  of the coordinate systems of the inputs, shared by the routines.
+- The deprecated-argument decorators can be stacked in any order.
+
 2.6.5 (2026-11-30)
 ------------------
 
