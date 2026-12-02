@@ -94,8 +94,13 @@ def _load_bgdist_model(file_name: str, source: str, data_path: str):
 def remove_edist_background(
     vdf, n_sec: float = 0.0, n_art: float | None = None, source: str | None = None
 ):
-    r"""Remove secondary photoelectrons from electron distribution function
-    according to [1]_.
+    r"""Remove the internal photoelectrons of DES from the electron
+    distribution function, f = f_L2 - n_art f_photo [1]_, [2]_.
+
+    f_photo is the FPI model of the photoelectrons produced inside the
+    instrument, for the spin phase (``startdelphi_count``) and the energy table
+    of each distribution; their energies do not depend on the spacecraft
+    potential.
 
     Parameters
     ----------
@@ -106,9 +111,11 @@ def remove_edist_background(
         photoelectron model averaged over azimuth (NaN bins left out) is also
         removed. Default is 0.
     n_art : float, Optional
-        Artificial photoelectron density (sun-angle dependant). 0 removes no
-        photoelectrons. Default is None, which uses the photoelectron scaling
-        factor from the des-moms global attributes.
+        Photoelectron density n_p, in cm^-3: the model is normalised to about
+        1 cm^-3 at zero spacecraft potential. 0 removes no photoelectrons.
+        Default is None (or negative), which uses the scaling factor of the
+        des-moms files (global attribute
+        ``Photoelectron_model_scaling_factor``).
     source : {"default", "local", "sdc", "aws"}, Optional
         Resource to fetch the data (spin phase, moments) and the photoelectron
         model from, in any case. The model is read from ``<local>/models/fpi/``
@@ -124,7 +131,30 @@ def remove_edist_background(
     vdf_bkg : xarray.Dataset
         Photoelectron VDF.
     photoe_scle : float
-        Artificial photoelectron and secondary electron density
+        Scaling factor of the des-moms files (cm^-3), whatever `n_art`.
+
+    Notes
+    -----
+    The scaling factor of the des-moms files was tuned by the FPI team so that
+    the electron and ion bulk velocities along x agree inside the
+    magnetosphere, and is constant over a region of the orbit [2]_ (0.75 cm^-3
+    in June 2015, 0.35 cm^-3 from the end of 2015 [1]_). n_p is a property of
+    the instrument, not of the plasma: a value refined on part of an orbit
+    applies to the rest of it. It can be refined by the same criterion [2]_,
+    or by the ratio of the measured spectrum to the model in the first
+    channels above the spacecraft potential. The latter holds only where the
+    ambient electrons are negligible there: these channels measure the
+    ambient phase space density at zero energy (the peak of a Maxwellian, the
+    plateau of a flat-top), negligible in the hot, tenuous plasma of the
+    magnetosphere, comparable to the photoelectrons in the magnetosheath or
+    with cold electrons, where the ratio overestimates n_p. The channels have
+    to be above the spacecraft potential by their lower edge, not only by
+    their centre, to exclude the spacecraft photoelectrons.
+
+    The background is linear in `n_art` only with `n_sec` = 0. The negative
+    phase space densities left by the subtraction are set to 0, while the
+    FPI L2 moments keep them [2]_: the density of `vdf_new` is then larger
+    than the L2 density where the photoelectrons dominate.
 
     References
     ----------
@@ -133,6 +163,9 @@ def remove_edist_background(
             and instrument photoelectrons measured by the dual electron
             spectrometers on MMS. Journal of Geophysical Research:Space
             Physics,122, 11,548–11,558. https://doi.org/10.1002/2017JA024518
+    .. [2]  MMS Calibration and Measurement Algorithms Document (CMAD),
+            Section 4.5.7.2, Correction for DES Photoelectrons,
+            https://doi.org/10.48322/VSHD-SV21
 
     """
 
