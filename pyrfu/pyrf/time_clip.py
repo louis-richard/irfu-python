@@ -31,7 +31,7 @@ def _time_interval(tint):
     return t_start, t_stop
 
 
-def time_clip(inp, tint, outside: bool = False):
+def time_clip(inp, tint, *, outside: bool = False):
     r"""Time clip the input (if time interval is TSeries clip between start
     and stop).
 

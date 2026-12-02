@@ -17,6 +17,7 @@ from .filt import filt
 
 def instantaneous_frequency(
     inp: DataArray,
+    *,
     f_range: Sequence[float] | None = None,
     n_av: int | None = None,
     method: str = "mean",

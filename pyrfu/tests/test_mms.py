@@ -5120,9 +5120,9 @@ class Psd2DpfTestCase(unittest.TestCase):
 
 
 class KeywordOnlyOptionsTestCase(unittest.TestCase):
-    # The options of psd_moments, reduce and get_pitch_angle_dist are
-    # keyword-only parameters: a misspelt one raises TypeError, and they
-    # can't be given by position
+    # The options of psd_moments, reduce, get_pitch_angle_dist and
+    # fk_power_spectrum_e80 are keyword-only parameters: a misspelt one raises
+    # TypeError, and they can't be given by position
 
     def test_misspelt_option(self):
         for func, args, option in [
@@ -5140,6 +5140,7 @@ class KeywordOnlyOptionsTestCase(unittest.TestCase):
             (mms.psd_moments, 2),
             (mms.reduce, 4),
             (mms.get_pitch_angle_dist, 4),
+            (mms.fk_power_spectrum_e80, 2),
         ]:
             with self.subTest(func=func.__name__):
                 parameters = list(inspect.signature(func).parameters.values())

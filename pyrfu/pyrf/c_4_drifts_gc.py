@@ -37,6 +37,7 @@ def c_4_drifts_gc(
     e_mms: Sequence[DataArray],
     b_mms: Sequence[DataArray],
     species: str,
+    *,
     w_perp: float | DataArray = 1e3,
     w_para: float | DataArray = 1e3,
 ) -> Dataset:

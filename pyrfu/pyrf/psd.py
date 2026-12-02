@@ -24,6 +24,7 @@ def psd(
     window: str = "hamming",
     d_flag: str = "constant",
     scaling: str = "density",
+    *,
     confidence: float | None = None,
 ):
     r"""Estimate power spectral density using Welch's method.

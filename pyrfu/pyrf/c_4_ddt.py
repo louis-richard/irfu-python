@@ -23,6 +23,7 @@ def c_4_ddt(
     r_mms: Sequence[DataArray],
     f_mms: Sequence[DataArray],
     v_mms: Sequence[DataArray] | None = None,
+    *,
     flag: Literal["convective", "partial"] = "convective",
 ) -> DataArray:
     r"""Time derivative of a scalar or vector field at the barycentre of the
@@ -100,7 +101,7 @@ def c_4_ddt(
     Convective derivative of the ion bulk velocity, the acceleration of the
     ion fluid (km/s^2)
 
-    >>> dv_dt = pyrf.c_4_ddt(r_mms, v_mms, v_mms, "convective")
+    >>> dv_dt = pyrf.c_4_ddt(r_mms, v_mms, v_mms, flag="convective")
 
     """
 

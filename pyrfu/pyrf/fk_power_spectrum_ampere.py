@@ -181,6 +181,7 @@ def fk_power_spectrum_ampere(
     b_xyz: DataArray,
     b_bgd: DataArray,
     tint: list[str],
+    *,
     num_k: int = 500,
     num_f: int = 200,
     df: float | None = None,

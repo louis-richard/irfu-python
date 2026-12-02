@@ -3797,6 +3797,29 @@ class KeywordOnlyOptionsTestCase(unittest.TestCase):
                     all(k_ == inspect.Parameter.KEYWORD_ONLY for k_ in kinds[6:])
                 )
 
+    def test_new_options_keyword_only(self):
+        # The options added in 2.6.6 are keyword-only from the start: the
+        # data inputs are positional, the options can't be given by position
+        for func, n_positional in [
+            (pyrf.c_4_ddt, 3),
+            (pyrf.c_4_drifts_gc, 4),
+            (pyrf.fk_power_spectrum_ampere, 4),
+            (pyrf.instantaneous_frequency, 1),
+            (pyrf.mdd, 2),
+            (pyrf.psd, 6),
+            (pyrf.time_clip, 2),
+        ]:
+            with self.subTest(func=func.__name__):
+                kinds = [p_.kind for p_ in inspect.signature(func).parameters.values()]
+                self.assertNotIn(inspect.Parameter.KEYWORD_ONLY, kinds[:n_positional])
+                self.assertTrue(
+                    all(
+                        k_ == inspect.Parameter.KEYWORD_ONLY
+                        for k_ in kinds[n_positional:]
+                    )
+                )
+                self.assertGreater(len(kinds), n_positional)
+
 
 @ddt
 class EbspTestCase(unittest.TestCase):

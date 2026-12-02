@@ -199,7 +199,7 @@ def c_4_drifts_fluid(
     curv_b = 1e-3 * c_4_grad(r_mms, b_mms, "curv").data
 
     # Convective derivative of the bulk velocity (m/s^2)
-    du_dt = 1e3 * c_4_ddt(r_mms, v_mms, v_mms, "convective").data
+    du_dt = 1e3 * c_4_ddt(r_mms, v_mms, v_mms, flag="convective").data
 
     # Drifts in m/s (E x B in km/s)
     v_exb = e_vxb(avg_4sc(e_mms), avg_4sc(b_mms), "exb")

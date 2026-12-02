@@ -21,6 +21,7 @@ from .ts_tensor_xyz import ts_tensor_xyz
 def mdd(
     r_mms: Sequence[DataArray],
     b_mms: Sequence[DataArray],
+    *,
     ref: Sequence[float] = (1.0, 0.0, 0.0),
 ) -> Dataset:
     r"""Minimum directional derivative (MDD) analysis of the magnetic field

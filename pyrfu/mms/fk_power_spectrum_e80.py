@@ -44,6 +44,7 @@ def _fk_power(w_1, w_2, freq, d_diag: float, n_k: int) -> DataArray:
 def fk_power_spectrum_e80(
     v6: DataArray,
     tint: Sequence[str],
+    *,
     n_k: int = 101,
     n_f: int = 100,
     f: Sequence[float] | None = None,
