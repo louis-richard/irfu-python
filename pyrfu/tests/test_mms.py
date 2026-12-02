@@ -1946,7 +1946,7 @@ class EisCombineProtonPadTestCase(unittest.TestCase):
         # Spin average of all the complete spins
         despun = mms.eis_combine_proton_pad(phx, ext, [0, 0, 1], despin=True)
         np.testing.assert_array_equal(despun.time.data, phx.time.data[[0, 4, 8]])
-        xr.testing.assert_identical(despun, mms.eis_pad_spinavg(result, ext.spin))
+        xr.testing.assert_identical(despun, mms.eis_pad_spin_avg(result, ext.spin))
 
 
 @ddt
@@ -3077,7 +3077,7 @@ class EisPadSpinAvgTestCase(unittest.TestCase):
             64.0, 100, tmmode, dtype, "l2", specie, unit, random.randint(1, 4)
         )
         eis_pad = mms.eis_pad(eis, [0, 0, 1])
-        result = mms.eis_pad_spinavg(eis_pad, eis.spin)
+        result = mms.eis_pad_spin_avg(eis_pad, eis.spin)
         self.assertIsInstance(result, xr.DataArray)
 
 
@@ -3204,7 +3204,7 @@ class EisSpinAvgTestCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             mms.eis_spin_avg(self._eis([1] * 2 + [2] * 4 + [3]), "median")
 
-    def test_eis_pad_spinavg_spins(self):
+    def test_eis_pad_spin_avg_spins(self):
         # Same spins as eis_spin_avg, stamped at their first sample
         spin = [10] * 2 + [11] * 4 + [12] * 4 + [13] * 3
         eis = self._eis(spin)
@@ -3214,7 +3214,11 @@ class EisSpinAvgTestCase(unittest.TestCase):
             dims=["time", "theta", "energy"],
             attrs={"UNITS": "1/s", "LABLAXIS": "CPS", "pa_width": 15},
         )
-        result = mms.eis_pad_spinavg(pad, eis.spin)
+        result = mms.eis_pad_spin_avg(pad, eis.spin)
+
+        # Its former name, deprecated since 2.6.6
+        with self.assertWarnsRegex(FutureWarning, "^eis_pad_spinavg is deprecated"):
+            xr.testing.assert_identical(mms.eis_pad_spinavg(pad, eis.spin), result)
 
         # Attributes of the PAD kept
         self.assertDictEqual(result.attrs, pad.attrs)
@@ -3222,7 +3226,7 @@ class EisSpinAvgTestCase(unittest.TestCase):
         np.testing.assert_allclose(result.data[:, 0, 0], [3.5, 7.5])
 
         with self.assertRaises(ValueError):
-            mms.eis_pad_spinavg(pad, eis.spin[:-1])
+            mms.eis_pad_spin_avg(pad, eis.spin[:-1])
 
         # A counts PAD (method "sum" of eis_pad) summed over each spin; NaN for
         # a bin without data
@@ -3230,24 +3234,24 @@ class EisSpinAvgTestCase(unittest.TestCase):
         counts.attrs["method"] = "sum"
         counts.data[6:10, 1] = np.nan
         counts.data[3, 2] = np.nan
-        result = mms.eis_pad_spinavg(counts, eis.spin)
+        result = mms.eis_pad_spin_avg(counts, eis.spin)
         np.testing.assert_allclose(result.data[:, 0, 0], [14.0, 30.0])
         np.testing.assert_allclose(result.data[:, 2, 0], [11.0, 30.0])
         self.assertTrue(np.all(np.isnan(result.data[1, 1])))
         self.assertEqual(result.attrs["method"], "sum")
 
         # Or as asked; ValueError for another method
-        result = mms.eis_pad_spinavg(counts, eis.spin, method="mean")
+        result = mms.eis_pad_spin_avg(counts, eis.spin, method="mean")
         np.testing.assert_allclose(result.data[:, 0, 0], [3.5, 7.5])
         with self.assertRaisesRegex(ValueError, "method"):
-            mms.eis_pad_spinavg(counts, eis.spin, method="median")
+            mms.eis_pad_spin_avg(counts, eis.spin, method="median")
 
         # Spin numbers of other times: ValueError
         shifted = eis.spin.assign_coords(
             time=eis.spin.time.data + np.timedelta64(1, "s")
         )
         with self.assertRaisesRegex(ValueError, "times of inp"):
-            mms.eis_pad_spinavg(pad, shifted)
+            mms.eis_pad_spin_avg(pad, shifted)
 
 
 def _lh_wave(v_ph, theta, f_s=1024.0, f_w=40.0):
@@ -7168,7 +7172,7 @@ class FeepsPadSpinAvgTestCase(unittest.TestCase):
         feeps_alle = _feeps_split(data_rate, dtype, random.randint(1, 4))
 
         feeps_pad = mms.feeps_pad(feeps_alle, generate_ts(64.0, 100, tensor_order=1))
-        result = mms.feeps_pad_spinavg(feeps_pad, feeps_alle.spinsectnum)
+        result = mms.feeps_pad_spin_avg(feeps_pad, feeps_alle.spinsectnum)
         self.assertIsInstance(result, xr.DataArray)
 
     def test_feeps_pad_spin_avg_input_types(self):
@@ -7177,8 +7181,8 @@ class FeepsPadSpinAvgTestCase(unittest.TestCase):
 
         # A NumPy array as a DataArray; the 8 complete spins (not the partial
         # last one)
-        result = mms.feeps_pad_spinavg(feeps_pad, feeps_alle.spinsectnum)
-        result_np = mms.feeps_pad_spinavg(feeps_pad, feeps_alle.spinsectnum.data)
+        result = mms.feeps_pad_spin_avg(feeps_pad, feeps_alle.spinsectnum)
+        result_np = mms.feeps_pad_spin_avg(feeps_pad, feeps_alle.spinsectnum.data)
 
         self.assertEqual(len(result.time), 8)
         xr.testing.assert_identical(result, result_np)
@@ -7189,7 +7193,13 @@ class FeepsPadSpinAvgTestCase(unittest.TestCase):
         spin_sectors, pad = _spin_avg_case("theta", theta)
         pad.data[3:11, 4] = np.nan  # spin 1 without data in one bin
 
-        result = mms.feeps_pad_spinavg(pad, spin_sectors)
+        result = mms.feeps_pad_spin_avg(pad, spin_sectors)
+
+        # Its former name, deprecated since 2.6.6
+        with self.assertWarnsRegex(FutureWarning, "^feeps_pad_spinavg is deprecated"):
+            old = mms.feeps_pad_spinavg(pad, spin_sectors)
+
+        xr.testing.assert_identical(old, result)
 
         # One row per complete spin, at its first sample, on the PAD bins
         expected = np.tile(np.arange(1.0, 6.0)[:, None], (1, 11))
@@ -7202,14 +7212,14 @@ class FeepsPadSpinAvgTestCase(unittest.TestCase):
 
         with self.assertWarnsRegex(
             FutureWarning,
-            r"^argument 'bin_size' of feeps_pad_spinavg is deprecated since pyrfu "
+            r"^argument 'bin_size' of feeps_pad_spin_avg is deprecated since pyrfu "
             r"2\.5\.1 and will be removed in pyrfu 3\.0\.0\.",
         ) as context:
-            mms.feeps_pad_spinavg(pad, spin_sectors, 16.3636)
+            mms.feeps_pad_spin_avg(pad, spin_sectors, 16.3636)
         self.assertEqual(context.filename, __file__)
 
         with self.assertRaises(ValueError):
-            mms.feeps_pad_spinavg(pad, spin_sectors[:-1])
+            mms.feeps_pad_spin_avg(pad, spin_sectors[:-1])
 
     def test_feeps_pad_spin_avg_method(self):
         # 5 complete spins of 8 samples equal to the spin number
@@ -7222,18 +7232,18 @@ class FeepsPadSpinAvgTestCase(unittest.TestCase):
             ("sum", 8 * spin),
             ("quadrature", spin / np.sqrt(8)),
         ]:
-            result = mms.feeps_pad_spinavg(pad, spin_sectors, method=m)
+            result = mms.feeps_pad_spin_avg(pad, spin_sectors, method=m)
             np.testing.assert_allclose(result.data, np.tile(expected, (1, 11)))
 
         # Default from the units of the PAD
         pad.attrs["units_name"] = "counts"
         np.testing.assert_allclose(
-            mms.feeps_pad_spinavg(pad, spin_sectors).data,
+            mms.feeps_pad_spin_avg(pad, spin_sectors).data,
             np.tile(8 * spin, (1, 11)),
         )
 
         with self.assertRaisesRegex(ValueError, "method"):
-            mms.feeps_pad_spinavg(pad, spin_sectors, method="median")
+            mms.feeps_pad_spin_avg(pad, spin_sectors, method="median")
 
 
 @ddt
@@ -8065,10 +8075,10 @@ class FeepsSpinAvgTestCase(unittest.TestCase):
         # A gap of a whole number of spins starting mid-spin: the sectors keep
         # increasing across it, and the two partial spins (sectors 0-3 of spin
         # 1, 4-7 of spin 3) are left out, not merged into one spin, also in
-        # feeps_pad_spinavg
+        # feeps_pad_spin_avg
         for func, dim in [
             (mms.feeps_spin_avg, "energy"),
-            (mms.feeps_pad_spinavg, "theta"),
+            (mms.feeps_pad_spin_avg, "theta"),
         ]:
             with self.subTest(func=func.__name__):
                 spin_sectors, flux = _spin_avg_case(dim, [100.0, 200.0])

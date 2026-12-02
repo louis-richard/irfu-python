@@ -26,6 +26,7 @@ from .eis_moments import eis_moments
 from .eis_omni import eis_omni
 from .eis_pad import eis_pad
 from .eis_pad_combine_sc import eis_pad_combine_sc
+from .eis_pad_spin_avg import eis_pad_spin_avg
 from .eis_pad_spinavg import eis_pad_spinavg
 from .eis_proton_correction import eis_proton_correction
 from .eis_skymap import eis_skymap
@@ -41,6 +42,7 @@ from .feeps_energy_table import feeps_energy_table
 from .feeps_flat_field_corrections import feeps_flat_field_corrections
 from .feeps_omni import feeps_omni
 from .feeps_pad import feeps_pad
+from .feeps_pad_spin_avg import feeps_pad_spin_avg
 from .feeps_pad_spinavg import feeps_pad_spinavg
 from .feeps_pitch_angles import feeps_pitch_angles
 from .feeps_remove_bad_data import feeps_remove_bad_data
@@ -153,6 +155,7 @@ __all__ = [
     "eis_omni",
     "eis_pad",
     "eis_pad_combine_sc",
+    "eis_pad_spin_avg",
     "eis_pad_spinavg",
     "eis_proton_correction",
     "eis_skymap",
@@ -168,6 +171,7 @@ __all__ = [
     "feeps_flat_field_corrections",
     "feeps_omni",
     "feeps_pad",
+    "feeps_pad_spin_avg",
     "feeps_pad_spinavg",
     "feeps_pitch_angles",
     "feeps_remove_bad_data",

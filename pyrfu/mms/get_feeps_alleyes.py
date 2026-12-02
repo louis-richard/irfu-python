@@ -149,7 +149,7 @@ def get_feeps_alleyes(
     ``percent_error``.
 
     The data are clipped to `tint` when they are read, so the spin averages
-    (`feeps_spin_avg`, `feeps_pad_spinavg`) and the sector spectrograms
+    (`feeps_spin_avg`, `feeps_pad_spin_avg`) and the sector spectrograms
     (`feeps_sector_spec`), which use complete spins only, leave out the
     partial spins at the start and end of `tint`. IDL SPEDAS and pyspedas make
     their products from the whole files and clip them only when asked
