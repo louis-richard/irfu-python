@@ -10,6 +10,7 @@ import tqdm
 import xarray as xr
 
 # Local imports
+from pyrfu._core.deprecation import deprecated_kwarg
 from pyrfu.mms._internal.psd_units import _factor, _is_relativistic, _mass_ratio
 from pyrfu.mms._internal.vdf_bins import (
     _charge,
@@ -84,6 +85,9 @@ def _time_seed(seed, i_t):
     return int(np.random.SeedSequence([int(seed), i_t]).generate_state(1)[0])
 
 
+@deprecated_kwarg("vg", "2.6.6", "3.0.0", new="velocity_grid")
+@deprecated_kwarg("vg_edges", "2.6.6", "3.0.0", new="velocity_grid_edges")
+@deprecated_kwarg("phig", "2.6.6", "3.0.0", new="phi_grid")
 def reduce(
     vdf,
     xyz,
@@ -92,9 +96,9 @@ def reduce(
     *,
     sc_pot=None,
     lower_e_lim=0.0,
-    vg=None,
-    vg_edges=None,
-    phig=None,
+    velocity_grid=None,
+    velocity_grid_edges=None,
+    phi_grid=None,
     tint=None,
     n_mc=100,
     weight=None,
@@ -140,14 +144,21 @@ def reduce(
         channels (NaN only), is NaN (see :ref:`api-mms-vdf-nan`). The channels of a
         species repelled (the ions for V > 0) are all ambient particles and
         are kept.
-    vg, vg_edges : array_like, Optional
+    velocity_grid, velocity_grid_edges : array_like, Optional
         Speeds (m/s) of the grid, or the edges of its bins, instead of the
         default one (see Notes).
-    phig : array_like, Optional
+
+        .. deprecated:: 2.6.6
+            Their former names `vg` and `vg_edges` will be removed in pyrfu
+            3.0.0.
+    phi_grid : array_like, Optional
         Azimuths (rad) of the centres of the bins of the 2d polar grid, from
         x in the plane, equally spaced over at most a turn. Default is as
         many bins as the instrument has azimuths, over [0, 2 pi) (32 for
         FPI).
+
+        .. deprecated:: 2.6.6
+            Its former name `phig` will be removed in pyrfu 3.0.0.
     tint : array_like, Optional
         Time interval of the distributions to reduce. Default is all.
     n_mc, weight, v_int, a_int : Optional
@@ -195,15 +206,16 @@ def reduce(
     speeds (see `pyrfu.pyrf.int_sph_dist`); without ``delta_energy_plus``,
     the default Cartesian grid extends to the upper edge of these bins.
 
-    The default polar grid (``"pol"``, without ``vg`` or ``vg_edges``) is
-    made of the speeds of the channels at the first time computed, corrected
-    for the spacecraft potential, as in irfu-matlab: -v and v in 1d, v in 2d
-    (edged halfway between them). The default cartesian grid is 100 speeds
-    from -v_max to v_max, the upper edge of the top channel. For an attracted
-    species (the electrons with a positive `sc_pot`), the channels below
-    its potential energy are then at 0 eV, so that the 1d grid has several
-    speeds of 0 (+0 and -0, not unique) where the distribution is zero;
-    give ``vg`` or ``vg_edges`` for a grid of distinct speeds.
+    The default polar grid (``"pol"``, without ``velocity_grid`` or
+    ``velocity_grid_edges``) is made of the speeds of the channels at the first
+    time computed, corrected for the spacecraft potential, as in irfu-matlab:
+    -v and v in 1d, v in 2d (edged halfway between them). The default cartesian
+    grid is 100 speeds from -v_max to v_max, the upper edge of the top channel.
+    For an attracted species (the electrons with a positive `sc_pot`), the
+    channels below its potential energy are then at 0 eV, so that the 1d grid
+    has several speeds of 0 (+0 and -0, not unique) where the distribution is
+    zero; give ``velocity_grid`` or ``velocity_grid_edges`` for a grid of
+    distinct speeds.
 
     The Monte-Carlo options (``n_mc``, ``weight``, ...) are those of
     `pyrfu.pyrf.int_sph_dist`. ``weight="log"`` weights the particles by
@@ -322,16 +334,12 @@ def reduce(
         [1, 2, 0],
     )
 
-    # Read the keyword arguments
-    # Velocity projection grid and edges
-    velocity_grid = vg
-    velocity_grid_edges = vg_edges
-
-    # azimuthal angle of projection plane (phi is (time, phi) in burst mode)
-    n_phi_grid = vdf_phi.shape[-1]
-    d_phi_g = 2 * np.pi / n_phi_grid
-    phi_grid = np.linspace(0, 2 * np.pi - d_phi_g, n_phi_grid) + d_phi_g / 2
-    phi_grid = phi_grid if phig is None else phig
+    # Azimuths of the projection plane, by default as many as the instrument
+    # has (phi is (time, phi) in burst mode)
+    if phi_grid is None:
+        n_phi_grid = vdf_phi.shape[-1]
+        d_phi_g = 2 * np.pi / n_phi_grid
+        phi_grid = np.linspace(0, 2 * np.pi - d_phi_g, n_phi_grid) + d_phi_g / 2
 
     # Spacecraft potential to account for photoelectrons. If not provided set
     # to 0 V.

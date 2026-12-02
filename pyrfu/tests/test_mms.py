@@ -11313,9 +11313,9 @@ class ReduceTestCase(unittest.TestCase):
 
     @data(
         ("2d", "cart", {}),
-        ("1d", "pol", {"vg": np.linspace(-1, 1, 42)}),
+        ("1d", "pol", {"velocity_grid": np.linspace(-1, 1, 42)}),
         ("1d", "pol", {"lower_e_lim": generate_ts(64.0, 42)}),
-        ("1d", "pol", {"vg_edges": np.linspace(-1.01, 1.01, 102)}),
+        ("1d", "pol", {"velocity_grid_edges": np.linspace(-1.01, 1.01, 102)}),
     )
     @unpack
     def test_reduce_options(self, dim, base, options):
@@ -11368,13 +11368,15 @@ class ReduceTestCase(unittest.TestCase):
 
         v_max = 1.5 * speed[-1]
         v_edges = np.linspace(0.0, v_max, 41)
-        polar = mms.reduce(vdf, np.eye(3), "2d", "pol", vg_edges=v_edges, **options)
+        polar = mms.reduce(
+            vdf, np.eye(3), "2d", "pol", velocity_grid_edges=v_edges, **options
+        )
         cart = mms.reduce(
             vdf,
             np.eye(3),
             "2d",
             "cart",
-            vg_edges=np.linspace(-v_max, v_max, 81),
+            velocity_grid_edges=np.linspace(-v_max, v_max, 81),
             **options,
         )
         area = 0.5 * np.diff(v_edges**2) * 2 * np.pi / 8
@@ -11382,6 +11384,19 @@ class ReduceTestCase(unittest.TestCase):
         n_cart = np.sum(cart.data, axis=(1, 2)) * (2 * v_max / 80) ** 2
         np.testing.assert_allclose(n_polar, n_cart, rtol=1e-9)
         self.assertTrue(np.all(n_polar > 0))
+
+        # Former names vg, vg_edges and phig, deprecated since 2.6.6
+        for old, new, value in [
+            ("vg", "velocity_grid", speed[:5]),
+            ("vg_edges", "velocity_grid_edges", v_edges),
+            ("phig", "phi_grid", np.deg2rad(polar.phi.data)),
+        ]:
+            with self.subTest(old=old):
+                with self.assertWarnsRegex(FutureWarning, f"'{old}' of reduce"):
+                    result = mms.reduce(vdf, np.eye(3), "2d", **{old: value}, **options)
+
+                expected = mms.reduce(vdf, np.eye(3), "2d", **{new: value}, **options)
+                xr.testing.assert_identical(result, expected)
 
     def test_reduce_cart_1d(self):
         # The 1d projection on 100 speeds from -v_max to v_max by default
@@ -11618,7 +11633,7 @@ class ReduceTestCase(unittest.TestCase):
             del vdf.attrs[key]
 
         v_grid = np.linspace(-2500.0, 2500.0, 251) * 1e3
-        result = mms.reduce(vdf, np.eye(3), "1d", "pol", vg=v_grid, n_mc=50)
+        result = mms.reduce(vdf, np.eye(3), "1d", "pol", velocity_grid=v_grid, n_mc=50)
 
         v_x = result.vx.data * 1e3
         f_x = result.data[0]
@@ -11641,7 +11656,7 @@ class ReduceTestCase(unittest.TestCase):
         sky.attrs["delta_energy_minus"], sky.attrs["delta_energy_plus"] = half, half
 
         v_grid = np.linspace(-2.9e8, 2.9e8, 291)
-        result = mms.reduce(sky, np.eye(3), "1d", "pol", vg=v_grid, n_mc=200)
+        result = mms.reduce(sky, np.eye(3), "1d", "pol", velocity_grid=v_grid, n_mc=200)
         n_reduced = np.sum(result.data, axis=1) * (v_grid[1] - v_grid[0])
 
         # Direct sum with the relativistic speeds and the exact solid angles
