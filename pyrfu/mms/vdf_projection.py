@@ -20,8 +20,8 @@ from pyrfu.mms._internal.vdf_bins import (
     _charge,
     _charge_sign,
     _energy_edges,
+    _energy_to_speed,
     _mass,
-    _speed,
 )
 from pyrfu.mms.psd_rebin import psd_rebin
 from pyrfu.mms.vdf_convert import _PSD
@@ -209,8 +209,8 @@ def _init(vdf: Dataset, tint: list):
 
     theta = vdf.theta.data
     polar = np.deg2rad(theta)
-    # A DataArray (deg2rad of a DataArray), then its data
-    azimuthal: Any = np.deg2rad(phi)
+    # A DataArray, then its data
+    azimuthal: Any = phi.copy(data=np.deg2rad(phi.data))
     # Energy table per time: array, then the value at t_id or the time clip
     step_table: Any = vdf.attrs.get("esteptable", np.zeros(len(vdf.time)))
 
@@ -394,7 +394,8 @@ def vdf_projection(
         Electron or ion 3D skymap velocity distribution function. The
         ``species`` attribute gives the mass (e.g. "ions", "electrons",
         "oxygen+", "helium++"; electrons without it) and the optional
-        ``charge`` attribute the charge of the ions (1 by default).
+        ``charge`` attribute the charge of the ions (by default that of the
+        species, 2 for the alphas and O++, 1 for the other ions).
     tint : list of str
         Computes data for time interval if len(tint) = 2 or closest time if
         len(tint) = 1. For tint includes two or more distributions the
@@ -513,7 +514,7 @@ def vdf_projection(
     # Speeds of the energy edges after correction for the spacecraft potential
     # (0 below it, rather than NaN which breaks pcolormesh), in km/s
     energy_corr = np.clip(energy_edges - v_sc, 0.0, None)
-    speed_table = _speed(energy_corr, mass) * 1e-3
+    speed_table = _energy_to_speed(energy_corr, mass) * 1e-3
 
     r_en = speed_table
     v_x = np.matmul(

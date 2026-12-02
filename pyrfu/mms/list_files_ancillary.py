@@ -33,7 +33,7 @@ def list_files_ancillary(
     tint: list[str],
     mms_id: str | int,
     product: str,
-    data_path: str = "",
+    data_path: str | None = None,
 ) -> list[str]:
     r"""Find available ancillary files in the data directories for the target product
     type.

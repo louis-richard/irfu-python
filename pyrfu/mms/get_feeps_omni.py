@@ -15,9 +15,9 @@ def get_feeps_omni(
     tint,
     mms_id,
     verbose: bool = True,
-    data_path: str = "",
+    data_path: str | None = None,
     spin_avg: bool = False,
-    source: str = "default",
+    source: str | None = None,
 ):
     r"""Computes the omni-directional energy spectrum of the target data unit
     for the target specie over the target energy range. The data are washed,

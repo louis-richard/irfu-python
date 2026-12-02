@@ -10,8 +10,14 @@ import tqdm
 import xarray as xr
 
 # Local imports
+from pyrfu._core.deprecation import deprecated_kwarg
 from pyrfu.mms._internal.psd_units import _factor, _is_relativistic, _mass_ratio
-from pyrfu.mms._internal.vdf_bins import _charge, _check_time_attrs, _mass, _speed
+from pyrfu.mms._internal.vdf_bins import (
+    _charge,
+    _check_time_attrs,
+    _energy_to_speed,
+    _mass,
+)
 from pyrfu.mms.vdf_convert import vdf_convert
 from pyrfu.pyrf.datetime642iso8601 import datetime642iso8601
 from pyrfu.pyrf.int_sph_dist import _speed_bin_edges, int_sph_dist
@@ -79,6 +85,9 @@ def _time_seed(seed, i_t):
     return int(np.random.SeedSequence([int(seed), i_t]).generate_state(1)[0])
 
 
+@deprecated_kwarg("vg", "2.6.6", "3.0.0", new="velocity_grid")
+@deprecated_kwarg("vg_edges", "2.6.6", "3.0.0", new="velocity_grid_edges")
+@deprecated_kwarg("phig", "2.6.6", "3.0.0", new="phi_grid")
 def reduce(
     vdf,
     xyz,
@@ -87,9 +96,9 @@ def reduce(
     *,
     sc_pot=None,
     lower_e_lim=0.0,
-    vg=None,
-    vg_edges=None,
-    phig=None,
+    velocity_grid=None,
+    velocity_grid_edges=None,
+    phi_grid=None,
     tint=None,
     n_mc=100,
     weight=None,
@@ -119,7 +128,9 @@ def reduce(
     base : {"pol", "cart"}, Optional
         Base of the projection grid: polar "pol" (default; "1d" or "2d") or
         cartesian "cart" ("1d", "2d" or "3d"). In 1d, the grids differ only
-        by default (see Notes). dim and base are case-insensitive.
+        by default (see Notes). dim and base are case-insensitive. The
+        default of irfu-matlab PDist.reduce is "cart": in 1d, its default grid
+        is 100 speeds from -v_max to v_max, not the channel speeds.
     sc_pot : xarray.DataArray, Optional
         Spacecraft potential V (V), 0 V by default. The energies are those at
         infinity, E + q V for a charge q (energy conservation): the electrons
@@ -135,14 +146,21 @@ def reduce(
         channels (NaN only), is NaN (see :ref:`api-mms-vdf-nan`). The channels of a
         species repelled (the ions for V > 0) are all ambient particles and
         are kept.
-    vg, vg_edges : array_like, Optional
+    velocity_grid, velocity_grid_edges : array_like, Optional
         Speeds (m/s) of the grid, or the edges of its bins, instead of the
         default one (see Notes).
-    phig : array_like, Optional
+
+        .. deprecated:: 2.6.6
+            Their former names `vg` and `vg_edges` will be removed in pyrfu
+            3.0.0.
+    phi_grid : array_like, Optional
         Azimuths (rad) of the centres of the bins of the 2d polar grid, from
         x in the plane, equally spaced over at most a turn. Default is as
         many bins as the instrument has azimuths, over [0, 2 pi) (32 for
         FPI).
+
+        .. deprecated:: 2.6.6
+            Its former name `phig` will be removed in pyrfu 3.0.0.
     tint : array_like, Optional
         Time interval of the distributions to reduce. Default is all.
     n_mc, weight, v_int, a_int : Optional
@@ -190,15 +208,16 @@ def reduce(
     speeds (see `pyrfu.pyrf.int_sph_dist`); without ``delta_energy_plus``,
     the default Cartesian grid extends to the upper edge of these bins.
 
-    The default polar grid (``"pol"``, without ``vg`` or ``vg_edges``) is
-    made of the speeds of the channels at the first time computed, corrected
-    for the spacecraft potential, as in irfu-matlab: -v and v in 1d, v in 2d
-    (edged halfway between them). The default cartesian grid is 100 speeds
-    from -v_max to v_max, the upper edge of the top channel. For an attracted
-    species (the electrons with a positive `sc_pot`), the channels below
-    its potential energy are then at 0 eV, so that the 1d grid has several
-    speeds of 0 (+0 and -0, not unique) where the distribution is zero;
-    give ``vg`` or ``vg_edges`` for a grid of distinct speeds.
+    The default polar grid (``"pol"``, without ``velocity_grid`` or
+    ``velocity_grid_edges``) is made of the speeds of the channels at the first
+    time computed, corrected for the spacecraft potential, as in irfu-matlab:
+    -v and v in 1d, v in 2d (edged halfway between them). The default cartesian
+    grid is 100 speeds from -v_max to v_max, the upper edge of the top channel.
+    For an attracted species (the electrons with a positive `sc_pot`), the
+    channels below its potential energy are then at 0 eV, so that the 1d grid
+    has several speeds of 0 (+0 and -0, not unique) where the distribution is
+    zero; give ``velocity_grid`` or ``velocity_grid_edges`` for a grid of
+    distinct speeds.
 
     The Monte-Carlo options (``n_mc``, ``weight``, ...) are those of
     `pyrfu.pyrf.int_sph_dist`. ``weight="log"`` weights the particles by
@@ -317,16 +336,12 @@ def reduce(
         [1, 2, 0],
     )
 
-    # Read the keyword arguments
-    # Velocity projection grid and edges
-    velocity_grid = vg
-    velocity_grid_edges = vg_edges
-
-    # azimuthal angle of projection plane (phi is (time, phi) in burst mode)
-    n_phi_grid = vdf_phi.shape[-1]
-    d_phi_g = 2 * np.pi / n_phi_grid
-    phi_grid = np.linspace(0, 2 * np.pi - d_phi_g, n_phi_grid) + d_phi_g / 2
-    phi_grid = phi_grid if phig is None else phig
+    # Azimuths of the projection plane, by default as many as the instrument
+    # has (phi is (time, phi) in burst mode)
+    if phi_grid is None:
+        n_phi_grid = vdf_phi.shape[-1]
+        d_phi_g = 2 * np.pi / n_phi_grid
+        phi_grid = np.linspace(0, 2 * np.pi - d_phi_g, n_phi_grid) + d_phi_g / 2
 
     # Spacecraft potential to account for photoelectrons. If not provided set
     # to 0 V.
@@ -359,10 +374,10 @@ def reduce(
     if "delta_energy_plus" in vdf.attrs:
         e_max = vdf_energy.data[0, -1]
         e_max += time_clip(_energy_widths(vdf, "delta_energy_plus"), tint).data[0, -1]
-        v_max = _speed(e_max, m_p)  # m/s
+        v_max = _energy_to_speed(e_max, m_p)  # m/s
     else:
         energy = vdf_energy.data[0, :].astype(np.float64)
-        v_max = _speed_bin_edges(_speed(energy, m_p))[-1]  # m/s
+        v_max = _speed_bin_edges(_energy_to_speed(energy, m_p))[-1]  # m/s
 
     # initiate projected f
     if velocity_grid is not None:
@@ -421,7 +436,7 @@ def reduce(
         energy[energy < 0] = 0.0
 
         # Convert energy to velocity (relativistically correct)
-        velocity = _speed(energy, m_p)  # m/s
+        velocity = _energy_to_speed(energy, m_p)  # m/s
 
         # Speed widths of the instrument bins from the energy bounds of the
         # channels (corrected for the spacecraft potential)
@@ -431,8 +446,8 @@ def reduce(
             e_low = np.clip(e_low.astype(np.float64) + q_sc_pot[i_t], 0.0, None)
             e_upp = np.clip(e_upp.astype(np.float64) + q_sc_pot[i_t], 0.0, None)
             speed_widths = {
-                "d_v_m": velocity - _speed(e_low, m_p),
-                "d_v_p": _speed(e_upp, m_p) - velocity,
+                "d_v_m": velocity - _energy_to_speed(e_low, m_p),
+                "d_v_p": _energy_to_speed(e_upp, m_p) - velocity,
             }
         else:
             speed_widths = {}

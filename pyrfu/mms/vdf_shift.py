@@ -9,13 +9,14 @@ import xarray as xr
 from pyrfu.mms._internal.psd_units import _attrs, _is_relativistic
 from pyrfu.mms._internal.vdf_bins import (
     _bins_d3v,
+    _energy_to_speed,
     _is_skymap,
     _mass,
     _no_data,
     _source_bins,
-    _speed,
+    _speed_to_energy,
 )
-from pyrfu.mms._internal.vdf_mc import _sample, _speed_to_energy
+from pyrfu.mms._internal.vdf_mc import _sample
 
 from ..pyrf.resample import resample
 from ..pyrf.ts_skymap import ts_skymap
@@ -131,7 +132,7 @@ def _shift(
 
     for i_t in range(len(vdf.time)):
         if energy_grid is not None:
-            v_edges = _speed(energy_grid, mass)
+            v_edges = _energy_to_speed(energy_grid, mass)
         else:
             v_edges = _default_speed_edges(bins, i_t, v_frame[i_t])
 

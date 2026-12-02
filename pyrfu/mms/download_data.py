@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 def _make_path_local(
-    file: dict, var: Mapping[str, str], mms_id: str | int, data_path: str = ""
+    file: dict, var: Mapping[str, str], mms_id: str | int, data_path: str | None = None
 ):
     r"""Construct path of the data file using the standard convention.
 
@@ -102,7 +102,9 @@ def _download_file(
             os.remove(part_file)
 
 
-def download_data(var_str: str, tint: list, mms_id: str | int, data_path: str = ""):
+def download_data(
+    var_str: str, tint: list, mms_id: str | int, data_path: str | None = None
+):
     r"""Download files from MMS SDC.
 
     Download data files containing field `var_str` over the time interval `tint` for

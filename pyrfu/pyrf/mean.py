@@ -9,6 +9,8 @@ import numpy as np
 import xarray as xr
 
 # Local imports
+from pyrfu._core.frames import _check_frames
+
 from .cross import cross
 from .normalize import normalize
 from .resample import resample
@@ -38,14 +40,23 @@ def mean(inp, r_xyz, b_xyz, dipole_axis: xr.DataArray | None = None):
     Returns
     -------
     out : xarray.DataArray
-        Input field in mean field coordinates.
+        Input field in mean field coordinates, a field-aligned frame
+        (``COORDINATE_SYSTEM`` "fac", as convert_fac).
 
     Raises
     ------
     TypeError
         If dipole_axis is given and is not a xarray.DataArray.
+    ValueError
+        If the inputs are in different coordinate systems
+        (``COORDINATE_SYSTEM``).
 
     """
+
+    # The inputs in one coordinate system (checked)
+    _check_frames(
+        {"inp": inp, "r_xyz": r_xyz, "b_xyz": b_xyz, "dipole_axis": dipole_axis}
+    )
 
     if dipole_axis is not None:
         if not isinstance(dipole_axis, xr.DataArray):
@@ -84,6 +95,7 @@ def mean(inp, r_xyz, b_xyz, dipole_axis: xr.DataArray | None = None):
     out_data[:, 1] = np.sum(bxr * inp, axis=1)
     out_data[:, 2] = np.sum(b_hat * inp, axis=1)
 
-    out = ts_vec_xyz(inp.time.data, out_data, inp.attrs)
+    # In the field-aligned frame, not in that of inp
+    out = ts_vec_xyz(inp.time.data, out_data, {**inp.attrs, "COORDINATE_SYSTEM": "fac"})
 
     return out

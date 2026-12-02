@@ -16,7 +16,7 @@ def copy_files(
     tint: list[str],
     mms_id: int | str,
     tar_path: str,
-    data_path: str = "",
+    data_path: str | None = None,
 ) -> None:
     r"""Copy files from the local data path to the target path.
 

@@ -18,7 +18,7 @@ def _list_files(
     tint: list,
     product: str,
     tree_dirs: list,
-    data_path: str = "",
+    data_path: str | None = None,
     tree: bool = False,
 ) -> list:
     r"""Find the latest version of the daily files of a Solar Orbiter product

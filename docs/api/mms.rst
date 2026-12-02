@@ -102,6 +102,7 @@ Waves
 
    fk_power_spectrum
    fk_power_spectrum_4sc
+   fk_power_spectrum_e80
    lh_wave_analysis
    whistler_b2e
    estimate_phase_speed
@@ -215,7 +216,7 @@ Energetic Ion Spectrometer (EIS)
    eis_spin_avg
    eis_moments
    eis_pad
-   eis_pad_spinavg
+   eis_pad_spin_avg
    eis_pad_combine_sc
    eis_ang_ang
    eis_skymap
@@ -250,7 +251,7 @@ Fly's Eye Energetic Particle Spectrometer (FEEPS)
    feeps_avg_4sc
    feeps_pitch_angles
    feeps_pad
-   feeps_pad_spinavg
+   feeps_pad_spin_avg
    feeps_sector_spec
    feeps_skymap
 

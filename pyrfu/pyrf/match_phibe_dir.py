@@ -5,6 +5,8 @@
 import numpy as np
 
 # Local imports
+from pyrfu._core.frames import _check_frames
+
 from .calc_dt import calc_dt
 from .filt import filt
 from .integrate import integrate
@@ -70,7 +72,16 @@ def match_phibe_dir(
     e_n : ndarray
         Electric field in propagation normal direction.
 
+    Raises
+    ------
+    ValueError
+        If the inputs are in different coordinate systems
+        (``COORDINATE_SYSTEM``).
+
     """
+
+    # The magnetic and electric fields in one coordinate system (checked)
+    _check_frames({"b_xyz": b_xyz, "e_xyz": e_xyz})
 
     # Resample B to E if they have different size
     b_xyz = resample(b_xyz, e_xyz)

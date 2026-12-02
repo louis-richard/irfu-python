@@ -29,9 +29,11 @@ import xarray as xr
 from ddt import data, ddt, idata, unpack
 from matplotlib import dates
 from matplotlib.backend_bases import MouseEvent
-from scipy import constants, interpolate, signal
+from scipy import constants, interpolate, signal, stats
 
+from pyrfu._core.time import _seconds
 from pyrfu._core.units import _attrs, _check_units, _power, _product, _ratio, _units
+from pyrfu.pyrf.wave_detection import _group_peaks, _spectral_peaks
 
 # Local imports
 from .. import pyrf
@@ -132,7 +134,7 @@ class AnisotropyThresholdsTestCase(unittest.TestCase):
 
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            result = pyrf.anisotropy_thresholds(beta, specie="e", gamma=0.1)
+            result = pyrf.anisotropy_thresholds(beta, species="e", gamma=0.1)
 
         expected = {"firehose": (-1.32, 0.61), "whistler": (1.0, 0.49)}
 
@@ -145,7 +147,7 @@ class AnisotropyThresholdsTestCase(unittest.TestCase):
         beta = np.array([-0.5, 0.1, 0.5, 1.0, 2.0])
         inp = wrap(beta.copy())
         pyrf.anisotropy_thresholds(inp)
-        pyrf.anisotropy_thresholds(inp, specie="e")
+        pyrf.anisotropy_thresholds(inp, species="e")
 
         np.testing.assert_array_equal(np.asarray(inp), beta)
 
@@ -179,9 +181,19 @@ class AnisotropyThresholdsTestCase(unittest.TestCase):
 
     @data(("p", 0.01), ("i", 0.5), ("e", 0.001))
     @unpack
-    def test_anisotropy_thresholds_input_values(self, specie, gamma):
+    def test_anisotropy_thresholds_input_values(self, species, gamma):
         with self.assertRaises(ValueError):
-            pyrf.anisotropy_thresholds(1.0, specie=specie, gamma=gamma)
+            pyrf.anisotropy_thresholds(1.0, species=species, gamma=gamma)
+
+    def test_anisotropy_thresholds_specie(self):
+        # species, formerly specie (deprecated since 2.6.6)
+        beta = np.array([0.5, 2.0])
+
+        with self.assertWarnsRegex(FutureWarning, "'specie' of anisotropy"):
+            old = pyrf.anisotropy_thresholds(beta, specie="e", gamma=0.1)
+
+        result = pyrf.anisotropy_thresholds(beta, species="e", gamma=0.1)
+        np.testing.assert_equal(old, result)
 
 
 @ddt
@@ -276,7 +288,7 @@ class AverageVDFTestCase(unittest.TestCase):
             pyrf.average_vdf(generate_vdf(64.0, 100, [32, 32, 16]), 2)
 
     def test_average_vdf_method_value(self):
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             pyrf.average_vdf(
                 generate_vdf(64.0, 100, [32, 32, 16]), 3, method="bazinga!"
             )
@@ -2861,6 +2873,125 @@ class CrossTestCase(unittest.TestCase):
         )
 
 
+class ProductsFramesTestCase(unittest.TestCase):
+    # Products and projections of vectors: the inputs in one coordinate
+    # system, the vector outputs labelled with it (mean: field-aligned)
+    @staticmethod
+    def _vec(values, frame):
+        attrs = {}
+        if frame is not None:
+            attrs["COORDINATE_SYSTEM"] = frame
+        data = np.tile(values, (10, 1)) + 0.01 * np.arange(10)[:, None]
+        return pyrf.ts_vec_xyz(generate_timeline(1.0, 10), data, attrs)
+
+    def test_products_frames_labels(self):
+        e_xyz = self._vec([1.0, 2.0, 0.0], "GSE")
+        b_xyz = self._vec([0.0, 0.0, 20.0], None)
+        r_xyz = self._vec([1e4, 0.0, 0.0], None)
+        s_xyz, int_s = pyrf.poynting_flux(e_xyz, b_xyz)
+
+        for out in [
+            pyrf.cross(e_xyz, b_xyz),
+            s_xyz,
+            int_s,
+            pyrf.dec_par_perp(e_xyz, b_xyz)[1],
+        ]:
+            self.assertEqual(out.attrs["COORDINATE_SYSTEM"], "GSE")
+
+        result = pyrf.mean(e_xyz, r_xyz, b_xyz)
+        self.assertEqual(result.attrs["COORDINATE_SYSTEM"], "fac")
+        np.testing.assert_allclose(
+            result.data, pyrf.convert_fac(e_xyz, b_xyz, r_xyz).data, atol=1e-12
+        )
+
+    def test_products_frames_mismatch(self):
+        e_xyz = self._vec([1.0, 2.0, 0.0], "GSE")
+        b_xyz = self._vec([0.0, 0.0, 20.0], "GSM")
+        r_xyz = self._vec([1e4, 0.0, 0.0], "GSE")
+
+        for name, func in [
+            ("cross", lambda: pyrf.cross(e_xyz, b_xyz)),
+            ("dot", lambda: pyrf.dot(e_xyz, b_xyz)),
+            ("ang", lambda: pyrf.ang(e_xyz, b_xyz)),
+            ("poynting_flux", lambda: pyrf.poynting_flux(e_xyz, b_xyz)),
+            ("dec_par_perp", lambda: pyrf.dec_par_perp(e_xyz, b_xyz)),
+            ("convert_fac", lambda: pyrf.convert_fac(e_xyz, b_xyz)),
+            ("lmn", lambda: pyrf.lmn(e_xyz, b_xyz, [1.0, 0.0, 0.0])),
+            ("eb_nrf", lambda: pyrf.eb_nrf(e_xyz, b_xyz, [300.0, 0.0, 0.0])),
+            ("mean", lambda: pyrf.mean(e_xyz, r_xyz, b_xyz)),
+        ]:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "same coordinate system"):
+                    func()
+
+    def test_physics_frames(self):
+        # vht, walen, jz and edb: the vector outputs in the coordinate system
+        # of the inputs (that of E or V when B has none); inputs in different
+        # ones refused
+        e_xyz = self._vec([1.0, 2.0, 0.5], "GSE")
+        v_xyz = self._vec([-300.0, 50.0, 20.0], "GSE")
+        b_xyz = self._vec([5.0, -3.0, 20.0], None)
+        n_i = pyrf.ts_scalar(e_xyz.time.data, np.full(10, 10.0))
+        b_t = b_xyz + self._vec([0.0, 1.0, 0.0], None) * np.arange(10)[:, None]
+
+        _, e_ht, _ = pyrf.vht(e_xyz, b_xyz)
+        _, _, _, v_tht, v_a = pyrf.walen(v_xyz, b_xyz, n_i, [-300.0, 0.0, 0.0])
+        j_b = pyrf.jz(v_xyz, b_t)[0]
+        n_j = pyrf.jz(v_xyz, b_t, method="A")[2]
+        e_dsl = self._vec([1.0, 2.0, 0.0], "DSL")
+        e_z = pyrf.edb(e_dsl, b_xyz.assign_attrs(COORDINATE_SYSTEM="DMPA"))[0]
+
+        for out in [e_ht, v_tht, v_a, j_b, n_j]:
+            self.assertEqual(out.attrs["COORDINATE_SYSTEM"], "GSE")
+
+        self.assertEqual(e_z.attrs["COORDINATE_SYSTEM"], "DSL")
+
+        b_gsm = b_xyz.assign_attrs(COORDINATE_SYSTEM="GSM")
+        for name, func in [
+            ("vht", lambda: pyrf.vht(e_xyz, b_gsm)),
+            ("walen", lambda: pyrf.walen(v_xyz, b_gsm, n_i, [0.0, 0.0, 0.0])),
+            ("jz", lambda: pyrf.jz(v_xyz, b_gsm)),
+            ("edb", lambda: pyrf.edb(e_dsl, b_gsm)),
+        ]:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "same coordinate system"):
+                    func()
+
+    def test_spin_plane_frames(self):
+        # edb, and vht with no_ez, use the spin-plane components: inputs in a
+        # despun frame (DSL, DMPA, DBCS) or unlabelled, GSE refused
+        e_dsl = self._vec([1.0, 2.0, 0.0], "DSL")
+        b_dmpa = self._vec([5.0, -3.0, 20.0], "DMPA")
+        e_gse = self._vec([1.0, 2.0, 0.0], "GSE")
+        b_gse = self._vec([5.0, -3.0, 20.0], "GSE")
+
+        pyrf.edb(e_dsl, b_dmpa)
+        pyrf.vht(e_dsl, b_dmpa, no_ez=True)
+        pyrf.vht(e_gse, b_gse)
+
+        with self.assertRaisesRegex(ValueError, "despun coordinates, not GSE"):
+            pyrf.edb(e_gse, b_gse)
+
+        with self.assertRaisesRegex(ValueError, "despun coordinates, not GSE"):
+            pyrf.vht(e_gse, b_gse, no_ez=True)
+
+    def test_waves_frames(self):
+        # ebsp, wave_detection, wavepolarize_means and match_phibe_dir: the
+        # wave and background fields in one coordinate system
+        e_xyz = self._vec([1.0, 2.0, 0.5], "GSE")
+        b_gsm = self._vec([5.0, -3.0, 20.0], "GSM")
+
+        for name, func in [
+            ("ebsp", lambda: pyrf.ebsp(e_xyz, e_xyz, b_gsm, b_gsm, None, "pc12")),
+            ("wave_detection", lambda: pyrf.wave_detection(e_xyz, b_gsm, 1e-7)),
+            ("wavepolarize_means", lambda: pyrf.wavepolarize_means(e_xyz, b_gsm)),
+            ("match_phibe_dir", lambda: pyrf.match_phibe_dir(b_gsm, e_xyz)),
+        ]:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "same coordinate system"):
+                    func()
+
+
 @ddt
 class DateStrTestCase(unittest.TestCase):
     def test_date_str_input(self):
@@ -3382,6 +3513,11 @@ class DynamicPressTestCase(unittest.TestCase):
         self.assertAlmostEqual(p_ion, 1.338, places=3)
         self.assertEqual(result.attrs["UNITS"], "nPa")
 
+        # Any species of the table: alphas (He2+) are 3.97 times heavier
+        result = pyrf.dynamic_press(n_s, v_xyz, "alphas")
+        m_alpha = constants.physical_constants["alpha particle mass"][0]
+        np.testing.assert_allclose(result.data, p_ion * m_alpha / constants.m_p)
+
         result = pyrf.dynamic_press(n_s, v_xyz, "electrons")
         p_ele = p_ion * constants.m_e / constants.m_p
         np.testing.assert_allclose(result.data, p_ele, rtol=1e-12)
@@ -3401,6 +3537,17 @@ class DynamicPressTestCase(unittest.TestCase):
         expected = 2e6 * constants.m_p * (1e3 * v_x) ** 2 * 1e9
         np.testing.assert_allclose(result.data, expected, rtol=1e-9)
         np.testing.assert_array_equal(result.time.data, time)
+
+    def test_dynamic_press_specie(self):
+        # species, formerly specie (deprecated since 2.6.6)
+        n_s = generate_ts(64.0, 100, tensor_order=0)
+        v_xyz = generate_ts(64.0, 100, tensor_order=1)
+
+        with self.assertWarnsRegex(FutureWarning, "'specie' of dynamic_press"):
+            old = pyrf.dynamic_press(n_s, v_xyz, specie="alphas")
+
+        result = pyrf.dynamic_press(n_s, v_xyz, species="alphas")
+        xr.testing.assert_identical(old, result)
 
 
 @ddt
@@ -3670,6 +3817,29 @@ class KeywordOnlyOptionsTestCase(unittest.TestCase):
                 self.assertTrue(
                     all(k_ == inspect.Parameter.KEYWORD_ONLY for k_ in kinds[6:])
                 )
+
+    def test_new_options_keyword_only(self):
+        # The options added in 2.6.6 are keyword-only from the start: the
+        # data inputs are positional, the options can't be given by position
+        for func, n_positional in [
+            (pyrf.c_4_ddt, 3),
+            (pyrf.c_4_drifts_gc, 4),
+            (pyrf.fk_power_spectrum_ampere, 4),
+            (pyrf.instantaneous_frequency, 1),
+            (pyrf.mdd, 2),
+            (pyrf.psd, 6),
+            (pyrf.time_clip, 2),
+        ]:
+            with self.subTest(func=func.__name__):
+                kinds = [p_.kind for p_ in inspect.signature(func).parameters.values()]
+                self.assertNotIn(inspect.Parameter.KEYWORD_ONLY, kinds[:n_positional])
+                self.assertTrue(
+                    all(
+                        k_ == inspect.Parameter.KEYWORD_ONLY
+                        for k_ in kinds[n_positional:]
+                    )
+                )
+                self.assertGreater(len(kinds), n_positional)
 
 
 @ddt
@@ -4227,7 +4397,7 @@ class EstimateTestCase(unittest.TestCase):
     )
     @unpack
     def test_estimate_input(self, what_to_estimate, radius, length):
-        with self.assertRaises((NotImplementedError, ValueError)):
+        with self.assertRaises(ValueError):
             pyrf.estimate(what_to_estimate, radius, length)
 
     @data(
@@ -4998,6 +5168,50 @@ class BrazilTestCase(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             pyrf.brazil(beta_para, p_aniso[:-1], bins=15)
+
+
+class InstantaneousFrequencyTestCase(unittest.TestCase):
+    def test_instantaneous_frequency_chirp(self):
+        # Chirp f(t) = 10 + 2 t Hz, sampled at 256 Hz: the frequency of the
+        # phase derivative away from the ends (the Hilbert transform of a
+        # finite signal, periodic for the FFT, is wrong near them), per
+        # component, to 0.1 Hz
+        time = generate_timeline(256.0, 2048)
+        t_s = np.arange(2048) / 256.0
+        phase = 2 * np.pi * (10.0 * t_s + t_s**2)
+        inp = pyrf.ts_vec_xyz(
+            time, np.column_stack([np.cos(phase), np.sin(phase), np.cos(phase)])
+        )
+        result = pyrf.instantaneous_frequency(inp)
+
+        for i_c in range(3):
+            np.testing.assert_allclose(
+                result.data[256:-256, i_c], 10.0 + 2 * t_s[256:-256], atol=0.1
+            )
+        np.testing.assert_array_equal(result.time.data, time)
+        self.assertEqual(result.attrs["UNITS"], "Hz")
+
+    def test_instantaneous_frequency_options(self):
+        # A 20 Hz wave in noise: the band-pass filter and the moving median
+        # (or mean) give 20 Hz; another method refused
+        time = generate_timeline(256.0, 4096)
+        t_s = np.arange(4096) / 256.0
+        rng = np.random.default_rng(0)
+        data = np.sin(2 * np.pi * 20.0 * t_s) + 0.5 * rng.normal(size=4096)
+        inp = pyrf.ts_scalar(time, data, {"UNITS": "mV/m"})
+
+        for method in ["median", "mean"]:
+            result = pyrf.instantaneous_frequency(
+                inp, f_range=[15.0, 25.0], n_av=129, method=method
+            )
+            np.testing.assert_allclose(result.data[512:-512], 20.0, atol=0.5)
+            self.assertEqual(result.attrs["UNITS"], "Hz")
+
+        raw = pyrf.instantaneous_frequency(inp)
+        self.assertGreater(np.std(raw.data[512:-512]), 10.0)
+
+        with self.assertRaisesRegex(ValueError, "method"):
+            pyrf.instantaneous_frequency(inp, n_av=5, method="mode")
 
 
 @ddt
@@ -6597,7 +6811,7 @@ class MagnetosphereTestCase(unittest.TestCase):
         self.assertAlmostEqual(x_bs[0], self._standoff(self._r_zero(2.0, 0.0), 8.0))
 
     def test_magnetosphere_unknown_model(self):
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             pyrf.magnetosphere("mp_bazinga")
 
     def test_magnetosphere_solar_wind(self):
@@ -7032,6 +7246,320 @@ class TraceTestCase(unittest.TestCase):
 
         self.assertDictEqual(inp.attrs, attrs)
         self.assertEqual(result.attrs["TENSOR_ORDER"], 0)
+
+
+class EigTsTestCase(unittest.TestCase):
+    def _tensor(self, eig_val, rot, attrs=None):
+        # Symmetric tensors R diag(eig_val) R^T, one per time
+        data = np.einsum("tij,tj,tkj->tik", rot, eig_val, rot)
+        time = generate_timeline(64.0, len(data))
+        return pyrf.ts_tensor_xyz(time, data, attrs)
+
+    def _rotations(self, n_t):
+        # Random right-handed orthonormal frames, one per time
+        rng = np.random.default_rng(0)
+        rot, _ = np.linalg.qr(rng.standard_normal((n_t, 3, 3)))
+        rot[np.linalg.det(rot) < 0, :, 2] *= -1
+        return rot
+
+    def test_eig_ts_input_type(self):
+        with self.assertRaises(TypeError):
+            pyrf.eig_ts(generate_data(100, tensor_order=2))
+
+    def test_eig_ts_input_value(self):
+        with self.assertRaises(ValueError):
+            pyrf.eig_ts(generate_ts(64.0, 100, tensor_order=1))
+
+    def test_eig_ts_output(self):
+        # Eigenvalues in decreasing order and eigenvectors (up to a sign) of
+        # tensors with known principal axes
+        rot = self._rotations(50)
+        eig_val = np.tile([5.0, 3.0, 1.0], (50, 1))
+        attrs = {"UNITS": "nPa", "COORDINATE_SYSTEM": "gse"}
+        inp = self._tensor(eig_val, rot, attrs)
+        result = pyrf.eig_ts(inp)
+
+        np.testing.assert_allclose(result[0].data, eig_val)
+        for i, v_i in enumerate(result[1:]):
+            dot = np.sum(v_i.data * rot[:, :, i], axis=1)
+            np.testing.assert_allclose(np.abs(dot), 1.0)
+
+        self.assertListEqual(list(result[0].dims), ["time", "idx"])
+        self.assertEqual(result[0].attrs["UNITS"], "nPa")
+        self.assertNotIn("UNITS", result[1].attrs)
+        self.assertEqual(result[1].attrs["COORDINATE_SYSTEM"], "gse")
+        self.assertDictEqual(inp.attrs, {**attrs, "TENSOR_ORDER": 2})
+
+    def test_eig_ts_gyrotropic(self):
+        # Gyrotropic tensor: the parallel axis is the eigenvector of the
+        # distinct eigenvalue
+        rot = self._rotations(10)
+        eig_val = np.tile([1.0, 4.0, 4.0], (10, 1))
+        result = pyrf.eig_ts(self._tensor(eig_val, rot))
+
+        np.testing.assert_allclose(result[0].data, eig_val[:, ::-1])
+        dot = np.sum(result[3].data * rot[:, :, 0], axis=1)
+        np.testing.assert_allclose(np.abs(dot), 1.0)
+
+    def test_eig_ts_single_time(self):
+        rot = self._rotations(1)
+        result = pyrf.eig_ts(self._tensor(np.array([[3.0, 2.0, 1.0]]), rot))
+
+        np.testing.assert_allclose(result[0].data, [[3.0, 2.0, 1.0]])
+        self.assertListEqual(list(result[1].shape), [1, 3])
+
+    def test_eig_ts_not_symmetric(self):
+        # The symmetric part is used, with a warning
+        inp = self._tensor(np.tile([5.0, 3.0, 1.0], (10, 1)), self._rotations(10))
+        skew = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+        inp_skew = inp + skew
+
+        with self.assertLogs("pyrfu.pyrf.eig_ts", level="WARNING"):
+            result = pyrf.eig_ts(inp_skew)
+
+        np.testing.assert_allclose(result[0].data, pyrf.eig_ts(inp)[0].data)
+
+    def test_eig_ts_nan(self):
+        # A non-finite time gives NaN, the others are computed
+        inp = self._tensor(np.tile([5.0, 3.0, 1.0], (10, 1)), self._rotations(10))
+        inp.data[3, 0, 1] = np.nan
+        inp.data[3, 1, 0] = np.nan
+        result = pyrf.eig_ts(inp)
+
+        self.assertTrue(np.all(np.isnan(result[0].data[3])))
+        self.assertTrue(np.all(np.isnan(result[1].data[3])))
+        np.testing.assert_allclose(
+            np.delete(result[0].data, 3, axis=0), np.tile([5.0, 3.0, 1.0], (9, 1))
+        )
+
+
+class WaveDetectionPeaksTestCase(unittest.TestCase):
+    # Spectral peaks of pyrfu/pyrf/wave_detection.py (Bortnik et al. 2007)
+    def test_spectral_peaks(self):
+        # Several runs per time, at the edges of the band, the threshold
+        # inclusive (2 x 1 = 2 is in), in the order of time and frequency
+        power = np.array(
+            [
+                [3.0, 5.0, 1.0, 1.0, 2.0, 4.0],
+                [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+                [1.0, 2.0, 7.0, 2.0, 1.9, 1.0],
+            ]
+        )
+        result = _spectral_peaks(power, np.ones(6), 2.0)
+
+        np.testing.assert_array_equal(result["i_t"], [0, 0, 2])
+        np.testing.assert_array_equal(result["i_low"], [0, 4, 1])
+        np.testing.assert_array_equal(result["i_high"], [1, 5, 3])
+        np.testing.assert_array_equal(result["i_peak"], [1, 5, 2])
+        np.testing.assert_array_equal(result["p_max"], [5.0, 4.0, 7.0])
+
+    def test_spectral_peaks_background(self):
+        # Background per time and frequency; NaN power (masked) and NaN
+        # background split or remove runs
+        power = np.array([[4.0, 4.0, np.nan, 4.0], [4.0, 4.0, 4.0, 4.0]])
+        background = np.array([[1.0, 1.0, 1.0, 1.0], [1.0, 3.0, np.nan, 1.0]])
+        result = _spectral_peaks(power, background, 2.0)
+
+        np.testing.assert_array_equal(result["i_t"], [0, 0, 1, 1])
+        np.testing.assert_array_equal(result["i_low"], [0, 3, 0, 3])
+        np.testing.assert_array_equal(result["i_high"], [1, 3, 0, 3])
+
+    def test_spectral_peaks_none(self):
+        result = _spectral_peaks(np.ones((3, 4)), np.ones(4), 2.0)
+
+        for key in ["i_t", "i_low", "i_high", "i_peak", "p_max"]:
+            self.assertEqual(len(result[key]), 0)
+
+    def test_group_peaks(self):
+        # 100 samples/s, bands at 10 Hz (0-1 s with a gap of 0.15 s < 2
+        # periods, and 1.3-2.3 s after a gap of 0.3 s), 40 Hz (0-1 s,
+        # simultaneous, no common bin) and 160 Hz (0-0.03 s, shorter than 8
+        # periods)
+        time = np.arange(240) / 100.0
+        freq = np.array([5.0, 10.0, 20.0, 40.0, 80.0, 160.0])
+        power = np.ones((240, 6))
+        power[:101, 1] = 10.0
+        power[50:65, 1] = 1.0
+        power[130:231, 1] = 10.0
+        power[:101, 3] = 10.0
+        power[:4, 5] = 10.0
+        peaks = _spectral_peaks(power, np.ones(6), 2.0)
+        result = _group_peaks(peaks, time, freq, 2.0, 8.0)
+
+        np.testing.assert_allclose(result["t_start"], [0.0, 0.0, 1.3])
+        np.testing.assert_allclose(result["t_end"], [1.0, 1.0, 2.3])
+        np.testing.assert_allclose(result["f"], [10.0, 40.0, 10.0])
+        np.testing.assert_allclose(result["f_low"], [10.0, 40.0, 10.0])
+        np.testing.assert_allclose(result["p_max"], [10.0, 10.0, 10.0])
+        labels = result["label"][peaks["i_peak"] == 5]
+        np.testing.assert_array_equal(labels, np.full(4, -1))
+        np.testing.assert_array_equal(np.unique(result["label"]), [-1, 0, 1, 2])
+
+    def test_group_peaks_frequency(self):
+        # Frequency of the packet weighted by the peak powers, extreme
+        # frequencies of its peaks
+        peaks = {
+            "i_t": np.arange(10),
+            "i_low": np.ones(10, dtype=int),
+            "i_high": np.full(10, 2),
+            "i_peak": np.tile([1, 2], 5),
+            "p_max": np.tile([1.0, 3.0], 5),
+        }
+        result = _group_peaks(peaks, np.arange(10) / 100.0, [5.0, 10.0, 20.0], 2, 0)
+
+        np.testing.assert_allclose(result["f"], [17.5])
+        np.testing.assert_allclose(result["f_low"], [10.0])
+        np.testing.assert_allclose(result["f_high"], [20.0])
+        np.testing.assert_array_equal(result["label"], np.zeros(10))
+
+    def test_group_peaks_none(self):
+        peaks = _spectral_peaks(np.ones((3, 4)), np.ones(4), 2.0)
+        result = _group_peaks(peaks, np.arange(3.0), np.arange(1.0, 5.0), 2, 8)
+
+        for key in ["t_start", "t_end", "f", "f_low", "f_high", "p_max", "label"]:
+            self.assertEqual(len(result[key]), 0)
+
+    def test_group_peaks_consecutive(self):
+        # Peaks of consecutive spectra continue a packet even when the spectra
+        # are sampled slower than max_gap wave periods (0.1 s >> 2 / 100 Hz)
+        peaks = {
+            "i_t": np.arange(10),
+            "i_low": np.zeros(10, dtype=int),
+            "i_high": np.zeros(10, dtype=int),
+            "i_peak": np.zeros(10, dtype=int),
+            "p_max": np.ones(10),
+        }
+        result = _group_peaks(peaks, np.arange(10) / 10.0, [100.0], 2, 8)
+
+        np.testing.assert_allclose(result["t_end"] - result["t_start"], [0.9])
+
+
+class WaveDetectionTestCase(unittest.TestCase):
+    @staticmethod
+    def _series(f_s, duration, b_0, wave, noise):
+        # Background field b_0 (nT) along z and fluctuations: noise (nT) and a
+        # circularly polarized wave (frequency, amplitude, sense of rotation
+        # about z, start, end) with a Hann envelope
+        n_t = int(duration * f_s)
+        time = generate_timeline(f_s, n_t)
+        t_s = np.arange(n_t) / f_s
+        f_0, amp, sense, t_0, t_1 = wave
+        envelope = np.where(
+            (t_s >= t_0) & (t_s < t_1), np.sin(np.pi * (t_s - t_0) / (t_1 - t_0)), 0.0
+        )
+        delta_b = noise * np.random.default_rng(0).standard_normal((n_t, 3))
+        delta_b[:, 0] += amp * envelope * np.cos(2 * np.pi * f_0 * t_s)
+        delta_b[:, 1] += sense * amp * envelope * np.sin(2 * np.pi * f_0 * t_s)
+        b_wave = pyrf.ts_vec_xyz(time, delta_b, {"UNITS": "nT"})
+        b_bgd = pyrf.ts_vec_xyz(
+            time, np.tile([0.0, 0.0, b_0], (n_t, 1)), {"UNITS": "nT"}
+        )
+        return b_wave, b_bgd
+
+    def test_wave_detection_whistler(self):
+        # Right-handed wave at 0.2 fce (B = 10 nT, fce = 280 Hz) from 1 to 3 s:
+        # one packet at its frequency (within a frequency bin), along B, over
+        # the envelope (the median of the 4 s, half of it noise, is the noise
+        # level), within the averaging of nav / f = 0.14 s
+        b_wave, b_bgd = self._series(2048.0, 4.0, 10.0, (56.0, 0.1, 1, 1.0, 3.0), 1e-3)
+        result = pyrf.wave_detection(b_wave, b_bgd, 1e-7)
+        t_0 = b_wave.time.data[0]
+
+        self.assertEqual(len(result.packet), 1)
+        self.assertLess(abs(result.f.data[0] / 56.0 - 1), 0.2)
+        self.assertLess(result.f_low.data[0], 56.0)
+        self.assertGreater(result.f_high.data[0], 56.0)
+        self.assertLess(result.theta_k.data[0], 5.0)
+        self.assertLess(abs(result.amplitude.data[0] / 0.1 - 1), 0.3)
+        self.assertLess(abs(_seconds(result.t_start.data[0], t_0) - 1.0), 0.14)
+        self.assertLess(abs(_seconds(result.t_end.data[0], t_0) - 3.0), 0.14)
+        self.assertEqual(result.mask.dims, ("time", "frequency"))
+        self.assertEqual(result.power.attrs["UNITS"], "nT^2/Hz")
+        self.assertEqual(result.attrs["threshold"], 2.0)
+
+    def test_wave_detection_polarization(self):
+        # Left-handed: not a whistler, unless the ellipticity cut is removed
+        # (along B: within 30 deg); the background of the whole input instead
+        # of 10 s windows
+        b_wave, b_bgd = self._series(2048.0, 4.0, 10.0, (56.0, 0.1, -1, 1.0, 3.0), 1e-3)
+
+        self.assertEqual(len(pyrf.wave_detection(b_wave, b_bgd, 1e-7).packet), 0)
+
+        result = pyrf.wave_detection(
+            b_wave, b_bgd, 1e-7, ellipticity=-1, theta_k=30, background_window=np.inf
+        )
+        self.assertEqual(len(result.packet), 1)
+        self.assertEqual(result.attrs["background_window"], np.inf)
+
+    def test_wave_detection_emic(self):
+        # Left-handed wave at 0.5 fcp (B = 100 nT, fcp = 1.52 Hz) from 600 to
+        # 1200 s of 2400 s sampled at 16 Hz; none above a noise level of
+        # 10 nT^2/Hz
+        b_wave, b_bgd = self._series(
+            16.0, 2400.0, 100.0, (0.76, 1.0, -1, 600.0, 1200.0), 0.01
+        )
+        result = pyrf.wave_detection(b_wave, b_bgd, 5e-3, "emic")
+        t_0 = b_wave.time.data[0]
+
+        self.assertEqual(len(result.packet), 1)
+        self.assertLess(abs(result.f.data[0] / 0.76 - 1), 0.2)
+        self.assertTrue(600.0 <= _seconds(result.t_start.data[0], t_0) < 700.0)
+        self.assertTrue(1100.0 < _seconds(result.t_end.data[0], t_0) <= 1200.0)
+        self.assertEqual(
+            len(pyrf.wave_detection(b_wave, b_bgd, 10.0, "emic").packet), 0
+        )
+
+    def test_wave_detection_emic_noise(self):
+        # Left-handed wave in noise of 0.4 nT (planarity ~0.87 at the wave
+        # frequency) with a dropout of 30 s (23 periods): one packet across the
+        # dropout (no polarization cut, gaps of 30 periods)
+        b_wave, b_bgd = self._series(
+            16.0, 2400.0, 100.0, (0.76, 1.0, -1, 600.0, 1200.0), 0.4
+        )
+        t_0 = b_wave.time.data[0]
+        dropout = np.abs(_seconds(b_wave.time.data, t_0) - 900.0) < 15.0
+        rng = np.random.default_rng(1)
+        b_wave.data[dropout] = 0.4 * rng.standard_normal((np.sum(dropout), 3))
+        result = pyrf.wave_detection(b_wave, b_bgd, 5e-3, "emic")
+
+        self.assertEqual(len(result.packet), 1)
+        self.assertLess(_seconds(result.t_start.data[0], t_0), 885.0)
+        self.assertGreater(_seconds(result.t_end.data[0], t_0), 915.0)
+        self.assertNotIn("planarity", result.attrs)
+
+    def test_wave_detection_theta_k(self):
+        # Circular wave from 600 to 900 s, linear (no wave vector, ebsp) from
+        # 900 to 1200 s: theta_k of the circular part from its peaks where it
+        # is defined; NaN for a linear wave
+        b_wave, b_bgd = self._series(
+            16.0, 2400.0, 100.0, (0.76, 1.0, -1, 600.0, 1200.0), 0.01
+        )
+        b_linear, _ = self._series(
+            16.0, 2400.0, 100.0, (0.76, 1.0, 0, 600.0, 1200.0), 0.01
+        )
+        linear = _seconds(b_wave.time.data, b_wave.time.data[0]) >= 900.0
+        b_wave.data[linear] = b_linear.data[linear]
+        options = {"planarity": 0, "dop": 0, "max_gap": 30}
+        result = pyrf.wave_detection(b_wave, b_bgd, 5e-3, "emic", **options)
+
+        self.assertLess(result.theta_k.data[0], 5.0)
+
+        result = pyrf.wave_detection(b_linear, b_bgd, 5e-3, "emic")
+        self.assertEqual(len(result.packet), 1)
+        self.assertTrue(np.isnan(result.theta_k.data[0]))
+
+    def test_wave_detection_errors(self):
+        b_wave, b_bgd = self._series(16.0, 100.0, 100.0, (0.76, 1.0, -1, 0, 0), 0.01)
+
+        with self.assertRaisesRegex(ValueError, "wave must be"):
+            pyrf.wave_detection(b_wave, b_bgd, 1e-7, "chorus")
+
+        with self.assertRaisesRegex(ValueError, "background must be"):
+            pyrf.wave_detection(b_wave, b_bgd, 1e-7, "emic", background="max")
+
+        # The whistler band (from 0.05 fce = 140 Hz) above 8 Hz
+        with self.assertRaisesRegex(ValueError, "Nyquist"):
+            pyrf.wave_detection(b_wave, b_bgd, 1e-7, "whistler")
 
 
 class OptimizeNbins1DTestCase(unittest.TestCase):
@@ -7881,6 +8409,76 @@ class PsdTestCase(unittest.TestCase):
                 np.sum(spectrum) * d_f, amplitude**2 / 2, delta=0.02 * amplitude**2
             )
 
+    def test_psd_confidence_coverage(self):
+        # White noise (variance 1, true density 2 / f_s): the 90 % interval
+        # contains the true density 90 % of the time with the equivalent
+        # degrees of freedom of the overlapping segments (Welch 1967; 2K
+        # without the overlap would give 88 %)
+        time = generate_timeline(self.F_S, 4096)
+        rng = np.random.default_rng(0)
+        inside = []
+
+        for _ in range(200):
+            noise = pyrf.ts_scalar(time, rng.normal(size=4096))
+            _, result = pyrf.psd(noise, confidence=0.9)
+            lower, upper = result.data[1:-1, 0], result.data[1:-1, 1]
+            inside.append(np.mean((lower <= 2 / self.F_S) & (2 / self.F_S <= upper)))
+
+        self.assertAlmostEqual(np.mean(inside), 0.9, delta=0.005)
+
+    def test_psd_confidence_values(self):
+        # The equivalent degrees of freedom of the Hamming segments half
+        # overlapping (K = 31), halved at f = 0 and at the Nyquist frequency;
+        # the bounds in the units of the spectrum, around it; one interval per
+        # component
+        time, data = self._sines([1.0, 2.0, 3.0], [2.5, 5.0, 10.0], n_pts=4096)
+        inp = pyrf.ts_vec_xyz(time, data, {"UNITS": "nT"})
+        result, conf = pyrf.psd(inp, confidence=0.95)
+
+        window = signal.get_window("hamming", 256)
+        rho = np.sum(window[:128] * window[128:]) ** 2 / np.sum(window**2) ** 2
+        edf = 62 / (1 + 2 * (30 / 31) * rho)
+        self.assertAlmostEqual(conf.attrs["edf"], edf, places=12)
+        self.assertAlmostEqual(conf.attrs["confidence"], 0.95)
+
+        ratio = conf.data[:, 0, 1] / conf.data[:, 0, 0]
+        for i_f, nu in [(0, edf / 2), (64, edf), (128, edf / 2)]:
+            expected = stats.chi2.ppf(0.975, nu) / stats.chi2.ppf(0.025, nu)
+            self.assertAlmostEqual(ratio[i_f] / expected, 1.0, places=12)
+
+        self.assertTupleEqual(conf.dims, ("f", "comp", "bound"))
+        self.assertListEqual(list(conf.bound.data), ["lower", "upper"])
+        self.assertEqual(conf.attrs["UNITS"], "nT^2/Hz")
+        self.assertTrue(np.all(conf.data[..., 0] <= result.data))
+        self.assertTrue(np.all(result.data <= conf.data[..., 1]))
+
+        # An odd n_fft: the last frequency below Nyquist, not halved
+        _, conf = pyrf.psd(inp[:, 0], n_fft=257, confidence=0.95)
+        expected = stats.chi2.ppf(0.975, edf) / stats.chi2.ppf(0.025, edf)
+        self.assertAlmostEqual(
+            float(conf[-1, 1] / conf[-1, 0]) / expected, 1.0, places=12
+        )
+
+        with self.assertRaisesRegex(ValueError, "between 0 and 1"):
+            pyrf.psd(inp, confidence=1.5)
+
+    def test_psd_confidence_short(self):
+        # An input shorter than a segment (200 < 256 samples): a single
+        # periodogram of the whole input (scipy.signal.welch shortens the
+        # segment, with a warning), whose interval has 2 degrees of freedom
+        # (1 at f = 0 and at the Nyquist frequency)
+        time, data = self._sines([1.0], [5.0], n_pts=200)
+
+        with self.assertWarns(UserWarning):
+            _, conf = pyrf.psd(pyrf.ts_scalar(time, data[:, 0]), confidence=0.9)
+
+        self.assertEqual(conf.attrs["edf"], 2.0)
+        self.assertTrue(np.all(np.isfinite(conf.data)))
+        ratio = conf.data[:, 1] / conf.data[:, 0]
+        for i_f, nu in [(0, 1.0), (64, 2.0), (128, 1.0)]:
+            expected = stats.chi2.ppf(0.95, nu) / stats.chi2.ppf(0.05, nu)
+            self.assertAlmostEqual(ratio[i_f] / expected, 1.0, places=12)
+
     def test_psd_tensor_and_options(self):
         time, data = self._sines([1.0] * 9, [5.0] * 9, n_pts=2048)
         result = pyrf.psd(pyrf.ts_tensor_xyz(time, data.reshape(-1, 3, 3)))
@@ -8058,6 +8656,18 @@ class PresAnisTestCase(unittest.TestCase):
             generate_ts(64.0, 100, tensor_order=1),
         )
         self.assertIsInstance(result, xr.DataArray)
+
+    def test_pres_anis_frames(self):
+        # The pressure in field-aligned coordinates ("FAC" of rotate_tensor):
+        # a tensor labelled GSE refused, as walen with it
+        p_fac = generate_ts(64.0, 100, tensor_order=2)
+        b_xyz = generate_ts(64.0, 100, tensor_order=1)
+        p_fac.attrs["COORDINATE_SYSTEM"] = "FAC"
+        pyrf.pres_anis(p_fac, b_xyz)
+
+        p_fac.attrs["COORDINATE_SYSTEM"] = "GSE"
+        with self.assertRaisesRegex(ValueError, "fac coordinates, not GSE"):
+            pyrf.pres_anis(p_fac, b_xyz)
 
 
 class PviTestCase(unittest.TestCase):
@@ -8755,6 +9365,666 @@ class Sph2CartTestCase(unittest.TestCase):
         np.testing.assert_allclose(pyrf.sph2cart(*pyrf.cart2sph(*xyz)), xyz)
 
 
+class DecCglTestCase(unittest.TestCase):
+    @staticmethod
+    def _inputs(pi_fac):
+        # Pressure tensor (nPa) of parallel and perpendicular pressures 2 and 1,
+        # plus pi_fac (field-aligned, b along the first axis), in random frames
+        # with b along a random direction at each time
+        rng = np.random.default_rng(0)
+        rot = np.linalg.qr(rng.normal(size=(6, 3, 3)))[0]
+        p_fac = np.diag([2.0, 1.0, 1.0]) + pi_fac
+        pres = np.einsum("tij,jk,tlk->til", rot, p_fac, rot)
+        time = generate_timeline(1.0, 6)
+        attrs = {"UNITS": "nPa", "COORDINATE_SYSTEM": "gse"}
+        p_xyz = pyrf.ts_tensor_xyz(time, pres, attrs)
+        b_xyz = pyrf.ts_vec_xyz(time, 20.0 * rot[:, :, 0], {"UNITS": "nT"})
+        return p_xyz, b_xyz, rot
+
+    def test_dec_cgl_gyrotropic(self):
+        p_xyz, b_xyz, _ = self._inputs(np.zeros((3, 3)))
+        p_para, p_perp, p_agyro = pyrf.dec_cgl(p_xyz, b_xyz)
+
+        np.testing.assert_allclose(p_para.data, 2.0)
+        np.testing.assert_allclose(p_perp.data, 1.0)
+        np.testing.assert_allclose(p_agyro.data, 0.0, atol=1e-14)
+        self.assertEqual(p_para.attrs["UNITS"], "nPa")
+        self.assertEqual(p_agyro.attrs["COORDINATE_SYSTEM"], "gse")
+
+    def test_dec_cgl_agyrotropic(self):
+        # Traceless agyrotropic part with b . Pi . b = 0, returned in the frame
+        # of the pressure tensor; the gyrotropic pressures unchanged
+        pi_fac = np.array([[0.0, 0.1, -0.2], [0.1, 0.3, 0.05], [-0.2, 0.05, -0.3]])
+        p_xyz, b_xyz, rot = self._inputs(pi_fac)
+        p_para, p_perp, p_agyro = pyrf.dec_cgl(p_xyz, b_xyz)
+
+        expected = np.einsum("tij,jk,tlk->til", rot, pi_fac, rot)
+        np.testing.assert_allclose(p_agyro.data, expected, atol=1e-14)
+        np.testing.assert_allclose(p_para.data, 2.0)
+        np.testing.assert_allclose(p_perp.data, 1.0)
+
+    def test_dec_cgl_resample(self):
+        # Magnetic field on another time line, resampled to the pressure
+        p_xyz, _, rot = self._inputs(np.zeros((3, 3)))
+        time = generate_timeline(10.0, 60)
+        b_xyz = pyrf.ts_vec_xyz(time, np.tile([0.0, 0.0, 20.0], (60, 1)))
+        p_para, _, _ = pyrf.dec_cgl(p_xyz, b_xyz)
+
+        expected = np.einsum("i,tij,j->t", [0, 0, 1.0], p_xyz.data, [0, 0, 1.0])
+        np.testing.assert_allclose(p_para.data, expected)
+        np.testing.assert_array_equal(p_para.time.data, p_xyz.time.data)
+
+    def test_dec_cgl_errors(self):
+        p_xyz, b_xyz, _ = self._inputs(np.zeros((3, 3)))
+
+        with self.assertRaises(TypeError):
+            pyrf.dec_cgl(p_xyz.data, b_xyz)
+
+        with self.assertRaisesRegex(ValueError, "tensor"):
+            pyrf.dec_cgl(b_xyz, b_xyz)
+
+    def test_dec_cgl_frames(self):
+        # P and B in different coordinate systems refused; the agyrotropic
+        # part in the coordinate system of B when P has none
+        p_xyz, b_xyz, _ = self._inputs(np.zeros((3, 3)))
+
+        with self.assertRaisesRegex(ValueError, "same coordinate system"):
+            pyrf.dec_cgl(p_xyz, b_xyz.assign_attrs(COORDINATE_SYSTEM="gsm"))
+
+        p_xyz.attrs.pop("COORDINATE_SYSTEM")
+        _, _, p_agyro = pyrf.dec_cgl(p_xyz, b_xyz.assign_attrs(COORDINATE_SYSTEM="gse"))
+        self.assertEqual(p_agyro.attrs["COORDINATE_SYSTEM"], "gse")
+
+
+class MddTestCase(unittest.TestCase):
+    @staticmethod
+    def _linear(a_mat, b_0=(5.0, -3.0, 20.0), n_t=5):
+        # Linear field B = B0 + A r (nT, r in km) at the four spacecraft:
+        # d B_j / d x_i = A_ji
+        rng = np.random.default_rng(0)
+        r_sc = 10.0 * rng.normal(size=(4, 3))
+        time = generate_timeline(1.0, n_t)
+        b_0 = np.array(b_0)
+        attrs = {"UNITS": "km", "COORDINATE_SYSTEM": "gse"}
+        r_mms = [pyrf.ts_vec_xyz(time, np.tile(r, (n_t, 1)), attrs) for r in r_sc]
+        b_mms = [
+            pyrf.ts_vec_xyz(time, np.tile(b_0 + a_mat @ r, (n_t, 1)), {"UNITS": "nT"})
+            for r in r_sc
+        ]
+        return r_mms, b_mms
+
+    def test_mdd_values(self):
+        # Symmetric gradient R diag(a) R^T: eigenvalues a^2 (decreasing),
+        # eigenvectors the columns of R (projection on x positive), D1, D2, D3
+        rng = np.random.default_rng(1)
+        rot = np.linalg.qr(rng.normal(size=(3, 3)))[0]
+        a_diag = np.array([0.5, 0.2, 0.05])
+        result = pyrf.mdd(*self._linear(rot @ np.diag(a_diag) @ rot.T))
+
+        np.testing.assert_allclose(result.eig_val.data, np.tile(a_diag**2, (5, 1)))
+        for name, col in zip(["n_max", "n_mid", "n_min"], rot.T):
+            expected = col * np.sign(col[0])
+            np.testing.assert_allclose(result[name].data, np.tile(expected, (5, 1)))
+            self.assertEqual(result[name].attrs["COORDINATE_SYSTEM"], "gse")
+
+        d_1, d_2, d_3 = (0.25 - 0.04) / 0.25, (0.04 - 0.0025) / 0.25, 0.0025 / 0.25
+        np.testing.assert_allclose(result.dim.data, np.tile([d_1, d_2, d_3], (5, 1)))
+        self.assertEqual(result.eig_val.attrs["UNITS"], "(nT/km)^2")
+
+    def test_mdd_one_dimensional(self):
+        # B varying only along n (d B_j / d x_i = u_j n_i): lambda_max = |u|^2,
+        # n_max = n with the sign of the reference, D1 = 1
+        n_vec = np.array([0.6, 0.0, -0.8])
+        u_vec = np.array([0.3, 0.4, 0.0])
+        r_mms, b_mms = self._linear(np.outer(u_vec, n_vec))
+        result = pyrf.mdd(r_mms, b_mms, ref=[0.0, 0.0, 1.0])
+
+        np.testing.assert_allclose(result.eig_val.data[:, 0], 0.25)
+        np.testing.assert_allclose(result.eig_val.data[:, 1:], 0.0, atol=1e-12)
+        np.testing.assert_allclose(
+            result.n_max.data, np.tile(-n_vec, (5, 1)), atol=1e-12
+        )
+        np.testing.assert_allclose(result.dim.data[:, 0], 1.0)
+
+    def test_mdd_no_gradient(self):
+        # No field, no gradient (exactly): the dimensionality is NaN
+        r_mms, b_mms = self._linear(np.zeros((3, 3)), b_0=(0.0, 0.0, 0.0))
+        result = pyrf.mdd(r_mms, b_mms)
+
+        np.testing.assert_allclose(result.eig_val.data, 0.0)
+        self.assertTrue(np.all(np.isnan(result.dim.data)))
+
+
+class C4DdtTestCase(unittest.TestCase):
+    @staticmethod
+    def _fields(f_func, w_b=(0.0, 0.0, 0.0), n_t=40):
+        # Field f_func(r, t) at 8 Hz at the four spacecraft (tetrahedron of
+        # ~10 km), moving at w_b (km/s, positions at 1 Hz); flow velocity
+        # u = (100, -50, 20) km/s at 8 Hz
+        rng = np.random.default_rng(0)
+        r_sc = 10.0 * rng.normal(size=(4, 3))
+        t_r = generate_timeline(1.0, n_t // 8 + 1)
+        t_f = generate_timeline(8.0, n_t)
+        s_r = np.arange(len(t_r))[:, None]
+        s_f = np.arange(n_t)[:, None] / 8.0
+        r_attrs = {"UNITS": "km"}
+        r_mms = [pyrf.ts_vec_xyz(t_r, r + s_r * np.array(w_b), r_attrs) for r in r_sc]
+        f_mms = [
+            pyrf.ts_vec_xyz(t_f, f_func(r + s_f * np.array(w_b), s_f), {"UNITS": "nT"})
+            for r in r_sc
+        ]
+        v_data = np.tile([100.0, -50.0, 20.0], (n_t, 1))
+        v_mms = [pyrf.ts_vec_xyz(t_f, v_data, {"UNITS": "km/s"}) for _ in r_sc]
+        return r_mms, f_mms, v_mms
+
+    def test_c_4_ddt_vector(self):
+        # f = B0 + A r + C t (nT): partial C, convective C + A u (nT/s)
+        rng = np.random.default_rng(1)
+        a_mat = 0.1 * rng.normal(size=(3, 3))
+        c_vec = np.array([0.5, -0.2, 0.1])
+        u_vec = np.array([100.0, -50.0, 20.0])
+
+        def f_func(r_xyz, t_s):
+            return np.array([5.0, -3.0, 20.0]) + r_xyz @ a_mat.T + t_s * c_vec
+
+        r_mms, f_mms, v_mms = self._fields(f_func)
+        partial = pyrf.c_4_ddt(r_mms, f_mms, flag="partial")
+        convective = pyrf.c_4_ddt(r_mms, f_mms, v_mms)
+
+        np.testing.assert_allclose(partial.data, np.tile(c_vec, (40, 1)), atol=1e-9)
+        np.testing.assert_allclose(
+            convective.data, np.tile(c_vec + a_mat @ u_vec, (40, 1)), rtol=1e-9
+        )
+        np.testing.assert_array_equal(convective.time.data, f_mms[0].time.data)
+        self.assertEqual(convective.attrs["UNITS"], "nT/s")
+
+    def test_c_4_ddt_moving_barycentre(self):
+        # Static scalar f = g . r seen by spacecraft moving at w_b = (3, 1, -2)
+        # km/s: the average changes at g . w_b, the partial derivative is
+        # zero and the convective one u . g (nT/s)
+        g_vec = np.array([0.2, -0.1, 0.3])
+        w_b = (3.0, 1.0, -2.0)
+        r_mms, f_mms, v_mms = self._fields(
+            lambda r, t: (r @ g_vec)[:, None] * np.ones((1, 3)), w_b
+        )
+        f_mms = [pyrf.ts_scalar(f_s.time.data, f_s.data[:, 0]) for f_s in f_mms]
+
+        np.testing.assert_allclose(
+            pyrf.gradient(pyrf.avg_4sc(f_mms)).data, g_vec @ w_b, rtol=1e-9
+        )
+        partial = pyrf.c_4_ddt(r_mms, f_mms, v_mms, flag="partial")
+        np.testing.assert_allclose(partial.data, 0.0, atol=1e-9)
+        convective = pyrf.c_4_ddt(r_mms, f_mms, v_mms)
+        np.testing.assert_allclose(
+            convective.data, g_vec @ [100.0, -50.0, 20.0], rtol=1e-9
+        )
+
+    def test_c_4_ddt_input_errors(self):
+        r_mms, f_mms, v_mms = self._fields(lambda r, t: r + 0.0 * t)
+
+        with self.assertRaisesRegex(ValueError, "flag"):
+            pyrf.c_4_ddt(r_mms, f_mms, v_mms, flag="total")
+
+        with self.assertRaisesRegex(ValueError, "v_mms"):
+            pyrf.c_4_ddt(r_mms, f_mms)
+
+        t_f = f_mms[0].time.data
+        tensors = [pyrf.ts_tensor_xyz(t_f, np.zeros((len(t_f), 3, 3)))] * 4
+        with self.assertRaisesRegex(ValueError, "scalar or a vector"):
+            pyrf.c_4_ddt(r_mms, tensors, v_mms)
+
+    def test_c_4_ddt_frames(self):
+        # The derivative of a vector in the coordinate system of the inputs
+        # (here of the positions only); inputs in different ones refused
+        r_mms, f_mms, v_mms = self._fields(lambda r, t: r + 0.0 * t)
+        r_mms = [r_xyz.assign_attrs(COORDINATE_SYSTEM="gse") for r_xyz in r_mms]
+
+        self.assertEqual(
+            pyrf.c_4_ddt(r_mms, f_mms, v_mms).attrs["COORDINATE_SYSTEM"], "gse"
+        )
+
+        v_mms[0] = v_mms[0].assign_attrs(COORDINATE_SYSTEM="gsm")
+        with self.assertRaisesRegex(ValueError, r"v_mms\[0\] \(gsm\)"):
+            pyrf.c_4_ddt(r_mms, f_mms, v_mms)
+
+
+class C4DriftsGcTestCase(unittest.TestCase):
+    @staticmethod
+    def _fields(b_func, f_s=8.0, n_t=16):
+        # Static fields at the four spacecraft (tetrahedron of ~10 km, its
+        # barycentre at the origin), E = 1 mV/m along x
+        rng = np.random.default_rng(0)
+        r_sc = 10.0 * rng.normal(size=(4, 3))
+        r_sc -= np.mean(r_sc, axis=0)
+        time = generate_timeline(f_s, n_t)
+        r_attrs = {"UNITS": "km", "COORDINATE_SYSTEM": "gse"}
+        r_mms = [pyrf.ts_vec_xyz(time, np.tile(r, (n_t, 1)), r_attrs) for r in r_sc]
+        b_attrs = {"UNITS": "nT", "COORDINATE_SYSTEM": "gse"}
+        b_mms = [
+            pyrf.ts_vec_xyz(time, np.tile(b_func(r), (n_t, 1)), b_attrs) for r in r_sc
+        ]
+        e_attrs = {"UNITS": "mV/m", "COORDINATE_SYSTEM": "gse"}
+        e_mms = [
+            pyrf.ts_vec_xyz(time, np.tile([1.0, 0.0, 0.0], (n_t, 1)), e_attrs)
+            for _ in r_sc
+        ]
+        return r_mms, e_mms, b_mms
+
+    def test_c_4_drifts_gc_gradient(self):
+        # B = (B0 + g x) z: E x B = -E / B0 y (50 km/s), gradient drift
+        # W g / (q B0^2) y (250 km/s for 1 keV protons, g = 0.1 nT/km, B0 =
+        # 20 nT), opposite for electrons and halved for alphas, no curvature
+        fields = self._fields(lambda r: [0.0, 0.0, 20.0 + 0.1 * r[0]])
+        result = pyrf.c_4_drifts_gc(*fields, "ions")
+
+        np.testing.assert_allclose(result.exb.data, np.tile([0.0, -50.0, 0.0], (16, 1)))
+        np.testing.assert_allclose(
+            result.grad.data, np.tile([0.0, 250.0, 0.0], (16, 1)), atol=1e-9
+        )
+        np.testing.assert_allclose(result.curv.data, 0.0, atol=1e-9)
+        self.assertEqual(result.grad.attrs["UNITS"], "km/s")
+        self.assertEqual(result.grad.attrs["COORDINATE_SYSTEM"], "gse")
+        self.assertEqual(result.attrs["charge"], 1.0)
+
+        electrons = pyrf.c_4_drifts_gc(*fields, "electrons")
+        np.testing.assert_allclose(electrons.exb.data, result.exb.data)
+        np.testing.assert_allclose(electrons.grad.data, -result.grad.data)
+        alphas = pyrf.c_4_drifts_gc(*fields, "alphas", w_perp=500.0)
+        np.testing.assert_allclose(alphas.grad.data, result.grad.data / 4)
+
+        with self.assertRaisesRegex(ValueError, "Invalid species"):
+            pyrf.c_4_drifts_gc(*fields, "bazinga")
+
+    def test_c_4_drifts_gc_curvature(self):
+        # Circular field lines of radius R = 10^4 km about an axis along z
+        # through (-R, 0, 0), B0 = 20 nT: no gradient of |B|, curvature -x / R,
+        # curvature drift 2 W / (q B0 R) z (10 km/s for 1 keV protons), to the
+        # accuracy of the linear estimate over an irregular tetrahedron, of
+        # order L / R ~ 1e-3
+        def b_func(r_xyz):
+            x_c, y_c = r_xyz[0] + 1e4, r_xyz[1]
+            return 20.0 * np.array([-y_c, x_c, 0.0]) / np.hypot(x_c, y_c)
+
+        result = pyrf.c_4_drifts_gc(*self._fields(b_func), "ions")
+
+        np.testing.assert_allclose(result.grad.data, 0.0, atol=1e-6)
+        np.testing.assert_allclose(
+            result.curv.data, np.tile([0.0, 0.0, 10.0], (16, 1)), rtol=2e-3, atol=1e-6
+        )
+
+    def test_c_4_drifts_gc_time_line(self):
+        # Energies as time series: on the time line of the field (8 Hz) if
+        # faster, else on theirs (1 Hz), the field averaged onto it; the
+        # drifts proportional to the energies at each time
+        fields = self._fields(lambda r: [0.0, 0.0, 20.0 + 0.1 * r[0]], n_t=80)
+        ref = pyrf.c_4_drifts_gc(*fields, "ions")
+
+        t_slow = generate_timeline(1.0, 10)
+        w_slow = pyrf.ts_scalar(t_slow, 1e3 * np.arange(1.0, 11.0), {"UNITS": "eV"})
+        result = pyrf.c_4_drifts_gc(*fields, "ions", w_perp=w_slow)
+
+        np.testing.assert_array_equal(result.time.data, t_slow)
+        np.testing.assert_allclose(
+            result.grad.data[:, 1], 250.0 * np.arange(1.0, 11.0), rtol=1e-12
+        )
+        np.testing.assert_allclose(result.curv.data, 0.0, atol=1e-9)
+
+        t_fast = generate_timeline(32.0, 320)
+        w_fast = pyrf.ts_scalar(t_fast, np.full(320, 1e3), {"UNITS": "eV"})
+        result = pyrf.c_4_drifts_gc(*fields, "ions", w_para=w_fast)
+
+        np.testing.assert_array_equal(result.time.data, ref.time.data)
+        np.testing.assert_allclose(result.grad.data, ref.grad.data)
+
+    def test_c_4_drifts_gc_frames(self):
+        # Positions and fields of all the spacecraft in one coordinate
+        # system, the drifts labelled with it (with the fields unlabelled,
+        # that of the positions); another one at any spacecraft refused
+        r_mms, e_mms, b_mms = self._fields(lambda r: [0.0, 0.0, 20.0 + 0.1 * r[0]])
+        unlabelled = [b_xyz.assign_attrs(COORDINATE_SYSTEM="") for b_xyz in b_mms]
+        e_none = [e_xyz.assign_attrs(COORDINATE_SYSTEM="") for e_xyz in e_mms]
+        result = pyrf.c_4_drifts_gc(r_mms, e_none, unlabelled, "ions")
+
+        for name in ["exb", "grad", "curv"]:
+            self.assertEqual(result[name].attrs["COORDINATE_SYSTEM"], "gse")
+
+        b_mms[2] = b_mms[2].assign_attrs(COORDINATE_SYSTEM="gsm")
+        with self.assertRaisesRegex(ValueError, r"b_mms\[2\] \(gsm\)"):
+            pyrf.c_4_drifts_gc(r_mms, e_mms, b_mms, "ions")
+
+
+class C4DriftsFluidTestCase(unittest.TestCase):
+    @staticmethod
+    def _inputs(b_func, p_func, v_func, n_t=16):
+        # Fields at 16 Hz (E = 1 mV/m along y), moments at 4 Hz (n = 10
+        # cm^-3) at the four spacecraft (tetrahedron of ~10 km, barycentre at
+        # the origin); P = p_func(r, b) and V = v_func(r, t)
+        rng = np.random.default_rng(0)
+        r_sc = 10.0 * rng.normal(size=(4, 3))
+        r_sc -= np.mean(r_sc, axis=0)
+        t_mom = generate_timeline(4.0, n_t)
+        t_fld = generate_timeline(16.0, 4 * n_t)
+        t_s = np.arange(n_t) / 4.0
+        attrs = {"COORDINATE_SYSTEM": "gse"}
+        r_mms, e_mms, b_mms, n_mms, v_mms, p_mms = [], [], [], [], [], []
+
+        for r_xyz in r_sc:
+            b_xyz = np.asarray(b_func(r_xyz), dtype=np.float64)
+            b_hat = b_xyz / np.linalg.norm(b_xyz)
+            r_mms.append(
+                pyrf.ts_vec_xyz(t_mom, np.tile(r_xyz, (n_t, 1)), {"UNITS": "km"})
+            )
+            e_data = np.tile([0.0, 1.0, 0.0], (4 * n_t, 1))
+            e_mms.append(pyrf.ts_vec_xyz(t_fld, e_data, {"UNITS": "mV/m", **attrs}))
+            b_data = np.tile(b_xyz, (4 * n_t, 1))
+            b_mms.append(pyrf.ts_vec_xyz(t_fld, b_data, {"UNITS": "nT", **attrs}))
+            n_mms.append(pyrf.ts_scalar(t_mom, np.full(n_t, 10.0), {"UNITS": "cm^-3"}))
+            v_data = np.array([v_func(r_xyz, t) for t in t_s])
+            v_mms.append(pyrf.ts_vec_xyz(t_mom, v_data, {"UNITS": "km/s", **attrs}))
+            p_data = np.tile(p_func(r_xyz, b_hat), (n_t, 1, 1))
+            p_mms.append(pyrf.ts_tensor_xyz(t_mom, p_data, {"UNITS": "nPa"}))
+
+        return r_mms, e_mms, b_mms, n_mms, v_mms, p_mms
+
+    @staticmethod
+    def _gyrotropic(p_para, p_perp):
+        return lambda r, b: p_perp * np.eye(3) + (p_para - p_perp) * np.outer(b, b)
+
+    def test_c_4_drifts_fluid_diamagnetic(self):
+        # B = 20 nT z, p = 0.1 + 1e-3 x nPa (isotropic), V = (100, 0, 50)
+        # km/s: E x B = 50 km/s along x, diamagnetic drift g / (q n B0) y
+        # (31.2 km/s for the ions, opposite for the electrons), no other
+        # drift, u_perp = (100, 0, 0) km/s, on the time line of the moments
+        g_si = 1e-3 * 1e-9 / 1e3
+        v_dia = 1e-3 * g_si / (constants.e * 1e7 * 20e-9)
+        inputs = self._inputs(
+            lambda r: [0.0, 0.0, 20.0],
+            lambda r, b: (0.1 + 1e-3 * r[0]) * np.eye(3),
+            lambda r, t: [100.0, 0.0, 50.0],
+        )
+        result = pyrf.c_4_drifts_fluid(*inputs, "ions")
+
+        np.testing.assert_array_equal(result.time.data, inputs[3][0].time.data)
+        np.testing.assert_allclose(result.exb.data, np.tile([50.0, 0.0, 0.0], (16, 1)))
+        np.testing.assert_allclose(
+            result.dia.data, np.tile([0.0, v_dia, 0.0], (16, 1)), atol=1e-9
+        )
+        for name in ["curv", "agyro", "pol"]:
+            np.testing.assert_allclose(result[name].data, 0.0, atol=1e-9)
+
+        np.testing.assert_allclose(
+            result.total.data, result.exb.data + result.dia.data, atol=1e-9
+        )
+        np.testing.assert_allclose(
+            result.u_perp.data, np.tile([100.0, 0.0, 0.0], (16, 1)), atol=1e-9
+        )
+        self.assertEqual(result.dia.attrs["UNITS"], "km/s")
+        self.assertEqual(result.dia.attrs["COORDINATE_SYSTEM"], "gse")
+        self.assertEqual(result.attrs["charge"], 1.0)
+
+        electrons = pyrf.c_4_drifts_fluid(*inputs, "electrons")
+        np.testing.assert_allclose(electrons.exb.data, result.exb.data)
+        np.testing.assert_allclose(electrons.dia.data, -result.dia.data)
+
+        with self.assertRaisesRegex(ValueError, "Invalid species"):
+            pyrf.c_4_drifts_fluid(*inputs, "bazinga")
+
+    def test_c_4_drifts_fluid_curvature(self):
+        # Circular field lines of radius R = 10^4 km about an axis along z
+        # through (-R, 0, 0), B0 = 20 nT, gyrotropic pressure p_para = 0.3,
+        # p_perp = 0.2 nPa: curvature drift (p_para - p_perp) / (q n B0 R) z
+        # (0.312 km/s), to the linear estimate (order L / R ~ 1e-3)
+        def b_func(r_xyz):
+            x_c, y_c = r_xyz[0] + 1e4, r_xyz[1]
+            return 20.0 * np.array([-y_c, x_c, 0.0]) / np.hypot(x_c, y_c)
+
+        v_curv = 1e-3 * 0.1e-9 / (constants.e * 1e7 * 20e-9 * 1e7)
+        inputs = self._inputs(
+            b_func, self._gyrotropic(0.3, 0.2), lambda r, t: [0.0, 0.0, 0.0]
+        )
+        result = pyrf.c_4_drifts_fluid(*inputs, "ions")
+
+        np.testing.assert_allclose(
+            result.curv.data, np.tile([0.0, 0.0, v_curv], (16, 1)), rtol=2e-3, atol=1e-9
+        )
+        for name in ["dia", "agyro", "pol"]:
+            np.testing.assert_allclose(result[name].data, 0.0, atol=1e-9)
+
+    def test_c_4_drifts_fluid_agyrotropic(self):
+        # B = 20 nT z, P = 0.1 I + Pi with Pi_xy = Pi_yx = 1e-3 x nPa:
+        # div Pi = 1e-3 nPa/km y, agyrotropic drift -h / (q n B0) x
+        # (-31.2 km/s), no diamagnetic or curvature drift
+        def p_func(r_xyz, _):
+            p_xyz = 0.1 * np.eye(3)
+            p_xyz[0, 1] = p_xyz[1, 0] = 1e-3 * r_xyz[0]
+            return p_xyz
+
+        v_agyro = 1e-3 * 1e-15 / (constants.e * 1e7 * 20e-9)
+        inputs = self._inputs(
+            lambda r: [0.0, 0.0, 20.0], p_func, lambda r, t: [0.0, 0.0, 0.0]
+        )
+        result = pyrf.c_4_drifts_fluid(*inputs, "ions")
+
+        np.testing.assert_allclose(
+            result.agyro.data, np.tile([-v_agyro, 0.0, 0.0], (16, 1)), atol=1e-9
+        )
+        for name in ["dia", "curv"]:
+            np.testing.assert_allclose(result[name].data, 0.0, atol=1e-9)
+
+    def test_c_4_drifts_fluid_polarisation(self):
+        # B = 20 nT z, V = a t (1 + k x) x (a = 1 km/s^2, k = 0.01 /km):
+        # du/dt = a + (a t) (a t k) = a (1 + a k t^2) x at the barycentre,
+        # polarisation drift m du/dt / (q B0) y, proportional to m / q (O+
+        # 15.88, alphas 1.99)
+        a_acc, k_x = 1.0, 0.01
+        t_s = np.arange(16) / 4.0
+        inputs = self._inputs(
+            lambda r: [0.0, 0.0, 20.0],
+            self._gyrotropic(0.1, 0.1),
+            lambda r, t: [a_acc * t * (1.0 + k_x * r[0]), 0.0, 0.0],
+        )
+        result = pyrf.c_4_drifts_fluid(*inputs, "ions")
+        du_dt = 1e3 * a_acc * (1.0 + a_acc * k_x * t_s**2)
+        v_pol = 1e-3 * constants.m_p * du_dt / (constants.e * 20e-9)
+
+        np.testing.assert_allclose(result.pol.data[:, 1], v_pol, rtol=1e-9)
+        np.testing.assert_allclose(result.pol.data[:, [0, 2]], 0.0, atol=1e-12)
+
+        oxygen = pyrf.c_4_drifts_fluid(*inputs, "oxygen+")
+        ratio = (15.99491461957 * constants.atomic_mass - constants.m_e) / constants.m_p
+        np.testing.assert_allclose(oxygen.pol.data, ratio * result.pol.data)
+        alphas = pyrf.c_4_drifts_fluid(*inputs, "alphas")
+        m_alpha = constants.physical_constants["alpha particle mass"][0]
+        np.testing.assert_allclose(
+            alphas.pol.data, m_alpha / constants.m_p / 2 * result.pol.data
+        )
+
+    def test_c_4_drifts_fluid_frames(self):
+        # A pressure tensor in another coordinate system refused
+        inputs = list(
+            self._inputs(
+                lambda r: [0.0, 0.0, 20.0],
+                self._gyrotropic(0.1, 0.1),
+                lambda r, t: [0.0, 0.0, 0.0],
+            )
+        )
+        inputs[5][3] = inputs[5][3].assign_attrs(COORDINATE_SYSTEM="gsm")
+
+        with self.assertRaisesRegex(ValueError, r"p_mms\[3\] \(gsm\)"):
+            pyrf.c_4_drifts_fluid(*inputs, "ions")
+
+
+class FourScFramesTestCase(unittest.TestCase):
+    # Four-spacecraft routines: the positions and fields of all the
+    # spacecraft in one coordinate system, the vector and tensor outputs
+    # labelled with it
+    @staticmethod
+    def _inputs(n_t=8):
+        # Linear field B0 + A r (nT) on a tetrahedron of ~10 km, positions in
+        # GSE, fields unlabelled; velocities and pressures (FPI-like)
+        rng = np.random.default_rng(0)
+        r_sc = 10.0 * rng.normal(size=(4, 3))
+        a_mat = 0.1 * rng.normal(size=(3, 3))
+        time = generate_timeline(1.0, n_t)
+        jitter = 0.01 * np.arange(n_t)[:, None]
+        r_mms = [
+            pyrf.ts_vec_xyz(
+                time, np.tile(r, (n_t, 1)), {"UNITS": "km", "COORDINATE_SYSTEM": "GSE"}
+            )
+            for r in r_sc
+        ]
+        b_mms = [
+            pyrf.ts_vec_xyz(
+                time, [5.0, -3.0, 20.0] + a_mat @ r + jitter, {"UNITS": "nT"}
+            )
+            for r in r_sc
+        ]
+        v_mms = [
+            pyrf.ts_vec_xyz(time, [-300.0, 50.0, 0.0] + a_mat @ r + jitter)
+            for r in r_sc
+        ]
+        p_mms = [
+            pyrf.ts_tensor_xyz(time, np.tile(np.eye(3), (n_t, 1, 1)) * (1.0 + r[0]))
+            for r in r_sc
+        ]
+        return r_mms, b_mms, v_mms, p_mms
+
+    def test_four_sc_frames_labels(self):
+        r_mms, b_mms, v_mms, p_mms = self._inputs()
+        b_gse = [b_xyz.assign_attrs(COORDINATE_SYSTEM="GSE") for b_xyz in b_mms]
+        j_xyz, div_b, _, jxb, _, _ = pyrf.c_4_j(r_mms, b_mms)
+        d_xyz, pi_xyz, _, _ = pyrf.pid_4sc(r_mms, v_mms, p_mms)
+
+        for out in [
+            pyrf.c_4_grad(r_mms, b_mms, "curl"),
+            pyrf.c_4_grad(r_mms, b_mms, "grad"),
+            pyrf.c_4_k(r_mms)[0],
+            pyrf.c_4_r(r_mms)[0],
+            pyrf.avg_4sc([b_mms[0], *b_gse[1:]]),
+            pyrf.nanavg_4sc([b_mms[0], *b_gse[1:]]),
+            j_xyz,
+            jxb,
+            d_xyz,
+            pi_xyz,
+            pyrf.mdd(r_mms, b_mms).n_max,
+        ]:
+            self.assertEqual(out.attrs["COORDINATE_SYSTEM"], "GSE")
+
+        # Scalars without coordinate system
+        self.assertNotIn("COORDINATE_SYSTEM", pyrf.c_4_grad(r_mms, b_mms, "div").attrs)
+        self.assertNotIn("COORDINATE_SYSTEM", div_b.attrs)
+
+    def test_four_sc_frames_mismatch(self):
+        r_mms, b_mms, v_mms, p_mms = self._inputs()
+        b_gsm = [b_xyz.assign_attrs(COORDINATE_SYSTEM="GSE") for b_xyz in b_mms]
+        b_gsm[2] = b_gsm[2].assign_attrs(COORDINATE_SYSTEM="GSM")
+        r_gsm = [*r_mms[:3], r_mms[3].assign_attrs(COORDINATE_SYSTEM="GSM")]
+        tint = [str(r_mms[0].time.data[0]), str(r_mms[0].time.data[-1])]
+
+        for name, func in [
+            ("c_4_grad", lambda: pyrf.c_4_grad(r_mms, b_gsm)),
+            ("c_4_j", lambda: pyrf.c_4_j(r_mms, b_gsm)),
+            ("c_4_k", lambda: pyrf.c_4_k(r_gsm)),
+            ("c_4_r", lambda: pyrf.c_4_r(r_gsm)),
+            ("avg_4sc", lambda: pyrf.avg_4sc(b_gsm)),
+            ("nanavg_4sc", lambda: pyrf.nanavg_4sc(b_gsm)),
+            ("mdd", lambda: pyrf.mdd(r_mms, b_gsm)),
+            ("pid_4sc", lambda: pyrf.pid_4sc(r_mms, b_gsm, p_mms)),
+            ("pvi_4sc", lambda: pyrf.pvi_4sc(b_gsm)),
+            ("c_4_v", lambda: pyrf.c_4_v(r_gsm, list(r_mms[0].time.data[:4]))),
+            ("c_4_v_xcorr", lambda: pyrf.c_4_v_xcorr(tint, b_gsm, r_mms)),
+        ]:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "same coordinate system"):
+                    func()
+
+
+class FkPowerSpectrumAmpereTestCase(unittest.TestCase):
+    @staticmethod
+    def _plane_wave(k_xyz, a_1, a_2, f_w=1.0, n_t=2048, f_s=32.0):
+        # B = A1 cos(phi) + A2 sin(phi) (nT), phi = k . x - w t, at x = 0, and
+        # mu0 J = curl B = k x (-A1 sin(phi) + A2 cos(phi)) (k in 1/m, J in
+        # nA/m^2); background field along z
+        time = generate_timeline(f_s, n_t)
+        phi = -2 * np.pi * f_w * np.arange(n_t) / f_s
+        a_1, a_2, k_xyz = [np.asarray(x, dtype=np.float64) for x in [a_1, a_2, k_xyz]]
+        b_data = np.outer(np.cos(phi), a_1) + np.outer(np.sin(phi), a_2)
+        j_data = np.outer(-np.sin(phi), np.cross(k_xyz, a_1))
+        j_data += np.outer(np.cos(phi), np.cross(k_xyz, a_2))
+        j_data /= constants.mu_0
+        attrs = {"COORDINATE_SYSTEM": "gse"}
+        b_xyz = pyrf.ts_vec_xyz(time, b_data, {"UNITS": "nT", **attrs})
+        j_xyz = pyrf.ts_vec_xyz(time, j_data, {"UNITS": "nA/m^2", **attrs})
+        b_bgd = pyrf.ts_vec_xyz(time, np.tile([0.0, 0.0, 20.0], (n_t, 1)), attrs)
+        tint = [str(time[n_t // 4]), str(time[3 * n_t // 4 - 1])]
+        return j_xyz, b_xyz, b_bgd, tint
+
+    def test_fk_power_spectrum_ampere_values(self):
+        # Linearly and circularly polarised waves along k = 2e-6 (0.6, -0.48,
+        # 0.64) 1/m and along -k: the power-weighted wave vector is k (its
+        # direction from Ampere's law, its sign that of the propagation),
+        # k_para its z component, at the frequency of the wave (1 Hz), to the
+        # bin width (2e-8 1/m with k_max = 4e-6 1/m and 400 bins)
+        k_xyz = 2e-6 * np.array([0.6, -0.48, 0.64])
+        a_1 = np.array([0.8, 1.0, 0.0])
+        a_2 = np.cross(k_xyz, a_1) / np.linalg.norm(k_xyz)
+
+        for sign, amp_2 in [(1.0, 0.0), (-1.0, 0.0), (1.0, 1.0)]:
+            with self.subTest(sign=sign, circular=amp_2):
+                inputs = self._plane_wave(sign * k_xyz, a_1, amp_2 * a_2)
+                result = pyrf.fk_power_spectrum_ampere(*inputs, num_k=400, k_max=4e-6)
+                k_avg = [result.attrs[f"k_{c}_avg"] for c in "xyz"]
+
+                np.testing.assert_allclose(k_avg, sign * k_xyz, atol=2e-8)
+                self.assertAlmostEqual(
+                    result.attrs["k_para_avg"], sign * k_xyz[2], delta=2e-8
+                )
+                self.assertAlmostEqual(result.attrs["f_avg"], 1.0, delta=0.05)
+                self.assertEqual(result.k_x.attrs["UNITS"], "1/m")
+
+    def test_fk_power_spectrum_ampere_options(self):
+        # The current in A/m^2 gives the same spectrum; the power of E (here
+        # 2 B) instead of B the same maps; a k_max below |k| leaves the wave
+        # out of the wave-number maps;
+        # B and J in different coordinate systems refused; no wave, no map
+        # (a given k_max: the frequencies without power give large |k|)
+        k_xyz = 2e-6 * np.array([0.6, -0.48, 0.64])
+        j_xyz, b_xyz, b_bgd, tint = self._plane_wave(k_xyz, [0.8, 1.0, 0.0], [0.0] * 3)
+        options = {"num_k": 200, "k_max": 1e-5}
+        ref = pyrf.fk_power_spectrum_ampere(j_xyz, b_xyz, b_bgd, tint, **options)
+
+        # The current in A/m^2: the power-weighted averages to a bin (the
+        # rounding of the conversion moves samples at the edges of the bins)
+        j_si = (1e-9 * j_xyz).assign_attrs(UNITS="A/m^2")
+        result = pyrf.fk_power_spectrum_ampere(j_si, b_xyz, b_bgd, tint, **options)
+
+        for name, value in ref.attrs.items():
+            self.assertAlmostEqual(result.attrs[name], value, delta=1e-7)
+
+        result = pyrf.fk_power_spectrum_ampere(
+            j_xyz, b_xyz, b_bgd, tint, e_xyz=2.0 * b_xyz, **options
+        )
+        np.testing.assert_allclose(
+            np.nan_to_num(result.k_x_f.data), np.nan_to_num(ref.k_x_f.data), rtol=1e-12
+        )
+
+        # (an odd number of times in the interval: the last left out)
+        tint_odd = [tint[0], str(j_xyz.time.data[3 * len(j_xyz) // 4])]
+        result = pyrf.fk_power_spectrum_ampere(
+            j_xyz, b_xyz, b_bgd, tint_odd, num_k=200, k_max=1e-6, df=0.25
+        )
+        self.assertTrue(np.all(np.isnan(result.k_mag_f.sel(f=1.0).data)))
+        self.assertAlmostEqual(float(result.k_mag[-1]), 1e-6 * (1 - 0.5 / 200))
+
+        with self.assertRaisesRegex(ValueError, "same coordinate system"):
+            pyrf.fk_power_spectrum_ampere(
+                j_xyz, b_xyz.assign_attrs(COORDINATE_SYSTEM="gsm"), b_bgd, tint
+            )
+
+        with self.assertRaisesRegex(ValueError, "no finite wave vector"):
+            pyrf.fk_power_spectrum_ampere(j_xyz, 0.0 * b_xyz, b_bgd, tint)
+
+
 class StDiffTestCase(unittest.TestCase):
     def test_st_diff_values(self):
         # Field B0 + A (r - V t), with A symmetric of eigenvectors l, m, n
@@ -8783,6 +10053,33 @@ class StDiffTestCase(unittest.TestCase):
                 v_str.data[:, comps], np.tile(lmn.T @ v_xyz, (10, 1))[:, comps]
             )
             self.assertEqual(v_str.attrs["COORDINATE_SYSTEM"], "lmn")
+
+    def test_st_diff_frame_per_time(self):
+        # Frame at each time (time, 3, 3): the velocity along its columns at
+        # each time, here the frame of the structure with its columns permuted
+        # and of opposite signs from one time to the next
+        rng = np.random.default_rng(0)
+        lmn = np.linalg.qr(rng.normal(size=(3, 3)))[0]
+        lmn[:, 2] = np.cross(lmn[:, 0], lmn[:, 1])
+        v_xyz = np.array([100.0, -50.0, 20.0])
+        r_sc = 10.0 * rng.normal(size=(4, 3))
+        time = generate_timeline(1.0, 10)
+        t_s = np.arange(10.0)
+        a_mat = lmn @ np.diag([0.3, 0.1, 0.5]) @ lmn.T
+        r_mms = [pyrf.ts_vec_xyz(time, np.tile(r, (10, 1))) for r in r_sc]
+        b_mms = [
+            pyrf.ts_vec_xyz(time, (r - t_s[:, None] * v_xyz) @ a_mat.T) for r in r_sc
+        ]
+        frames = np.stack(
+            [lmn[:, np.roll([0, 1, 2], i)] * (-1) ** i for i in range(10)]
+        )
+
+        v_str = pyrf.st_diff(r_mms, b_mms, frames)
+
+        np.testing.assert_allclose(v_str.data, np.einsum("tik,i->tk", frames, v_xyz))
+
+        with self.assertRaisesRegex(ValueError, "lmn must be"):
+            pyrf.st_diff(r_mms, b_mms, frames[:5])
 
 
 class StartTestCase(unittest.TestCase):
@@ -9124,6 +10421,33 @@ class TimeClipTestCase(unittest.TestCase):
         np.testing.assert_array_equal(result.data, data_[5:13])
         result = pyrf.time_clip(inp, inp[5:13])
         np.testing.assert_array_equal(result.data, data_[5:13])
+
+    def test_time_clip_outside(self):
+        # The times before and after the interval (its ends excluded), the
+        # complement of the clip; the per-time attributes of a distribution
+        # selected likewise, its per-bin ones not
+        time = generate_timeline(10.0, 20)
+        data_ = np.arange(60.0).reshape(20, 3)
+        inp = pyrf.ts_vec_xyz(time, data_)
+        tint = time[[5, 12]]
+
+        result = pyrf.time_clip(inp, tint, outside=True)
+        np.testing.assert_array_equal(result.time.data, time[np.r_[0:5, 13:20]])
+        np.testing.assert_array_equal(result.data, data_[np.r_[0:5, 13:20]])
+        inside = pyrf.time_clip(inp, tint)
+        self.assertEqual(len(result.time) + len(inside.time), 20)
+
+        vdf = generate_vdf(64.0, 32, (32, 32, 16), energy01=True)
+        vdf.attrs["delta_theta_minus"] = np.full(32, 5.625)
+        result = pyrf.time_clip(vdf, vdf.time.data[[3, 10]], outside=True)
+        keep = np.r_[0:3, 11:32]
+        np.testing.assert_array_equal(result.time.data, vdf.time.data[keep])
+        np.testing.assert_array_equal(
+            result.attrs["esteptable"], vdf.attrs["esteptable"][keep]
+        )
+        np.testing.assert_array_equal(
+            result.attrs["delta_theta_minus"], np.full(32, 5.625)
+        )
 
     def test_time_clip_dataset(self):
         time = generate_timeline(10.0, 20)
@@ -10288,6 +11612,34 @@ class VhtValuesTestCase(unittest.TestCase):
         np.testing.assert_allclose(result, v_ht, rtol=1e-12)
         np.testing.assert_allclose(e_ht.data, e_xyz, atol=1e-12)
         np.testing.assert_allclose(dv_ht, 0.0, atol=1e-9)
+
+    @data(False, True)
+    def test_vht_fit(self, no_ez):
+        # Slope 1, offset 0 and correlation coefficient 1 for an exact frame;
+        # with noise, the fit of the measured components only (Ex and Ey with
+        # no_ez, not the zeroed Ez)
+        time, b_xyz, _, e_xyz = _ht_frame()
+        e_ts, b_ts = pyrf.ts_vec_xyz(time, e_xyz), pyrf.ts_vec_xyz(time, b_xyz)
+        _, e_ht, _ = pyrf.vht(e_ts, b_ts, no_ez)
+
+        self.assertAlmostEqual(e_ht.attrs["slope"], 1.0, places=12)
+        self.assertAlmostEqual(e_ht.attrs["offset"], 0.0, places=12)
+        self.assertAlmostEqual(e_ht.attrs["cc"], 1.0, places=12)
+        self.assertEqual(e_ht.attrs["UNITS"], "mV/m")
+
+        rng = np.random.default_rng(0)
+        e_noisy = pyrf.ts_vec_xyz(time, e_xyz + rng.normal(0.0, 0.5, e_xyz.shape))
+        _, e_ht, _ = pyrf.vht(e_noisy, b_ts, no_ez)
+        n_comp = 3 - int(no_ez)
+        x_fit = e_ht.data[:, :n_comp].ravel()
+        y_fit = e_noisy.data[:, :n_comp].ravel()
+
+        slope, offset = np.polyfit(x_fit, y_fit, 1)
+        self.assertAlmostEqual(e_ht.attrs["slope"], slope, places=12)
+        self.assertAlmostEqual(e_ht.attrs["offset"], offset, places=12)
+        self.assertAlmostEqual(
+            e_ht.attrs["cc"], np.corrcoef(x_fit, y_fit)[0, 1], places=12
+        )
 
     def test_vht_gaps(self):
         # Gaps in E or B do not bias v_ht

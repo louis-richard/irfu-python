@@ -10,6 +10,7 @@ from scipy import constants
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.time import _seconds
 from pyrfu._core.units import _check_units
 
@@ -98,7 +99,8 @@ def jz(
     Returns
     -------
     j_xyz : xarray.DataArray
-        Method "B": time series of the current density [A/m^2].
+        Method "B": time series of the current density [A/m^2], in the
+        coordinate system of the inputs.
     j_par : xarray.DataArray
         Time series of the current density along B [A/m^2]; method "A":
         positive along B.
@@ -107,7 +109,8 @@ def jz(
         B x v for method "B"; for method "A", positive when the spacecraft
         crosses the sheet along its normal.
     n_j : xarray.DataArray
-        Method "A": time series of the normal of the current sheet.
+        Method "A": time series of the normal of the current sheet, in the
+        coordinate system of the inputs.
     angle : xarray.DataArray
         Method "A": time series of the angle (degrees) from the normal of the
         current sheet to the velocity perpendicular to B, anticlockwise about
@@ -120,8 +123,9 @@ def jz(
     Raises
     ------
     ValueError
-        If `method` is not "A" or "B", `n_av` is not above 1, or `v_xyz` is
-        neither a time series nor 3 values.
+        If `method` is not "A" or "B", `n_av` is not above 1, `v_xyz` is
+        neither a time series nor 3 values, or if the inputs are in different
+        coordinate systems (``COORDINATE_SYSTEM``).
 
     Notes
     -----
@@ -172,6 +176,9 @@ def jz(
 
     _check_units(db_xyz, "nT", "db_xyz")
 
+    # The common coordinate system of the inputs (checked)
+    frame = _check_frames({"v_xyz": v_xyz, "b_xyz": b_xyz, "db_xyz": db_xyz})
+
     if n_av is not None:
         f_s = 1 / np.median(np.diff(_seconds(db_xyz.time.data, db_xyz.time.data[0])))
         db_xyz = filt(db_xyz, 0.0, f_s / (2 * n_av), 3)
@@ -193,7 +200,7 @@ def jz(
         j_perp = np.sum(j_xyz * _unit(np.cross(b_hat, v_data)), axis=1)
 
         return (
-            ts_vec_xyz(time, j_xyz, {"UNITS": "A/m^2"}),
+            ts_vec_xyz(time, j_xyz, {"UNITS": "A/m^2", **_frame_attrs(frame)}),
             ts_scalar(time, j_par, {"UNITS": "A/m^2"}),
             ts_scalar(time, j_perp, {"UNITS": "A/m^2"}),
         )
@@ -226,6 +233,6 @@ def jz(
     return (
         ts_scalar(time, j_par, {"UNITS": "A/m^2"}),
         ts_scalar(time, j_perp, {"UNITS": "A/m^2"}),
-        ts_vec_xyz(time, n_j, {"UNITS": ""}),
+        ts_vec_xyz(time, n_j, {"UNITS": "", **_frame_attrs(frame)}),
         ts_scalar(time, angle, {"UNITS": "deg"}),
     )

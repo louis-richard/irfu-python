@@ -19,7 +19,9 @@ from ._list_files import _list_files
 logger = logging.getLogger(__name__)
 
 
-def _list_files_tnr_l2(tint: list, data_path: str = "", tree: bool = False) -> list:
+def _list_files_tnr_l2(
+    tint: list, data_path: str | None = None, tree: bool = False
+) -> list:
     """Latest version of the L2_rpw-tnr-surv files covering the time interval."""
     return _list_files(tint, "L2_rpw-tnr-surv", ["L2", "thr"], data_path, tree)
 
@@ -27,7 +29,7 @@ def _list_files_tnr_l2(tint: list, data_path: str = "", tree: bool = False) -> l
 def read_tnr(
     tint: list,
     sensor: int = 4,
-    data_path: str = "",
+    data_path: str | None = None,
     tree: bool = False,
 ) -> DataArray:
     r"""Read L2 data from TNR

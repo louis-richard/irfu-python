@@ -5,6 +5,8 @@
 import numpy as np
 
 # Local imports
+from pyrfu._core.frames import _check_frames
+
 from .dot import dot
 from .norm import norm
 from .resample import resample
@@ -47,6 +49,12 @@ def pvi_4sc(b_mms):
         Time series of the magnetic field shear angle, in radians, for the
         6 pairs of spacecraft.
 
+    Raises
+    ------
+    ValueError
+        If the fields of the spacecraft are in different coordinate systems
+        (``COORDINATE_SYSTEM``).
+
     References
     ----------
     .. [1] Chasapis, A., Retinó, A., Sahraoui, F., Vaivads, A.,
@@ -57,6 +65,9 @@ def pvi_4sc(b_mms):
 
 
     """
+
+    # The fields of the spacecraft in one coordinate system (checked)
+    _check_frames({"b_mms": b_mms})
 
     b_mms = [resample(b_xyz, b_mms[0]) for b_xyz in b_mms]
 

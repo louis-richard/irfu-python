@@ -5,6 +5,7 @@
 import numpy as np
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.units import _attrs, _product, _ratio, _units
 from pyrfu.pyrf.avg_4sc import avg_4sc
 from pyrfu.pyrf.c_4_grad import c_4_grad
@@ -59,14 +60,20 @@ def pid_4sc(r_mms, v_mms, p_mms):
     -------
     d_xyz : xarray.DataArray
         Time series of the deviatoric part of the strain tensor
-        :math:`D_{ij}` [s^-1].
+        :math:`D_{ij}` [s^-1], in the coordinate system of the inputs.
     pi_xyz : xarray.DataArray
         Time series of the deviatoric part of the pressure tensor
-        :math:`\Pi_{ij}` [nPa].
+        :math:`\Pi_{ij}` [nPa], in the coordinate system of the inputs.
     ptheta : xarray.DataArray
         Time series of the pressure dilatation :math:`p\theta` [nW/m^3].
     pid : xarray.DataArray
         Time series of the Pi-D [nW/m^3].
+
+    Raises
+    ------
+    ValueError
+        If the inputs are in different coordinate systems
+        (``COORDINATE_SYSTEM``).
 
     Notes
     -----
@@ -84,6 +91,9 @@ def pid_4sc(r_mms, v_mms, p_mms):
             061201. doi : https://doi.org/10.1103/PhysRevE.95.061201
 
     """
+
+    # The common coordinate system of the inputs (checked)
+    frame = _check_frames({"r_mms": r_mms, "v_mms": v_mms, "p_mms": p_mms})
 
     # Compute pressure tensor at the center of mass of the tetrahedron, on
     # the time base of the velocity (as r and v in c_4_grad)
@@ -104,14 +114,14 @@ def pid_4sc(r_mms, v_mms, p_mms):
 
     # Deviatoric part of the strain tensor
     d_xyz = eps_xyz - theta.data[:, np.newaxis, np.newaxis] * identity_3d / 3
-    d_xyz = ts_tensor_xyz(v_mms[0].time.data, d_xyz)
+    d_xyz = ts_tensor_xyz(v_mms[0].time.data, d_xyz, _frame_attrs(frame))
 
     # Isotropic scalar pressure
     press = trace(p_xyz) / 3
 
     # Deviatoric part of the pressure tensor
     pi_xyz = p_xyz.data - press.data[:, np.newaxis, np.newaxis] * identity_3d
-    pi_xyz = ts_tensor_xyz(v_mms[0].time.data, pi_xyz)
+    pi_xyz = ts_tensor_xyz(v_mms[0].time.data, pi_xyz, _frame_attrs(frame))
 
     # Compute p\theta
     ptheta = press.data * theta.data

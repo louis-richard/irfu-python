@@ -17,7 +17,7 @@ def list_files(
     tint: list[str],
     mms_id: str | int,
     var: Mapping[str, str],
-    data_path: str = "",
+    data_path: str | None = None,
 ) -> list[str]:
     r"""Find available files in the data directories for `var`.
 

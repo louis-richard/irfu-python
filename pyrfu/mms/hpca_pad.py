@@ -48,8 +48,8 @@ def hpca_pad(
     b_xyz,
     elim=None,
     elevation=None,
-    source: str = "default",
-    data_path: str = "",
+    source: str | None = None,
+    data_path: str | None = None,
 ):
     r"""Computes HPCA pitch angle distribution.
 

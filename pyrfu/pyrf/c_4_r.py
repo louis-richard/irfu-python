@@ -5,6 +5,7 @@
 import numpy as np
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.units import _attrs, _power, _units
 
 from .resample import resample
@@ -48,7 +49,8 @@ def c_4_r(r_list):
     Raises
     ------
     ValueError
-        If `r_list` does not have 4 elements.
+        If `r_list` does not have 4 elements, or if the positions are in
+        different coordinate systems (``COORDINATE_SYSTEM``).
 
     Notes
     -----
@@ -94,6 +96,9 @@ def c_4_r(r_list):
     if len(r_list) != 4:
         raise ValueError("r_list must contain exactly 4 elements.")
 
+    # The common coordinate system of the positions (checked)
+    frame = _check_frames({"r_list": r_list})
+
     time = r_list[0].time.data
     r_data = np.stack(
         [
@@ -118,7 +123,9 @@ def c_4_r(r_list):
         planarity = 1.0 - axes[:, 2] / axes[:, 1]
 
     units = _units(r_list[0])
-    r_tensor = ts_tensor_xyz(time, r_tensor, _attrs({}, _power(units, 2)))
+    r_tensor = ts_tensor_xyz(
+        time, r_tensor, _attrs(_frame_attrs(frame), _power(units, 2))
+    )
     size = ts_scalar(time, 2.0 * axes[:, 0], _attrs({}, units))
     elongation = ts_scalar(time, elongation, {"UNITS": ""})
     planarity = ts_scalar(time, planarity, {"UNITS": ""})

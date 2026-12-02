@@ -11,6 +11,7 @@ import xarray as xr
 from scipy import constants
 
 # Local imports
+from pyrfu._core.frames import _check_frames
 from pyrfu._core.units import _check_units
 
 from ..pyrf.calc_dt import calc_dt
@@ -81,6 +82,12 @@ def lh_wave_analysis(
         Normalised zero-lag cross-correlation of the potentials for each
         trial direction.
 
+    Raises
+    ------
+    ValueError
+        If the inputs are in different coordinate systems
+        (``COORDINATE_SYSTEM``).
+
     Examples
     --------
     >>> from pyrfu.mms import get_data, lh_wave_analysis
@@ -112,6 +119,9 @@ def lh_wave_analysis(
         (n_e, "cm^-3", "n_e"),
     ]:
         _check_units(inp, units, name)
+
+    # The fields in one coordinate system (checked)
+    _check_frames({"e_xyz": e_xyz, "b_scm": b_scm, "b_xyz": b_xyz})
 
     # Bandpass filter data
     b_xyz = filt(b_xyz, 0, lowpass_b_xyz, 5)

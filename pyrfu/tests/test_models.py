@@ -43,7 +43,7 @@ class IgrfTestCase(unittest.TestCase):
     @data((generate_timeline(64.0, 100), "bazinga!"))
     @unpack
     def test_igrf_input_flag(self, timeline, flag):
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             models.igrf(timeline.astype(np.int64) / 1e9, flag)
 
     def test_igrf_default_flag(self):
@@ -113,7 +113,7 @@ class MagnetopauseNormalTestCase(unittest.TestCase):
     )
     @unpack
     def test_magnetopause_normal_input(self, r_gsm, b_z_imf, p_sw, model):
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             models.magnetopause_normal(r_gsm, b_z_imf, p_sw, model)
 
     @data(

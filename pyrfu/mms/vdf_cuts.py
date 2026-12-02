@@ -11,10 +11,10 @@ from scipy import constants
 
 # Local imports
 from pyrfu.mms._internal.vdf_bins import (
+    _energy_to_speed,
     _is_skymap,
     _mass,
     _phi_edges,
-    _speed,
     _speed_edges,
 )
 
@@ -148,7 +148,7 @@ def vdf_cuts(vdf_fac, par_width: float = 10.0, perp_width: float = 10.0):
     # Relativistic phase-space density and speeds
     f_si = _relativistic_psd(vdf_fac)
     energy = np.broadcast_to(vdf_fac.energy.data, f_si.shape[:2])
-    speed = _speed(energy, mass)
+    speed = _energy_to_speed(energy, mass)
     v_lower, v_upper = _speed_edges(vdf_fac, None)
     d_v = v_upper - v_lower
     phi_lower, phi_upper = _phi_edges(vdf_fac)

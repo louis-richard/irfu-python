@@ -8,6 +8,7 @@ import logging
 import numpy as np
 
 # Local imports
+from pyrfu._core.frames import _check_frame_is, _check_frames, _frame_attrs
 from pyrfu._core.units import _check_units
 
 from .resample import resample
@@ -39,7 +40,8 @@ def vht(e, b, no_ez: bool = False):
     b : xarray.DataArray
         Time series of the magnetic field [nT].
     no_ez : boolean, Optional
-        If True assumed no Ez. Default is False.
+        If True, only Ex and Ey are used (Ez not measured), in a despun frame
+        whose z is the spin axis (DSL, DMPA or DBCS). Default is False.
 
     Returns
     -------
@@ -47,9 +49,28 @@ def vht(e, b, no_ez: bool = False):
         De Hoffman Teller frame velocity [km/s].
     e_ht : xarray.DataArray
         Time series of the electric field in the De Hoffman frame,
-        -v_ht x B [mV/m].
+        -v_ht x B [mV/m], in the coordinate system of the inputs. Its
+        attributes ``slope``, ``offset`` [mV/m] and ``cc`` are those of the
+        linear fit of the measured E against E_HT (Notes).
     dv_ht : numpy.ndarray
         Error of De Hoffman Teller frame [km/s].
+
+    Raises
+    ------
+    ValueError
+        If e and b are in different coordinate systems, or, with no_ez, if
+        they are labelled with another coordinate system than DSL, DMPA or
+        DBCS (``COORDINATE_SYSTEM``).
+
+    Notes
+    -----
+    The quality of the de Hoffmann-Teller frame is that of the linear fit
+    of the components of E against those of E_HT = -v_ht x B, all the
+    components of the samples together [1]_: a slope and a correlation
+    coefficient close to 1 for a good frame. With no_ez, only Ex and Ey are
+    fitted; irfu-matlab irf_vht (flag 2) fits Ez = 0 against E_HT,z = 0 at
+    every sample, which pulls the slope and the correlation coefficient
+    towards those of a fit through (0, 0).
 
     References
     ----------
@@ -64,12 +85,18 @@ def vht(e, b, no_ez: bool = False):
     _check_units(e, "mV/m", "e")
     _check_units(b, "nT", "b")
 
+    # The common coordinate system of the inputs (checked)
+    frame = _check_frames({"e": e, "b": b})
+
     # Resample magnetic field to electric field sampling (usually higher)
     if not np.array_equal(e.time.data, b.time.data):
         b = resample(b, e)
 
-    # assume only Ex and Ey: put z component to 0 when using only Ex and Ey
+    # assume only Ex and Ey: put z component to 0 when using only Ex and Ey,
+    # in a despun frame (checked)
     if no_ez:
+        _check_frame_is(e, ["despun"], "e")
+        _check_frame_is(b, ["despun"], "b")
         n_comp = 2
     else:
         n_comp = 3
@@ -109,15 +136,21 @@ def vht(e, b, no_ez: bool = False):
     )
 
     # Calculate the goodness of the Hoffman Teller frame
-    e_ht = ts_vec_xyz(b.time.data, -1e-3 * np.cross(v_ht, b.data), {"UNITS": "mV/m"})
+    attrs = {"UNITS": "mV/m", **_frame_attrs(frame)}
+    e_ht = ts_vec_xyz(b.time.data, -1e-3 * np.cross(v_ht, b.data), attrs)
 
     e_ht_p = e_ht.data[valid]
     e_ht_p[:, n_comp:] = 0.0
 
     delta_e = e_v - e_ht_p
 
-    poly_fit = np.polyfit(e_ht_p.ravel(), e_v.ravel(), 1)
-    corr_coeff = np.corrcoef(e_ht_p.ravel(), e_v.ravel())
+    # Linear fit of the measured components of E against those of E_HT (Ex
+    # and Ey with no_ez), in the attributes of e_ht
+    poly_fit = np.polyfit(e_ht_p[:, :n_comp].ravel(), e_v[:, :n_comp].ravel(), 1)
+    corr_coeff = np.corrcoef(e_ht_p[:, :n_comp].ravel(), e_v[:, :n_comp].ravel())
+    e_ht.attrs["slope"] = float(poly_fit[0])
+    e_ht.attrs["offset"] = float(poly_fit[1])
+    e_ht.attrs["cc"] = float(corr_coeff[0, 1])
 
     logger.info(
         "slope = %(slope)6.4f, offs = %(offset)6.4f, cc = %(cc)6.4f",

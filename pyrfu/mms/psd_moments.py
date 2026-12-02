@@ -16,9 +16,9 @@ from pyrfu.mms._internal.vdf_bins import (
     _charge,
     _charge_sign,
     _check_time_attrs,
+    _energy_to_speed,
     _mass,
     _phi_edges,
-    _speed,
     _theta_edges,
 )
 from pyrfu.mms.vdf_convert import _relativistic_psd
@@ -505,7 +505,7 @@ def _channel_weights(vdf, sc_pot, selection, p_mass):
     # potential energy (as irfu-matlab mms.psd_moments)
     sc_pot = sc_pot[:, np.newaxis]
     v_upper, v_lower = [
-        _speed(np.clip(edge - sc_pot, 0.0, None), p_mass)
+        _energy_to_speed(np.clip(edge - sc_pot, 0.0, None), p_mass)
         for edge in [energy_upper, energy_lower]
     ]
 
@@ -514,7 +514,7 @@ def _channel_weights(vdf, sc_pot, selection, p_mass):
     eps = constants.elementary_charge * energy_correct / (p_mass * constants.c**2)
 
     with np.errstate(divide="ignore", invalid="ignore"):
-        velocity = np.where(used, _speed(energy_correct, p_mass), 0.0)
+        velocity = np.where(used, _energy_to_speed(energy_correct, p_mass), 0.0)
         kinetic = np.where(velocity > 0.0, 2 * eps * constants.c**2 / velocity**2, 1.0)
 
     d_v = np.where(used, v_upper - v_lower, 0.0)
@@ -555,8 +555,9 @@ def psd_moments(
         phase-space density or a differential energy or particle flux, see
         `vdf_convert`. The ``species`` attribute gives the mass (e.g. "ions",
         "electrons", "oxygen+", "helium++") and the optional ``charge``
-        attribute the charge of the ions (1 by default, e.g. 2 for the HPCA
-        He++ skymaps).
+        attribute the charge of the ions (by default that of the species, 2
+        for the alphas, e.g. the HPCA He++ skymaps, and O++, 1 for the other
+        ions).
     sc_pot : xarray.DataArray
         Time series of the spacecraft potential. The ions gain q V and the
         electrons lose e V (the energies at infinity, see Notes).

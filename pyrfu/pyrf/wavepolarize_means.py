@@ -9,6 +9,7 @@ import numpy as np
 from scipy import ndimage
 
 # Local imports
+from pyrfu._core.frames import _check_frames
 from pyrfu._core.time import _timedelta
 from pyrfu._core.units import _power, _ratio, _units
 
@@ -123,6 +124,17 @@ def wavepolarize_means(
         Spectrogram of the helicity (from 0 to 1, \|Im\| / \|Re\| of the
         eigenvectors, as irfu-matlab and IDL).
 
+    Raises
+    ------
+    ValueError
+        If the inputs are in different coordinate systems
+        (``COORDINATE_SYSTEM``).
+
+    See Also
+    --------
+    pyrfu.pyrf.ebsp : Polarization from wavelet spectra by the SVD method of
+        Santolík et al. (2003), with ``polarization=True``.
+
     Notes
     -----
     Port of irf_wavepolarize_means.m (H. Fu), with the following differences:
@@ -166,6 +178,9 @@ def wavepolarize_means(
     >>> polarization = pyrf.wavepolarize_means(b_wave, b_bgd, 1.0e-7, 256)
 
     """
+
+    # The wave and background fields in one coordinate system (checked)
+    _check_frames({"b_wave": b_wave, "b_bgd": b_bgd})
 
     step_length = nop_fft // 2
     n_half = nop_fft // 2

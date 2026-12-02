@@ -187,7 +187,7 @@ def average_vdf(
         raise ValueError("The number of distributions to be averaged must be an odd")
 
     if method not in ["mean", "sum"]:
-        raise NotImplementedError("method not implemented feel free to do it!!")
+        raise ValueError(f"method must be 'mean' or 'sum', not {method!r}")
 
     if counts is not None:
         if not isinstance(counts, Dataset):

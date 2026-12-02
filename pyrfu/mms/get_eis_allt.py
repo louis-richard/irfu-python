@@ -86,8 +86,8 @@ def get_eis_allt(
     tint,
     mms_id,
     verbose: bool = True,
-    data_path: str = "",
-    source: str = "default",
+    data_path: str | None = None,
+    source: str | None = None,
 ):
     r"""Read energy spectrum of the selected specie in the selected energy
     range for all telescopes.

@@ -6,6 +6,8 @@ import numpy as np
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames
+
 from .resample import resample
 from .ts_scalar import ts_scalar
 
@@ -42,7 +44,9 @@ def ang(inp1, inp2):
     Raises
     ------
     ValueError
-        If `inp1` or `inp2` is not a vector or vectors of 3 components.
+        If `inp1` or `inp2` is not a vector or vectors of 3 components, or if
+        they are time series in different coordinate systems
+        (``COORDINATE_SYSTEM``).
 
     Examples
     --------
@@ -68,6 +72,7 @@ def ang(inp1, inp2):
         inp1, inp2 = inp2, inp1
 
     if isinstance(inp1, DataArray) and isinstance(inp2, DataArray):
+        _check_frames({"inp1": inp1, "inp2": inp2})
         inp2 = resample(inp2, inp1)
 
     x_xyz = np.asarray(getattr(inp1, "data", inp1), dtype=np.float64)

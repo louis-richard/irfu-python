@@ -120,7 +120,7 @@ def magnetopause_normal(
             r0 = (11.4 + 0.140 * b_z_imf) * p_sw ** (-1.0 / 6.6)
 
     else:
-        raise NotImplementedError(f"Invalid model : {model}")
+        raise ValueError(f"Invalid model : {model}")
 
     # Spacecraft position
     r1_x, r1_y, r1_z = r_gsm

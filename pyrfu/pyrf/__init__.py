@@ -7,6 +7,9 @@ from .autocorr import autocorr
 from .average_vdf import average_vdf
 from .avg_4sc import avg_4sc
 from .brazil import brazil
+from .c_4_ddt import c_4_ddt
+from .c_4_drifts_fluid import c_4_drifts_fluid
+from .c_4_drifts_gc import c_4_drifts_gc
 from .c_4_grad import c_4_grad
 from .c_4_j import c_4_j
 from .c_4_k import c_4_k
@@ -32,6 +35,7 @@ from .datetime2iso8601 import datetime2iso8601
 from .datetime642iso8601 import datetime642iso8601
 from .datetime642ttns import datetime642ttns
 from .datetime642unix import datetime642unix
+from .dec_cgl import dec_cgl
 from .dec_par_perp import dec_par_perp
 from .dist_append import dist_append
 from .dot import dot
@@ -40,17 +44,20 @@ from .e_vxb import e_vxb
 from .eb_nrf import eb_nrf
 from .ebsp import ebsp
 from .edb import edb
+from .eig_ts import eig_ts
 from .end import end
 from .estimate import estimate
 from .extend_tint import extend_tint
 from .filt import filt
 from .find_closest import find_closest
+from .fk_power_spectrum_ampere import fk_power_spectrum_ampere
 from .get_omni_data import get_omni_data
 from .gradient import gradient
 from .gse2gsm import gse2gsm
 from .histogram import histogram
 from .histogram2d import histogram2d
 from .increments import increments
+from .instantaneous_frequency import instantaneous_frequency
 from .int_sph_dist import int_sph_dist
 from .integrate import integrate
 from .iplasma_calc import iplasma_calc
@@ -65,6 +72,7 @@ from .lowpass import lowpass
 from .magnetosphere import magnetosphere
 from .match_phibe_dir import match_phibe_dir
 from .match_phibe_v import match_phibe_v
+from .mdd import mdd
 from .mean import mean
 from .mean_bins import mean_bins
 from .mean_field import mean_field
@@ -116,6 +124,7 @@ from .ttns2datetime64 import ttns2datetime64
 from .unix2datetime64 import unix2datetime64
 from .vht import vht
 from .walen import walen
+from .wave_detection import wave_detection
 from .wave_fft import wave_fft
 from .wavelet import wavelet
 from .wavepolarize_means import wavepolarize_means
@@ -129,6 +138,9 @@ __all__ = [
     "average_vdf",
     "avg_4sc",
     "brazil",
+    "c_4_ddt",
+    "c_4_drifts_fluid",
+    "c_4_drifts_gc",
     "c_4_grad",
     "c_4_j",
     "c_4_k",
@@ -154,6 +166,7 @@ __all__ = [
     "datetime642iso8601",
     "datetime642ttns",
     "datetime642unix",
+    "dec_cgl",
     "dec_par_perp",
     "dist_append",
     "dot",
@@ -162,17 +175,20 @@ __all__ = [
     "eb_nrf",
     "ebsp",
     "edb",
+    "eig_ts",
     "end",
     "estimate",
     "extend_tint",
     "filt",
     "find_closest",
+    "fk_power_spectrum_ampere",
     "get_omni_data",
     "gradient",
     "gse2gsm",
     "histogram",
     "histogram2d",
     "increments",
+    "instantaneous_frequency",
     "int_sph_dist",
     "integrate",
     "iplasma_calc",
@@ -187,6 +203,7 @@ __all__ = [
     "magnetosphere",
     "match_phibe_dir",
     "match_phibe_v",
+    "mdd",
     "mean",
     "mean_bins",
     "mean_field",
@@ -239,6 +256,7 @@ __all__ = [
     "unix2datetime64",
     "vht",
     "walen",
+    "wave_detection",
     "wave_fft",
     "wavelet",
     "wavepolarize_means",

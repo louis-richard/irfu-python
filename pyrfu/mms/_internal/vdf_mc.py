@@ -3,7 +3,6 @@
 
 # 3rd party imports
 import numpy as np
-from scipy import constants
 
 # Monte-Carlo particles in the bins of a skymap, shared by vdf_macroparticles
 # and vdf_shift (irfu-matlab PDist.macroparticles and PDist.shift)
@@ -29,14 +28,3 @@ def _sample(rng, bins, i_t, i_e, i_p, i_q):
     return -speed[:, np.newaxis] * np.stack(
         [sin_theta * np.cos(phi), sin_theta * np.sin(phi), cos_theta], axis=1
     )
-
-
-def _speed_to_energy(speed, mass):
-    r"""Kinetic energy (eV) of particles of relativistic speed (m/s)."""
-
-    # gamma - 1 = beta^2 / (s (1 + s)), s = sqrt(1 - beta^2), without
-    # cancellation
-    beta2 = (np.asarray(speed) / constants.c) ** 2
-    root = np.sqrt(1.0 - beta2)
-    gamma_1 = beta2 / (root * (1.0 + root))
-    return gamma_1 * mass * constants.c**2 / constants.elementary_charge

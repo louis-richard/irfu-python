@@ -10,6 +10,7 @@ import numpy as np
 from matplotlib import colors
 
 # Local imports
+from pyrfu._core.species import _is_electron
 from pyrfu._core.time_attrs import _isel_time
 from pyrfu.mms._internal.vdf_bins import (
     _bins_d3v,
@@ -100,7 +101,7 @@ def _speed_units(pad):
     r"""Speed units of the axes (10^3 km/s for electrons, else km/s) and
     their value in m/s."""
 
-    if str(pad.attrs["species"]).lower() in ["electrons", "electron", "e"]:
+    if _is_electron(pad.attrs["species"]):
         return "10$^3$ km/s", 1e6
 
     return "km/s", 1e3

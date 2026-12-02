@@ -10,6 +10,8 @@ import xarray as xr
 from xarray import DataArray, Dataset
 
 # Local imports
+from pyrfu._core.frames import _check_frame_is
+
 from ..pyrf.calc_fs import calc_fs
 from ..pyrf.cotrans import cotrans
 from ..pyrf.resample import resample
@@ -126,7 +128,9 @@ def dsl2gse(
     TypeError
         If defatt is not a Dataset or a numpy.ndarray.
     ValueError
-        If axis is not "z" or "l".
+        If axis is not "z" or "l", or if inp is labelled with another
+        coordinate system than DSL (DMPA, DBCS) for direction 1, or GSE for
+        direction -1 (``COORDINATE_SYSTEM``).
 
     Examples
     --------
@@ -149,6 +153,12 @@ def dsl2gse(
     >>> b_gse = dsl2gse(b_xyz, defatt)
 
     """
+
+    # The input in the coordinate system of the transformation (checked)
+    if direction == 1:
+        _check_frame_is(inp, ["despun"], "inp")
+    else:
+        _check_frame_is(inp, ["gse"], "inp")
 
     if isinstance(defatt, xr.Dataset):
         sax_gse = cotrans(_spin_axis_gei(defatt, axis), "gei>gse")

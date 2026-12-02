@@ -56,7 +56,7 @@ def _construct_url(tint, var, lasp_url):
     return url
 
 
-def _make_path(file, var, lasp_url, data_path: str = ""):
+def _make_path(file, var, lasp_url, data_path: str | None = None):
     r"""Construct path of the data file using the standard convention."""
 
     if data_path:
@@ -98,7 +98,9 @@ def _wanted(file_name: str, var: dict) -> bool:
     return extension is None or file_name.endswith(f".{extension}")
 
 
-def download_data(var, tint, login: str = "", password: str = "", data_path: str = ""):
+def download_data(
+    var, tint, login: str = "", password: str = "", data_path: str | None = None
+):
     r"""Downloads files containing field `var_str` over the time interval
     `tint`. The files are saved to `data_path`.
 

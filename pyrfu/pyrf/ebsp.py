@@ -13,6 +13,7 @@ import xarray as xr
 from scipy import fft
 
 # Local imports
+from pyrfu._core.frames import _check_frames
 from pyrfu._core.time import _unix
 from pyrfu._core.units import _check_units, _power, _ratio, _units
 from pyrfu.pyrf.calc_fs import calc_fs
@@ -437,7 +438,8 @@ def ebsp(
     ValueError
         If freq_int has not two elements or is not "pc12" or "pc35", or if
         no_resample is set with E and delta_b at different sampling
-        frequencies.
+        frequencies, or if the fields and the position are in different
+        coordinate systems (``COORDINATE_SYSTEM``).
 
     Other Parameters
     ----------------
@@ -449,7 +451,7 @@ def ebsp(
     fac : bool
         Uses FAC coordinate system (defined by b0 and optionally xyz),
         otherwise no coordinate system transformation is performed. Default
-        True.
+        True (irfu-matlab irf_ebsp transforms only with its 'fac' flag).
     de_dot_b0 : bool
         Computes dEz from delta_b dot B = 0, uses full_b. Default False.
     full_b_db : bool
@@ -473,6 +475,28 @@ def ebsp(
 
     Notes
     -----
+    The polarization parameters follow the SVD method of Santolík et al.
+    (2003) [7]_ for the magnetic field. The spectral matrix S = 2 pi W W^H / f
+    of its wavelet coefficients W is averaged over ``nav`` wave periods, and
+    the real matrix [Re S; -Im S] (6 x 3) is decomposed into singular values
+    w1 >= w2 >= w3:
+
+    * k_tp: the wave normal, the singular vector of w3, with its sign chosen
+      so that k_z >= 0 (polar angle theta between 0 and 90 deg, azimuth phi),
+      in the frame of the spectra (field-aligned with ``fac``, z along B);
+      NaN where it is not defined, planarity below 0.5 or absolute
+      ellipticity below 0.2.
+    * planarity: 1 - sqrt(w3 / w1), 1 for a polarization in a plane.
+    * ellipticity: w2 / w1, the ratio of the axes of the polarization
+      ellipse, positive for a rotation from x to y about z (right-handed
+      about B with ``fac``, the sense of the electron gyration), negative in
+      the other sense.
+    * dop: degree of polarization, sqrt(3 / 2 tr(S^2) / tr(S)^2 - 1 / 2),
+      and dop2d its 2D form, sqrt(2 tr(S^2) / tr(S)^2 - 1), of S projected
+      onto the polarization plane (see ``matlab_dop2d``) (Samson 1973 [8]_).
+
+    The times within the edges of the wavelet transform are NaN.
+
     This software was developed as part of the MAARBLE (Monitoring, Analyzing
     and Assessing Radiation Belt Energization and Loss) collaborative
     research project which has received funding from the European
@@ -484,6 +508,10 @@ def ebsp(
     .. [7] 	Santolík, O., Parrot. M., and  Lefeuvre. F. (2003) Singular value
             decomposition methods for wave propagation analysis,Radio Sci.,
             38(1), 1010, doi : https://doi.org/10.1029/2000RS002523 .
+    .. [8] Samson, J. C. (1973), Descriptions of the polarization states of
+           vector processes: applications to ULF magnetic fields, Geophys. J.
+           R. Astron. Soc., 34, 403-419,
+           doi:10.1111/j.1365-246X.1973.tb02404.x.
 
     Examples
     --------
@@ -523,6 +551,11 @@ def ebsp(
             raise ValueError("freq_int list must contain two elements")
     elif freq_int.lower() not in ["pc12", "pc35"]:
         raise ValueError("string freq_int must be pc12 or pc35")
+
+    # The fields and the position in one coordinate system (checked)
+    _check_frames(
+        {"e_xyz": e_xyz, "delta_b": db_xyz, "full_b": b_xyz, "b0": b_bgd, "xyz": xyz}
+    )
 
     # Compute magnetic field fluctuations sampling frequency
     fs_b = calc_fs(db_xyz)

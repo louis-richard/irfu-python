@@ -5,6 +5,9 @@
 import numpy as np
 import xarray as xr
 
+# Local imports
+from pyrfu._core.deprecation import deprecated_kwarg
+
 # Coefficients for electron instabilities
 COEFFS_E: dict[float, dict[str, tuple]] = {
     0.01: {
@@ -56,9 +59,10 @@ def _thresh_i(beta_para: np.ndarray, a: float, b: float, beta0: float) -> np.nda
     return t_aniso
 
 
+@deprecated_kwarg("specie", "2.6.6", "3.0.0", new="species")
 def anisotropy_thresholds(
     beta_para: float | np.ndarray | xr.DataArray,
-    specie: str = "i",
+    species: str = "i",
     gamma: float = 0.01,
 ) -> dict[str, float | np.ndarray | xr.DataArray]:
     r"""Compute the thresholds for temperature anisotropy instabilities based on
@@ -68,8 +72,11 @@ def anisotropy_thresholds(
     ----------
     beta_para : float or array_like or xarray.DataArray
         Parallel beta. It is not modified.
-    specie : str, optional
+    species : str, optional
         Plasma species, "i" for ions or "e" for electrons. Default is "i".
+
+        .. deprecated:: 2.6.6
+            Its former name `specie` will be removed in pyrfu 3.0.0.
     gamma : float, optional
         Growth rate of the instability. Must match a key in the corresponding
         coefficient dictionary. Default is 0.01.
@@ -86,7 +93,7 @@ def anisotropy_thresholds(
     Raises
     ------
     ValueError
-        If specie is not "i" or "e", or if gamma is not supported.
+        If species is not "i" or "e", or if gamma is not supported.
 
     Notes
     -----
@@ -104,7 +111,7 @@ def anisotropy_thresholds(
 
     out: dict[str, float | np.ndarray | xr.DataArray]
 
-    if specie == "i":
+    if species == "i":
         if gamma not in COEFFS_I:
             gammas = list(COEFFS_I.keys())
             raise ValueError(
@@ -113,7 +120,7 @@ def anisotropy_thresholds(
         coeffs = COEFFS_I[gamma]
         out = {name: _thresh_i(beta, *params) for name, params in coeffs.items()}
 
-    elif specie == "e":
+    elif species == "e":
         if gamma not in COEFFS_E:
             gammas = list(COEFFS_E.keys())
             raise ValueError(
@@ -123,7 +130,7 @@ def anisotropy_thresholds(
         out = {name: _thresh_e(beta, *params) for name, params in coeffs.items()}
 
     else:
-        raise ValueError(f"Unknown specie '{specie}'. Expected 'i' or 'e'.")
+        raise ValueError(f"Unknown species '{species}'. Expected 'i' or 'e'.")
 
     # Same type as the input
     if isinstance(beta_para, xr.DataArray):

@@ -305,12 +305,20 @@ class PlTxTestCase(unittest.TestCase):
         _close_new_figures(self)
 
     @data(
-        ([generate_ts(64.0, 100, tensor_order=3) for _ in range(4)], "cluster"),
-        ([generate_ts(64.0, 100, tensor_order=0) for _ in range(4)], "bazinga"),
+        (
+            [generate_ts(64.0, 100, tensor_order=3) for _ in range(4)],
+            "cluster",
+            NotImplementedError,
+        ),
+        (
+            [generate_ts(64.0, 100, tensor_order=0) for _ in range(4)],
+            "bazinga",
+            ValueError,
+        ),
     )
     @unpack
-    def test_pl_tx_input(self, value, colors):
-        with self.assertRaises(NotImplementedError):
+    def test_pl_tx_input(self, value, colors, error):
+        with self.assertRaises(error):
             plot.pl_tx(plt.subplots(1)[1], value, colors=colors)
 
     @data(
@@ -693,7 +701,7 @@ class PlotPadPolarTestCase(unittest.TestCase):
         )
 
     @staticmethod
-    def _speed(energy, mass=constants.proton_mass):
+    def _energy_to_speed(energy, mass=constants.proton_mass):
         # Relativistic speed (km/s) of energy (eV)
         eps = constants.elementary_charge * np.asarray(energy, dtype=np.float64)
         eps = eps / (mass * constants.c**2)
@@ -716,7 +724,7 @@ class PlotPadPolarTestCase(unittest.TestCase):
         self.assertEqual(cax.get_ylabel(), "PSD [s$^3$ m$^{-6}$]")
         self.assertEqual(ax.get_xlabel(), "$v_\\parallel$ [km/s]")
         self.assertEqual(ax.get_ylabel(), "$v_\\perp$ [km/s]")
-        r_max = self._speed(1e4)
+        r_max = self._energy_to_speed(1e4)
         np.testing.assert_allclose(ax.get_xlim(), [-r_max, r_max])
         np.testing.assert_allclose(ax.get_ylim(), [0.0, r_max])
 
@@ -730,7 +738,7 @@ class PlotPadPolarTestCase(unittest.TestCase):
         plot.plot_pad_polar(ax, self.pad)
         radius, angle, values = self._mesh(ax)
         # Radii: the speeds of the energy edges (ions, km/s)
-        np.testing.assert_allclose(radius, self._speed(self.energy_edges))
+        np.testing.assert_allclose(radius, self._energy_to_speed(self.energy_edges))
         # Pitch angles from 0 to 180 degrees as arcs of at most 2 degrees
         np.testing.assert_allclose(angle[[0, -1]], [0.0, 180.0], atol=1e-12)
         self.assertLessEqual(np.max(np.diff(angle)), 2.0 + 1e-9)
@@ -749,7 +757,7 @@ class PlotPadPolarTestCase(unittest.TestCase):
         # The energy widths of the selected time, not the midpoints of the
         # channels (the widths of all the times were left whole)
         radius = self._mesh(ax)[0]
-        np.testing.assert_allclose(radius, self._speed(self.energy_edges))
+        np.testing.assert_allclose(radius, self._energy_to_speed(self.energy_edges))
 
         tint = ["2017-07-11T22:34:01.500", "2017-07-11T22:34:03.000"]
         plot.plot_pad_polar(ax, self.pad, tint)
@@ -767,7 +775,9 @@ class PlotPadPolarTestCase(unittest.TestCase):
         # Ions gain q V
         plot.plot_pad_polar(ax, self.pad, sc_pot=5.0)
         radius = self._mesh(ax)[0]
-        np.testing.assert_allclose(radius, self._speed(self.energy_edges + 5.0))
+        np.testing.assert_allclose(
+            radius, self._energy_to_speed(self.energy_edges + 5.0)
+        )
 
         # Electrons lose e V: the channels below the potential are not drawn
         pad = self.pad.assign_attrs(species="electrons")
@@ -776,7 +786,10 @@ class PlotPadPolarTestCase(unittest.TestCase):
         )
         plot.plot_pad_polar(ax, pad, sc_pot=sc_pot)
         radius, _, values = self._mesh(ax, 1)
-        speed = self._speed(self.energy_edges - 30.0, constants.electron_mass) / 1e3
+        speed = (
+            self._energy_to_speed(self.energy_edges - 30.0, constants.electron_mass)
+            / 1e3
+        )
         np.testing.assert_allclose(radius, np.hstack([0.0, speed[2:]]))
         np.testing.assert_allclose(values[:, 0], 2.5 * np.arange(2.0, 9.0))
         self.assertEqual(ax.get_xlabel(), "$v_\\parallel$ [10$^3$ km/s]")
@@ -837,14 +850,14 @@ class PlotPadPolarTestCase(unittest.TestCase):
     def test_plot_pad_polar_monte_carlo(self):
         ax, par, perp, values, density = self._monte_carlo(self.pad, n_grid=40)
         # Grid of 40 x 20 cells up to the largest speed
-        v_max = self._speed(1e4) * 1e3
+        v_max = self._energy_to_speed(1e4) * 1e3
         np.testing.assert_allclose(par[[0, -1]], [-v_max, v_max])
         np.testing.assert_allclose(perp[[0, -1]], [0.0, v_max])
         self.assertEqual(values.shape, (40, 20))
         np.testing.assert_allclose(ax.get_ylim(), [0.0, v_max / 1e3])
 
         # The density (time average 2.5 (E + 1) (alpha + 1)) is conserved
-        speed = self._speed(self.energy_edges) * 1e3
+        speed = self._energy_to_speed(self.energy_edges) * 1e3
         cos_alpha = np.cos(np.deg2rad(np.arange(0.0, 181.0, 30.0)))
         d3v = np.outer(2 * np.pi * np.diff(speed**3) / 3, -np.diff(cos_alpha))
         f_avg = 2.5 * np.outer(np.arange(1.0, 9.0), np.arange(1.0, 7.0))
@@ -1450,7 +1463,7 @@ class PlotProjectionTestCase(unittest.TestCase):
         self.assertIsNone(caxis)
         self.assertEqual(len(f.axes), 1)
 
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             plot.plot_projection(ax, self.v_x, self.v_y, self.f_mat, colorbar="left")
 
     def test_plot_projection_cmap(self):
@@ -1728,7 +1741,7 @@ class PlotSpectrTestCase(unittest.TestCase):
         self.assertIs(plot.plot_spectr(ax, self.inp, colorbar="none"), ax)
         self.assertEqual(len(f.axes), 1)
 
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             plot.plot_spectr(ax, self.inp, colorbar="left")
 
     def test_plot_spectr_pad_zero(self):

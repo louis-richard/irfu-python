@@ -5,6 +5,7 @@
 import numpy as np
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.units import _check_units
 
 from .calc_fs import calc_fs
@@ -37,7 +38,8 @@ def poynting_flux(e_xyz, b_xyz, b_hat=None):
     Returns
     -------
     s : xarray.DataArray
-        Time series of the Poynting flux in mW/m^2.
+        Time series of the Poynting flux in mW/m^2, in the coordinate system
+        of the inputs.
     s_z : xarray.DataArray
         Time series of the projection of the Poynting flux along `b_hat` in
         mW/m^2 (only if `b_hat` is given).
@@ -45,6 +47,11 @@ def poynting_flux(e_xyz, b_xyz, b_hat=None):
         Time series of the time integral of the Poynting flux, in mW s/m^2: of
         each component, or of the projection along `b_hat` if it is given. NaNs
         count as zero in the integral.
+
+    Raises
+    ------
+    ValueError
+        If the inputs are in different coordinate systems (``COORDINATE_SYSTEM``).
 
     Notes
     -----
@@ -62,6 +69,9 @@ def poynting_flux(e_xyz, b_xyz, b_hat=None):
     # The factors assume E in mV/m and B in nT
     _check_units(e_xyz, "mV/m", "e_xyz")
     _check_units(b_xyz, "nT", "b_xyz")
+
+    # The common coordinate system of the inputs (checked)
+    frame = _check_frames({"e_xyz": e_xyz, "b_xyz": b_xyz, "b_hat": b_hat})
 
     # interval where both E & B exist
     tint = [
@@ -85,7 +95,7 @@ def poynting_flux(e_xyz, b_xyz, b_hat=None):
 
     # Calculate Poynting flux
     s_xyz = cross(e_xyz, b_xyz) / (4 * np.pi / 1e7) * 1e-9
-    s_xyz.attrs["UNITS"] = "mW/m^2"
+    s_xyz.attrs = {"UNITS": "mW/m^2", **_frame_attrs(frame)}
 
     # Time integral of the Poynting flux (of each component, or along b_hat),
     # NaNs counted as zero in a copy (the returned fluxes keep them)
@@ -100,6 +110,6 @@ def poynting_flux(e_xyz, b_xyz, b_hat=None):
         return s_xyz, s_z, int_s_z
 
     int_s = s_xyz.fillna(0.0).cumsum(dim="time") / f_spl
-    int_s.attrs["UNITS"] = "mW s/m^2"
+    int_s.attrs = {"UNITS": "mW s/m^2", **_frame_attrs(frame)}
 
     return s_xyz, int_s

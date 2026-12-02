@@ -6,6 +6,7 @@ import numpy as np
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames
 from pyrfu._core.units import _attrs, _product, _units
 from pyrfu.pyrf.resample import resample
 from pyrfu.pyrf.ts_scalar import ts_scalar
@@ -31,7 +32,8 @@ def dot(inp1: DataArray, inp2: DataArray) -> DataArray:
     TypeError
         If inp1 or inp2 is not a xarray.DataArray.
     ValueError
-        If inp1 and inp2 are not vectors with the same number of components.
+        If inp1 and inp2 are not vectors with the same number of components,
+        or if they are in different coordinate systems (``COORDINATE_SYSTEM``).
 
     Examples
     --------
@@ -68,6 +70,9 @@ def dot(inp1: DataArray, inp2: DataArray) -> DataArray:
 
     if inp1.ndim != 2 or inp2.ndim != 2 or inp1.shape[1] != inp2.shape[1]:
         raise ValueError("inp1 and inp2 must be vectors of the same size")
+
+    # The inputs in one coordinate system (checked)
+    _check_frames({"inp1": inp1, "inp2": inp2})
 
     # Resample to first input sampling
     inp2 = resample(inp2, inp1)

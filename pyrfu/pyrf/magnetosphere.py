@@ -80,12 +80,10 @@ def magnetosphere(
 
     Raises
     ------
-    NotImplementedError
-        If the model is not implemented.
     ValueError
-        If tint is given with d_p, b_z or m_a, if d_p is not positive or b_z
-        not finite (e.g., no OMNI data in tint), or if m_a is not larger than
-        1 for the bow shock.
+        If the model is not 'mp_shue1998' or 'bs', if tint is given with d_p,
+        b_z or m_a, if d_p is not positive or b_z not finite (e.g., no OMNI
+        data in tint), or if m_a is not larger than 1 for the bow shock.
 
     Notes
     -----
@@ -162,6 +160,6 @@ def magnetosphere(
         )
 
     else:
-        raise NotImplementedError("This model is not implemented yet!!")
+        raise ValueError(f"model must be 'mp_shue1998' or 'bs', not {model!r}")
 
     return x_s, y_s

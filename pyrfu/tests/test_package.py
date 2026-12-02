@@ -17,10 +17,26 @@ import unittest
 import warnings
 from unittest import mock
 
+# 3rd party imports
+import numpy as np
+from scipy import constants
+
 # Local imports
 import pyrfu
 from pyrfu._core import deprecation as _deprecation
 from pyrfu._core import user_config as _user_config
+from pyrfu._core.frames import (
+    _check_frame_is,
+    _check_frames,
+    _frame_attrs,
+    _frame_code,
+)
+from pyrfu._core.species import (
+    _MASS_RATIOS,
+    _is_electron,
+    _species_charge,
+    _species_mass,
+)
 
 
 class PackageLoggerTestCase(unittest.TestCase):
@@ -144,6 +160,18 @@ class DeprecationTestCase(unittest.TestCase):
                 load(1, **{name: 2})
             self.assertEqual(ctx.filename, __file__)
 
+        # A renamed argument below another deprecated one
+        @_deprecation.deprecated_kwarg("download", "2.5.0", "3.0.0")
+        @_deprecation.deprecated_kwarg("path", "2.6.6", "3.0.0", new="data_path")
+        def load_renamed(tint, data_path=None, download=None):
+            return tint, data_path, download
+
+        with self.assertWarnsRegex(FutureWarning, "'path' of load_renamed"):
+            self.assertEqual(load_renamed(1, path=2), (1, 2, None))
+
+        with self.assertWarnsRegex(FutureWarning, "'download' of load_renamed"):
+            self.assertEqual(load_renamed(1, 2, 3), (1, 2, 3))
+
     def test_deprecated_kwarg_names(self):
         """Arguments that are not parameters of the function."""
 
@@ -175,6 +203,81 @@ class DeprecationTestCase(unittest.TestCase):
         self.assertEqual(vdf_reduce.__name__, "vdf_reduce")
         self.assertEqual(vdf_reduce.__doc__, "Reduce.")
         self.assertEqual(reduce.__name__, "reduce")
+
+
+class FramesTestCase(unittest.TestCase):
+    """Tests of the coordinate-system checks of pyrfu._core.frames."""
+
+    @staticmethod
+    def _vector(frame):
+        attrs = {}
+        if frame is not None:
+            attrs["COORDINATE_SYSTEM"] = frame
+        time = np.array(["2019-01-01T00:00:00"], dtype="datetime64[ns]")
+        return pyrfu.pyrf.ts_vec_xyz(time, np.zeros((1, 3)), attrs)
+
+    def test_frame_code(self):
+        """The label before ">", lower case; the despun frames as one."""
+        self.assertEqual(_frame_code("GSE>Geocentric Solar Ecliptic"), "gse")
+        self.assertEqual(_frame_code(" gsm "), "gsm")
+        for frame in ["DSL", "DMPA>Despun Major Principal Axis", "dbcs"]:
+            self.assertEqual(_frame_code(frame), "despun")
+
+    def test_check_frames(self):
+        """The first label of the inputs in one frame, None without labels;
+        the inputs without a label (or attributes) not checked; ValueError
+        naming the two inputs in different frames, items of lists by index."""
+        r_mms = [self._vector("GSE>Geocentric Solar Ecliptic")] * 4
+        b_mms = [self._vector(None), self._vector("gse"), np.zeros(3)]
+
+        frame = _check_frames({"b_mms": b_mms, "r_mms": r_mms})
+        self.assertEqual(frame, "gse")
+        self.assertIsNone(_check_frames({"a": self._vector(None), "b": np.zeros(3)}))
+        self.assertEqual(
+            _check_frames({"e": self._vector("DSL"), "b": self._vector("DMPA")}), "DSL"
+        )
+
+        b_mms[1] = self._vector("GSM")
+        with self.assertRaisesRegex(
+            ValueError,
+            r"b_mms\[1\] \(GSM\) and r_mms\[0\] \(GSE>Geocentric Solar "
+            r"Ecliptic\) must be in the same coordinate system",
+        ):
+            _check_frames({"b_mms": b_mms, "r_mms": r_mms})
+
+    def test_check_frame_is(self):
+        """An input in one of the expected coordinate systems (or without
+        one) accepted, another refused."""
+        _check_frame_is(self._vector("DMPA"), ["despun"], "inp")
+        _check_frame_is(self._vector(None), ["despun"], "inp")
+        _check_frame_is(np.zeros(3), ["gse"], "inp")
+
+        with self.assertRaisesRegex(ValueError, "inp must be in gse or gsm"):
+            _check_frame_is(self._vector("DSL"), ["gse", "gsm"], "inp")
+
+    def test_frame_attrs(self):
+        """The attributes of an output in a coordinate system, none for None."""
+        self.assertDictEqual(_frame_attrs("GSE"), {"COORDINATE_SYSTEM": "GSE"})
+        self.assertDictEqual(_frame_attrs(None), {})
+
+
+class SpeciesTestCase(unittest.TestCase):
+    """Tests of the species table of pyrfu._core.species."""
+
+    def test_species_masses_charges(self):
+        """Masses in kg and charges in elementary charges, by name."""
+        self.assertEqual(_species_mass("Electrons"), constants.m_e)
+        self.assertEqual(_species_mass("ions"), constants.m_p)
+        self.assertAlmostEqual(_MASS_RATIOS["alphas"], 3.9726, places=4)
+        self.assertAlmostEqual(_MASS_RATIOS["oxygen+"], 15.879, places=3)
+        self.assertEqual(_species_charge("helium++"), 2.0)
+        self.assertEqual(_species_charge("oxygen+"), 1.0)
+        self.assertEqual(_species_charge("e"), -1.0)
+        self.assertTrue(_is_electron("electron"))
+        self.assertFalse(_is_electron("ions"))
+
+        with self.assertRaisesRegex(ValueError, "Invalid species"):
+            _species_mass("bazinga")
 
 
 class UserConfigTestCase(unittest.TestCase):
@@ -361,6 +464,32 @@ class LiteralFlagsTestCase(unittest.TestCase):
 
         # The flags annotated in 2.5.14 (38 parameters)
         self.assertGreaterEqual(n_literals, 38)
+
+
+class DataSourceDefaultsTestCase(unittest.TestCase):
+    """The data_path and source arguments of the public routines."""
+
+    def test_default_none(self):
+        """None, the path and resource of the configuration (as "" and
+        "default", still accepted), in all the routines alike."""
+        n_params = 0
+
+        for sub in pyrfu.__all__:
+            module = getattr(pyrfu, sub)
+
+            for name in getattr(module, "__all__", []):
+                func = getattr(module, name)
+
+                if not inspect.isfunction(func):
+                    continue
+
+                for param in inspect.signature(func).parameters.values():
+                    if param.name in ["data_path", "source"]:
+                        n_params += 1
+                        with self.subTest(func=f"{sub}.{name}", param=param.name):
+                            self.assertIsNone(param.default)
+
+        self.assertGreaterEqual(n_params, 30)
 
 
 class SubPackageNamesTestCase(unittest.TestCase):

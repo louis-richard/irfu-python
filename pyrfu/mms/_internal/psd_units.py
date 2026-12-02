@@ -6,38 +6,11 @@ import numpy as np
 from scipy import constants
 from xarray import DataArray, Dataset
 
+# Local imports
+from pyrfu._core.species import _MASS_RATIOS
+
 # Shared by the PSD, DEF and DPF unit conversions (def2psd, dpf2psd, psd2def,
 # psd2dpf)
-
-# Masses of the 4He and 16O atoms (u, AME2020)
-_HE_ATOM = 4.00260325413 * constants.atomic_mass
-_O_ATOM = 15.99491461957 * constants.atomic_mass
-
-
-def _ion_mass(atom, charge):
-    r"""Mass (proton masses) of the ion of charge `charge` of an atom of mass
-    `atom` (kg)."""
-
-    return (atom - charge * constants.electron_mass) / constants.proton_mass
-
-
-# Masses in proton masses; the alphas (helium) are He2+ ions, 3.9726. Oxygen
-# (EIS) is O+ (that of O2+ is 0.003 % lower), and the HPCA species are named
-# as get_hpca_dist. "i" and "e" are the species of the FEEPS data
-# (get_feeps_alleyes, feeps_omni).
-_MASS_RATIOS = {
-    **dict.fromkeys(["ions", "ion", "i", "protons", "proton", "hydrogen+"], 1.0),
-    **dict.fromkeys(
-        ["alphas", "alpha", "helium", "helium++"],
-        constants.physical_constants["alpha particle mass"][0] / constants.proton_mass,
-    ),
-    "helium+": _ion_mass(_HE_ATOM, 1),
-    **dict.fromkeys(["oxygen", "oxygen+"], _ion_mass(_O_ATOM, 1)),
-    "oxygen++": _ion_mass(_O_ATOM, 2),
-    **dict.fromkeys(
-        ["electrons", "electron", "e"], constants.electron_mass / constants.proton_mass
-    ),
-}
 
 # m_p^2 / (2 e^2) in the units of the conversions, 0.54494: the masses are in
 # proton masses, as the FPI products (0.53707 with the atomic mass unit, as

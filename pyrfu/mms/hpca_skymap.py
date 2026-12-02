@@ -37,8 +37,8 @@ def hpca_skymap(
     azimuth,
     elevation=None,
     to_psd: bool = True,
-    source: str = "default",
-    data_path: str = "",
+    source: str | None = None,
+    data_path: str | None = None,
 ):
     r"""Skymap distribution of an HPCA ion species, one per half-spin, as the
     FPI distributions (look directions in DBCS).

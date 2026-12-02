@@ -7,7 +7,7 @@ from xarray import DataArray, Dataset
 
 # Local imports
 from pyrfu.mms._internal.psd_units import _is_relativistic, _relativistic_factor
-from pyrfu.mms._internal.vdf_bins import _charge, _mass, _speed
+from pyrfu.mms._internal.vdf_bins import _charge, _energy_to_speed, _mass
 from pyrfu.pyrf.resample import resample
 from pyrfu.pyrf.ts_scalar import ts_scalar
 
@@ -97,8 +97,9 @@ def calculate_epsilon(
         density, and epsilon can exceed 1.
     sc_pot : DataArray
         Time series of the spacecraft potential in V. The ions gain q V, with
-        q the ``charge`` attribute (1 by default), and the electrons lose
-        e V, as `psd_moments`.
+        q the ``charge`` attribute (by default that of the species, 2 for the
+        alphas and O++, 1 for the other ions), and the electrons lose e V, as
+        `psd_moments`.
     en_channels : list, Optional
         Energy channels to integrate over, as 0-based indices [start, stop)
         (stop excluded), e.g., [3, 32] for all but the three lowest of 32
@@ -218,7 +219,7 @@ def calculate_epsilon(
         # zero below it (as MATLAB's real(sqrt(...)); numpy's sqrt would give
         # NaN and drop the whole channel from the integral)
         energy_corr = np.clip(energy_ - v_sc[:, None], 0.0, None)
-        return _speed(energy_corr, m_s)
+        return _energy_to_speed(energy_corr, m_s)
 
     velocity = _speed_corrected(energy)
     delta_v = _speed_corrected(energy_upper) - _speed_corrected(energy_lower)

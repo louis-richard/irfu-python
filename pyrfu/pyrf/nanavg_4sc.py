@@ -12,6 +12,7 @@ import xarray as xr
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
 from pyrfu._core.time import _ns
 from pyrfu._core.units import _check_same_units
 
@@ -79,7 +80,8 @@ def nanavg_4sc(b_list: Sequence[DataArray]) -> DataArray:
     TypeError
         If b_list is not a list or a tuple of DataArray or Dataset.
     ValueError
-        If the spacecraft have different UNITS.
+        If the spacecraft have different UNITS, or if they are in different
+        coordinate systems (``COORDINATE_SYSTEM``).
 
     Notes
     -----
@@ -109,6 +111,7 @@ def nanavg_4sc(b_list: Sequence[DataArray]) -> DataArray:
             b_list_r.append(_without_gaps(b, b_r))
 
     _check_same_units(b_list, "spacecraft")
+    frame = _check_frames({"b_list": b_list})
 
     # Values to average: the data of a DataArray, or the "data" variable of a
     # Dataset (e.g. a skymap, whose other variables are taken from the first)
@@ -125,8 +128,9 @@ def nanavg_4sc(b_list: Sequence[DataArray]) -> DataArray:
         b_nan_denom += _valid_count(value)
         b_avg_data += np.nan_to_num(value, nan=0.0)
 
-    # Copy so that the caller's first time series keeps its attributes
-    attrs = dict(b_list[0].attrs)
+    # Copy so that the caller's first time series keeps its attributes, in
+    # the common coordinate system
+    attrs = {**b_list[0].attrs, **_frame_attrs(frame)}
 
     for key in ["probe", "mms", "MMS", "mmsId"]:
         if key in attrs:

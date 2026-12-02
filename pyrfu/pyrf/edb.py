@@ -9,6 +9,8 @@ import numpy as np
 import xarray as xr
 
 # Local imports
+from pyrfu._core.frames import _check_frame_is, _check_frames, _frame_attrs
+
 from .resample import resample
 from .ts_scalar import ts_scalar
 from .ts_vec_xyz import ts_vec_xyz
@@ -61,7 +63,8 @@ def edb(e_xyz, b_bgd, angle_lim: float = 20.0, flag_method: str = "E.B=0"):
     Returns
     -------
     ed : xarray.DataArray
-        Time series of the electric field with the computed Ez.
+        Time series of the electric field with the computed Ez, in the
+        coordinate system of the inputs.
     d : xarray.DataArray
         Time series of the elevation of B above the spin plane, in degrees.
 
@@ -71,7 +74,10 @@ def edb(e_xyz, b_bgd, angle_lim: float = 20.0, flag_method: str = "E.B=0"):
         If e_xyz or b_bgd is not a xarray.DataArray, or angle_lim not a real
         number.
     ValueError
-        If flag_method is not "E.B=0", "e_par" or "e_perp+nan".
+        If flag_method is not "E.B=0", "e_par" or "e_perp+nan", if e_xyz and
+        b_bgd are in different coordinate systems, or if they are labelled
+        with another coordinate system than DSL, DMPA or DBCS (z along the
+        spin axis, ``COORDINATE_SYSTEM``).
 
     Examples
     --------
@@ -85,10 +91,11 @@ def edb(e_xyz, b_bgd, angle_lim: float = 20.0, flag_method: str = "E.B=0"):
 
     >>> mms_id = 1
 
-    Load magnetic field, electric field and spacecraft position
+    Load the magnetic and electric fields in the despun frames (the spin axis
+    along z)
 
-    >>> b_xyz = mms.get_data("B_gse_fgm_srvy_l2", tint, mms_id)
-    >>> e_xyz = mms.get_data("E_gse_edp_fast_l2", tint, mms_id)
+    >>> b_xyz = mms.get_data("b_dmpa_fgm_srvy_l2", tint, mms_id)
+    >>> e_xyz = mms.get_data("e_dsl_edp_fast_l2", tint, mms_id)
 
     Compute Ez
 
@@ -105,6 +112,13 @@ def edb(e_xyz, b_bgd, angle_lim: float = 20.0, flag_method: str = "E.B=0"):
         raise TypeError("angle_lim must be a real number")
 
     flag_method, default_value = _check_method(flag_method)
+
+    # The common coordinate system of the inputs (checked)
+    frame = _check_frames({"e_xyz": e_xyz, "b_bgd": b_bgd})
+
+    # The spin-plane components: a despun frame, z along the spin axis
+    _check_frame_is(e_xyz, ["despun"], "e_xyz")
+    _check_frame_is(b_bgd, ["despun"], "b_bgd")
 
     # Make sure that background magnetic field sampling matches the
     # electric field sampling
@@ -138,7 +152,7 @@ def edb(e_xyz, b_bgd, angle_lim: float = 20.0, flag_method: str = "E.B=0"):
     e_data = ts_vec_xyz(
         e_xyz.time.data,
         e_data,
-        dict(e_xyz.attrs),
+        {**e_xyz.attrs, **_frame_attrs(frame)},
     )
 
     return e_data, b_angle

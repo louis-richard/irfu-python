@@ -45,8 +45,9 @@ def _species(cdf_name):
     elif "_des_" in cdf_name:
         species = "electrons"
     else:
-        raise AttributeError(
-            "Couldn't get the particle species from file name!!",
+        raise ValueError(
+            f"get_dist reads the FPI distributions: {cdf_name!r} is not a DIS or "
+            "DES variable (no '_dis_' or '_des_')"
         )
 
     return species
@@ -168,7 +169,8 @@ def get_dist(file_path, cdf_name, tint: list | None = None):
     file_path : str
         Path of the cdf file.
     cdf_name : str
-        Name of the target variable in the cdf file.
+        Name of the target variable in the cdf file, an FPI DIS or DES
+        distribution (``mms#_dis_...`` or ``mms#_des_...``).
     tint : array_like or xarray.DataArray, Optional
         Time interval: the start and stop times as ISO 8601 str, datetime64
         or datetime.datetime, or a time series (its first and last times), as
@@ -198,8 +200,9 @@ def get_dist(file_path, cdf_name, tint: list | None = None):
     Raises
     ------
     ValueError
-        If a burst file without the stepping table parity (the DES
-        ``distaux`` files) has more than two energy tables.
+        If `cdf_name` is not an FPI DIS or DES variable, or if a burst file
+        without the stepping table parity (the DES ``distaux`` files) has more
+        than two energy tables.
 
     Notes
     -----

@@ -104,7 +104,7 @@ def _half_spins(inp, azimuth):
     return i_start, complete
 
 
-def _hpca_elevations(vdf, source: str = "default", data_path: str = ""):
+def _hpca_elevations(vdf, source: str | None = None, data_path: str | None = None):
     r"""Polar angles (colatitudes) of the 16 HPCA anodes, read from
     mms?_hpca_centroid_elevation_angle in the file of `vdf`."""
 

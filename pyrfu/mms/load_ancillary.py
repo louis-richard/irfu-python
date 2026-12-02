@@ -158,8 +158,8 @@ def load_ancillary(
     tint,
     mms_id,
     verbose: bool = True,
-    data_path: str = "",
-    source: str = "default",
+    data_path: str | None = None,
+    source: str | None = None,
 ):
     r"""Loads ancillary data.
 

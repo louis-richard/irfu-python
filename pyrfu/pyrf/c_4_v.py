@@ -9,6 +9,7 @@ import numpy as np
 from scipy import constants, interpolate
 
 # Local imports
+from pyrfu._core.frames import _check_frames
 from pyrfu._core.time import _seconds, _unix
 
 
@@ -116,7 +117,8 @@ def c_4_v(r_xyz, time, frame: Literal["spacecraft", "positions"] = "spacecraft")
         number smaller than the speed of light in km/s (not an epoch in
         seconds, e.g., times relative to MMS1), or if, from a velocity with
         frame="positions", the spacecraft move along the normal as fast as
-        the discontinuity (no crossing times).
+        the discontinuity (no crossing times), or if the positions are in
+        different coordinate systems (``COORDINATE_SYSTEM``).
 
     Notes
     -----
@@ -142,6 +144,9 @@ def c_4_v(r_xyz, time, frame: Literal["spacecraft", "positions"] = "spacecraft")
 
     if frame not in ("spacecraft", "positions"):
         raise ValueError(f'frame must be "spacecraft" or "positions", not {frame!r}')
+
+    # The positions in one coordinate system (checked)
+    _check_frames({"r_xyz": r_xyz})
 
     time = list(time)
 

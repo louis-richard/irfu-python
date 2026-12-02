@@ -714,12 +714,12 @@ class LoginLaspCredentialsTestCase(unittest.TestCase):
         self.assertTupleEqual(session.auth, ("u", "secret"))
         self.assertIn("/sitl/", lasp_url)
 
-        with self.assertRaises(EnvironmentError):
+        with self.assertRaises(OSError):
             self._login("sitl", None)
 
     def test_login_lasp_invalid_rights(self):
         # Rights of a configuration written by hand (db_init checks them)
-        with self.assertRaises(EnvironmentError):
+        with self.assertRaisesRegex(ValueError, "'team'"):
             self._login("team", None)
 
 
@@ -1275,7 +1275,7 @@ class DbInitTestCase(unittest.TestCase):
         self.addCleanup(self.tmp_dir.cleanup)
 
     def test_db_init_input(self):
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             mms.db_init(default="bazinga!", local=os.getcwd(), sdc="public")
 
         with self.assertRaises(FileNotFoundError):
@@ -1735,6 +1735,54 @@ class Dsl2GsmTestCase(unittest.TestCase):
         self.assertIsInstance(result, xr.DataArray)
 
 
+class DslFramesTestCase(unittest.TestCase):
+    # dsl2gse, dsl2gsm and rotate_tensor transform from the despun frame (to
+    # it for direction -1): an input labelled with another coordinate system
+    # refused (it would be rotated twice); remove_imoms_background with V and
+    # P in different ones refused
+    @staticmethod
+    def _vec(frame):
+        time = generate_timeline(1.0, 5)
+        return pyrf.ts_vec_xyz(
+            time, np.tile([1.0, 2.0, 3.0], (5, 1)), {"COORDINATE_SYSTEM": frame}
+        )
+
+    def test_dsl_frames(self):
+        spin_axis = np.array([0.0, 0.1, 1.0])
+
+        for func, target in [(mms.dsl2gse, "GSE"), (mms.dsl2gsm, "GSM")]:
+            with self.subTest(target=target):
+                out = func(self._vec("DMPA>Despun Major Principal Axis"), spin_axis)
+                self.assertEqual(out.attrs["COORDINATE_SYSTEM"], target)
+                back = func(out, spin_axis, -1)
+                self.assertEqual(back.attrs["COORDINATE_SYSTEM"], "DSL")
+
+                with self.assertRaisesRegex(ValueError, "despun coordinates"):
+                    func(self._vec(target), spin_axis)
+
+                with self.assertRaisesRegex(ValueError, "coordinates, not DSL"):
+                    func(self._vec("DSL"), spin_axis, -1)
+
+    def test_rotate_tensor_frames(self):
+        time = generate_timeline(1.0, 5)
+        p_gse = pyrf.ts_tensor_xyz(
+            time, np.tile(np.eye(3), (5, 1, 1)), {"COORDINATE_SYSTEM": "GSE"}
+        )
+
+        with self.assertRaisesRegex(ValueError, "despun coordinates, not GSE"):
+            mms.rotate_tensor(p_gse, "gse", np.zeros(3))
+
+        with self.assertRaisesRegex(ValueError, "same coordinate system"):
+            mms.rotate_tensor(p_gse, "fac", self._vec("GSM"))
+
+        v_gse = self._vec("GSE")
+        n_i = pyrf.ts_scalar(time, np.ones(5))
+        p_gsm = p_gse.assign_attrs(COORDINATE_SYSTEM="GSM")
+
+        with self.assertRaisesRegex(ValueError, "same coordinate system"):
+            mms.remove_imoms_background(n_i, v_gse, p_gsm, 0.1 * n_i, 0.01 * n_i)
+
+
 class DslSpinAxisTestCase(unittest.TestCase):
     # The spin axis from the body z axis (default, as irfu-matlab) or from
     # the angular momentum L of DEFATT (the z axis of DMPA)
@@ -1898,7 +1946,7 @@ class EisCombineProtonPadTestCase(unittest.TestCase):
         # Spin average of all the complete spins
         despun = mms.eis_combine_proton_pad(phx, ext, [0, 0, 1], despin=True)
         np.testing.assert_array_equal(despun.time.data, phx.time.data[[0, 4, 8]])
-        xr.testing.assert_identical(despun, mms.eis_pad_spinavg(result, ext.spin))
+        xr.testing.assert_identical(despun, mms.eis_pad_spin_avg(result, ext.spin))
 
 
 @ddt
@@ -2220,6 +2268,16 @@ class EisMomentsTestCase(unittest.TestCase):
         np.testing.assert_allclose(
             t_i.data, 1e-9 * p_i.data / (1e6 * n_i.data * constants.e)
         )
+
+    def test_eis_moments_specie(self):
+        # species, formerly specie (deprecated since 2.6.6)
+        flux = self._maxwellian_flux(constants.proton_mass)
+
+        with self.assertWarnsRegex(FutureWarning, "'specie' of eis_moments"):
+            old = mms.eis_moments(flux, specie="alpha")
+
+        for value, ref in zip(old, mms.eis_moments(flux, species="alpha")):
+            xr.testing.assert_identical(value, ref)
 
     def test_eis_moments_units_attrs(self):
         # Units of the moments in UNITS (none), kept with a background
@@ -3019,7 +3077,7 @@ class EisPadSpinAvgTestCase(unittest.TestCase):
             64.0, 100, tmmode, dtype, "l2", specie, unit, random.randint(1, 4)
         )
         eis_pad = mms.eis_pad(eis, [0, 0, 1])
-        result = mms.eis_pad_spinavg(eis_pad, eis.spin)
+        result = mms.eis_pad_spin_avg(eis_pad, eis.spin)
         self.assertIsInstance(result, xr.DataArray)
 
 
@@ -3146,7 +3204,7 @@ class EisSpinAvgTestCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             mms.eis_spin_avg(self._eis([1] * 2 + [2] * 4 + [3]), "median")
 
-    def test_eis_pad_spinavg_spins(self):
+    def test_eis_pad_spin_avg_spins(self):
         # Same spins as eis_spin_avg, stamped at their first sample
         spin = [10] * 2 + [11] * 4 + [12] * 4 + [13] * 3
         eis = self._eis(spin)
@@ -3156,7 +3214,11 @@ class EisSpinAvgTestCase(unittest.TestCase):
             dims=["time", "theta", "energy"],
             attrs={"UNITS": "1/s", "LABLAXIS": "CPS", "pa_width": 15},
         )
-        result = mms.eis_pad_spinavg(pad, eis.spin)
+        result = mms.eis_pad_spin_avg(pad, eis.spin)
+
+        # Its former name, deprecated since 2.6.6
+        with self.assertWarnsRegex(FutureWarning, "^eis_pad_spinavg is deprecated"):
+            xr.testing.assert_identical(mms.eis_pad_spinavg(pad, eis.spin), result)
 
         # Attributes of the PAD kept
         self.assertDictEqual(result.attrs, pad.attrs)
@@ -3164,7 +3226,7 @@ class EisSpinAvgTestCase(unittest.TestCase):
         np.testing.assert_allclose(result.data[:, 0, 0], [3.5, 7.5])
 
         with self.assertRaises(ValueError):
-            mms.eis_pad_spinavg(pad, eis.spin[:-1])
+            mms.eis_pad_spin_avg(pad, eis.spin[:-1])
 
         # A counts PAD (method "sum" of eis_pad) summed over each spin; NaN for
         # a bin without data
@@ -3172,24 +3234,24 @@ class EisSpinAvgTestCase(unittest.TestCase):
         counts.attrs["method"] = "sum"
         counts.data[6:10, 1] = np.nan
         counts.data[3, 2] = np.nan
-        result = mms.eis_pad_spinavg(counts, eis.spin)
+        result = mms.eis_pad_spin_avg(counts, eis.spin)
         np.testing.assert_allclose(result.data[:, 0, 0], [14.0, 30.0])
         np.testing.assert_allclose(result.data[:, 2, 0], [11.0, 30.0])
         self.assertTrue(np.all(np.isnan(result.data[1, 1])))
         self.assertEqual(result.attrs["method"], "sum")
 
         # Or as asked; ValueError for another method
-        result = mms.eis_pad_spinavg(counts, eis.spin, method="mean")
+        result = mms.eis_pad_spin_avg(counts, eis.spin, method="mean")
         np.testing.assert_allclose(result.data[:, 0, 0], [3.5, 7.5])
         with self.assertRaisesRegex(ValueError, "method"):
-            mms.eis_pad_spinavg(counts, eis.spin, method="median")
+            mms.eis_pad_spin_avg(counts, eis.spin, method="median")
 
         # Spin numbers of other times: ValueError
         shifted = eis.spin.assign_coords(
             time=eis.spin.time.data + np.timedelta64(1, "s")
         )
         with self.assertRaisesRegex(ValueError, "times of inp"):
-            mms.eis_pad_spinavg(pad, shifted)
+            mms.eis_pad_spin_avg(pad, shifted)
 
 
 def _lh_wave(v_ph, theta, f_s=1024.0, f_w=40.0):
@@ -3256,6 +3318,15 @@ class LhWaveAnalysisTestCase(unittest.TestCase):
         self.assertAlmostEqual(v_best, 300.0, delta=1.0)
         self.assertGreater(np.max(corrs), 0.99)
         self.assertFalse(np.any(np.isnan(phi_eb.data)))
+
+    def test_lh_wave_analysis_frames(self):
+        # E, delta B and B in one coordinate system: B in GSM refused
+        tints, e_xyz, b_scm, b_xyz, n_e, _ = _lh_wave(300.0, np.deg2rad(30.0))
+        e_xyz.attrs["COORDINATE_SYSTEM"] = "GSE"
+        b_xyz.attrs["COORDINATE_SYSTEM"] = "GSM"
+
+        with self.assertRaisesRegex(ValueError, r"b_xyz \(GSM\)"):
+            mms.lh_wave_analysis(tints, e_xyz, b_scm, b_xyz, n_e, min_freq=10.0)
 
     def test_lh_wave_analysis_vmax(self):
         tints, e_xyz, b_scm, b_xyz, n_e, _ = _lh_wave(1200.0, np.deg2rad(30.0))
@@ -4285,7 +4356,7 @@ class GetHpcaDistTestCase(unittest.TestCase):
             out = mms.get_hpca_dist(vdf, aze, source="aws")
 
         self.assertIs(read.call_args.args[0], vdf)
-        self.assertEqual(read.call_args.args[1:], ("aws", ""))
+        self.assertEqual(read.call_args.args[1:], ("aws", None))
         np.testing.assert_array_equal(out["theta"][0, 0], [-33.75, -11.25, 11.25])
 
     def test_get_hpca_dist_errors(self):
@@ -4597,6 +4668,28 @@ class Mms4DisplacementTestCase(unittest.TestCase):
         np.testing.assert_allclose(
             r_perp.data[:, 0], np.linalg.norm(r_12 - (r_12 @ b_hat) * b_hat)
         )
+
+    def test_mms4_displacement_frames(self):
+        # Positions and fields of the spacecraft in one coordinate system:
+        # one position in GSM refused (as fk_power_spectrum_4sc)
+        time = generate_timeline(16.0, 32)
+        b_mms = [self._constant(time, [0.0, 0.0, 20.0]) for _ in range(4)]
+        r_mms = [self._constant(time, o) for o in self.offsets]
+        for r_xyz in r_mms[:3]:
+            r_xyz.attrs["COORDINATE_SYSTEM"] = "GSE"
+        r_mms[3].attrs["COORDINATE_SYSTEM"] = "GSM"
+        tint = [str(time[0]), str(time[-1])]
+
+        with self.assertRaisesRegex(ValueError, r"r_mms\[3\] \(GSM\)"):
+            mms.mms4_displacement(b_mms, r_mms)
+
+        with self.assertRaisesRegex(ValueError, r"r\[3\] \(GSM\)"):
+            mms.fk_power_spectrum_4sc(b_mms, r_mms, b_mms, tint)
+
+        e_mms = [b_xyz.assign_attrs(COORDINATE_SYSTEM="GSE") for b_xyz in b_mms]
+        e_mms[1] = e_mms[1].assign_attrs(COORDINATE_SYSTEM="GSM")
+        with self.assertRaisesRegex(ValueError, r"e\[1\] \(GSM\)"):
+            mms.fk_power_spectrum_4sc(e_mms, [r_mms[0]] * 4, b_mms, tint)
 
     def test_mms4_displacement_resamples_to_mms1_field(self):
         # Positions at 1 Hz drifting along z at 2 km/s, B at 16 Hz: R is
@@ -5041,9 +5134,9 @@ class Psd2DpfTestCase(unittest.TestCase):
 
 
 class KeywordOnlyOptionsTestCase(unittest.TestCase):
-    # The options of psd_moments, reduce and get_pitch_angle_dist are
-    # keyword-only parameters: a misspelt one raises TypeError, and they
-    # can't be given by position
+    # The options of psd_moments, reduce, get_pitch_angle_dist and
+    # fk_power_spectrum_e80 are keyword-only parameters: a misspelt one raises
+    # TypeError, and they can't be given by position
 
     def test_misspelt_option(self):
         for func, args, option in [
@@ -5061,6 +5154,7 @@ class KeywordOnlyOptionsTestCase(unittest.TestCase):
             (mms.psd_moments, 2),
             (mms.reduce, 4),
             (mms.get_pitch_angle_dist, 4),
+            (mms.fk_power_spectrum_e80, 2),
         ]:
             with self.subTest(func=func.__name__):
                 parameters = list(inspect.signature(func).parameters.values())
@@ -5216,6 +5310,29 @@ class PsdMomentsTestCase(unittest.TestCase):
         np.testing.assert_allclose(upper[:, :-1], middle)
         np.testing.assert_allclose(lower[:, 1:], middle)
 
+    def test_energy_to_speed_round_trip(self):
+        # Relativistic speed of a kinetic energy and back, from 1 meV to 1 GeV
+        # (beta from 2e-7 to 1 for electrons); 0 eV is at rest; at 1 eV the
+        # non-relativistic speed sqrt(2 E / m)
+        vdf_bins = sys.modules["pyrfu.mms._internal.vdf_bins"]
+        energy = np.logspace(-3, 9, 49)
+
+        for mass in [constants.electron_mass, constants.proton_mass]:
+            speed = vdf_bins._energy_to_speed(energy, mass)
+
+            self.assertTrue(np.all(np.diff(speed) > 0))
+            self.assertTrue(np.all(speed < constants.c))
+            np.testing.assert_allclose(
+                vdf_bins._speed_to_energy(speed, mass), energy, rtol=1e-9
+            )
+
+        self.assertEqual(vdf_bins._energy_to_speed(0.0, constants.electron_mass), 0.0)
+        np.testing.assert_allclose(
+            vdf_bins._energy_to_speed(1.0, constants.proton_mass),
+            np.sqrt(2 * constants.elementary_charge / constants.proton_mass),
+            rtol=1e-9,
+        )
+
     @staticmethod
     def _drifting_maxwellian(n, t_ev, v_kms, n_t=2, energy1=None):
         # Isotropic proton Maxwellian on an FPI-like burst skymap (32
@@ -5309,18 +5426,24 @@ class PsdMomentsTestCase(unittest.TestCase):
         np.testing.assert_allclose(np.diag(t.data[0]), 1000.0 * ratio, rtol=0.01)
 
     def test_psd_moments_charge(self):
-        # Ions of charge q gain q V: He++ (charge 2) at V is He at 2 V
+        # Ions of charge q gain q V: He++ (charge 2) at V is charge 1 at 2 V;
+        # without the charge attribute, that of the species (2 for He++)
         vdf, sc_pot = self._drifting_maxwellian(1.0, 1000.0, [0.0] * 3)
         vdf.attrs["species"] = "helium++"
         sc_pot.data[:] = 20.0
         vdf_2 = vdf.copy()
         vdf_2.attrs = {**vdf.attrs, "charge": 2}
+        vdf_1 = vdf.copy()
+        vdf_1.attrs = {**vdf.attrs, "charge": 1}
         n_2 = mms.psd_moments(vdf_2, sc_pot)[0]
-        n_1 = mms.psd_moments(vdf, 2.0 * sc_pot)[0]
+        n_1 = mms.psd_moments(vdf_1, 2.0 * sc_pot)[0]
 
         np.testing.assert_allclose(n_2.data, n_1.data, rtol=1e-12)
+        np.testing.assert_allclose(
+            mms.psd_moments(vdf, sc_pot)[0].data, n_2.data, rtol=1e-12
+        )
         self.assertFalse(
-            np.allclose(n_2.data, mms.psd_moments(vdf, sc_pot)[0].data, rtol=1e-6)
+            np.allclose(n_2.data, mms.psd_moments(vdf_1, sc_pot)[0].data, rtol=1e-6)
         )
 
         vdf.attrs["species"] = "bazinga"
@@ -7049,7 +7172,7 @@ class FeepsPadSpinAvgTestCase(unittest.TestCase):
         feeps_alle = _feeps_split(data_rate, dtype, random.randint(1, 4))
 
         feeps_pad = mms.feeps_pad(feeps_alle, generate_ts(64.0, 100, tensor_order=1))
-        result = mms.feeps_pad_spinavg(feeps_pad, feeps_alle.spinsectnum)
+        result = mms.feeps_pad_spin_avg(feeps_pad, feeps_alle.spinsectnum)
         self.assertIsInstance(result, xr.DataArray)
 
     def test_feeps_pad_spin_avg_input_types(self):
@@ -7058,8 +7181,8 @@ class FeepsPadSpinAvgTestCase(unittest.TestCase):
 
         # A NumPy array as a DataArray; the 8 complete spins (not the partial
         # last one)
-        result = mms.feeps_pad_spinavg(feeps_pad, feeps_alle.spinsectnum)
-        result_np = mms.feeps_pad_spinavg(feeps_pad, feeps_alle.spinsectnum.data)
+        result = mms.feeps_pad_spin_avg(feeps_pad, feeps_alle.spinsectnum)
+        result_np = mms.feeps_pad_spin_avg(feeps_pad, feeps_alle.spinsectnum.data)
 
         self.assertEqual(len(result.time), 8)
         xr.testing.assert_identical(result, result_np)
@@ -7070,7 +7193,13 @@ class FeepsPadSpinAvgTestCase(unittest.TestCase):
         spin_sectors, pad = _spin_avg_case("theta", theta)
         pad.data[3:11, 4] = np.nan  # spin 1 without data in one bin
 
-        result = mms.feeps_pad_spinavg(pad, spin_sectors)
+        result = mms.feeps_pad_spin_avg(pad, spin_sectors)
+
+        # Its former name, deprecated since 2.6.6
+        with self.assertWarnsRegex(FutureWarning, "^feeps_pad_spinavg is deprecated"):
+            old = mms.feeps_pad_spinavg(pad, spin_sectors)
+
+        xr.testing.assert_identical(old, result)
 
         # One row per complete spin, at its first sample, on the PAD bins
         expected = np.tile(np.arange(1.0, 6.0)[:, None], (1, 11))
@@ -7083,14 +7212,14 @@ class FeepsPadSpinAvgTestCase(unittest.TestCase):
 
         with self.assertWarnsRegex(
             FutureWarning,
-            r"^argument 'bin_size' of feeps_pad_spinavg is deprecated since pyrfu "
+            r"^argument 'bin_size' of feeps_pad_spin_avg is deprecated since pyrfu "
             r"2\.5\.1 and will be removed in pyrfu 3\.0\.0\.",
         ) as context:
-            mms.feeps_pad_spinavg(pad, spin_sectors, 16.3636)
+            mms.feeps_pad_spin_avg(pad, spin_sectors, 16.3636)
         self.assertEqual(context.filename, __file__)
 
         with self.assertRaises(ValueError):
-            mms.feeps_pad_spinavg(pad, spin_sectors[:-1])
+            mms.feeps_pad_spin_avg(pad, spin_sectors[:-1])
 
     def test_feeps_pad_spin_avg_method(self):
         # 5 complete spins of 8 samples equal to the spin number
@@ -7103,18 +7232,18 @@ class FeepsPadSpinAvgTestCase(unittest.TestCase):
             ("sum", 8 * spin),
             ("quadrature", spin / np.sqrt(8)),
         ]:
-            result = mms.feeps_pad_spinavg(pad, spin_sectors, method=m)
+            result = mms.feeps_pad_spin_avg(pad, spin_sectors, method=m)
             np.testing.assert_allclose(result.data, np.tile(expected, (1, 11)))
 
         # Default from the units of the PAD
         pad.attrs["units_name"] = "counts"
         np.testing.assert_allclose(
-            mms.feeps_pad_spinavg(pad, spin_sectors).data,
+            mms.feeps_pad_spin_avg(pad, spin_sectors).data,
             np.tile(8 * spin, (1, 11)),
         )
 
         with self.assertRaisesRegex(ValueError, "method"):
-            mms.feeps_pad_spinavg(pad, spin_sectors, method="median")
+            mms.feeps_pad_spin_avg(pad, spin_sectors, method="median")
 
 
 @ddt
@@ -7946,10 +8075,10 @@ class FeepsSpinAvgTestCase(unittest.TestCase):
         # A gap of a whole number of spins starting mid-spin: the sectors keep
         # increasing across it, and the two partial spins (sectors 0-3 of spin
         # 1, 4-7 of spin 3) are left out, not merged into one spin, also in
-        # feeps_pad_spinavg
+        # feeps_pad_spin_avg
         for func, dim in [
             (mms.feeps_spin_avg, "energy"),
-            (mms.feeps_pad_spinavg, "theta"),
+            (mms.feeps_pad_spin_avg, "theta"),
         ]:
             with self.subTest(func=func.__name__):
                 spin_sectors, flux = _spin_avg_case(dim, [100.0, 200.0])
@@ -8178,6 +8307,97 @@ class FkPowerSpectrumTestCase(unittest.TestCase):
         self.assertLessEqual(k_peak, k_vec[2])
         self.assertLess(k_vec[2], k_peak + d_k)
 
+    def test_fk_power_spectrum_k_bins(self):
+        # Power summed in n_k bins of [-k_max, k_max] given by their left edges,
+        # the last closed on its right, values outside in the first or last
+        # bin, non-finite wave numbers left out
+        k_bins = importlib.import_module("pyrfu.mms.fk_power_spectrum")._k_bins
+        k_val = np.array([[-2.0, -1.0], [-0.5, 0.0], [1.0, np.nan], [0.99, 3.0]])
+        power = np.array([[1.0, 2.0], [4.0, 8.0], [16.0, 32.0], [64.0, 128.0]])
+        k_vec, out = k_bins(k_val, power, 1.0, 4)
+
+        np.testing.assert_array_equal(k_vec, [-1.0, -0.5, 0.0, 0.5])
+        np.testing.assert_array_equal(
+            out, [[1.0, 2.0], [4.0, 0.0], [0.0, 8.0], [80.0, 128.0]]
+        )
+
+    def _k_e80(self, k_x, k_y):
+        # Wave vector with components k_x along x (from probe 3 to probe 1) and
+        # k_y along y (from probe 4 to probe 1) at 1.25 s, with the spin phase
+        # -22.5 deg at 0 s: x at 345 deg and y at 75 deg
+        e_x = [np.cos(np.deg2rad(345.0)), np.sin(np.deg2rad(345.0)), 0.0]
+        e_y = [np.cos(np.deg2rad(75.0)), np.sin(np.deg2rad(75.0)), 0.0]
+        return k_x * np.array(e_x) + k_y * np.array(e_y)
+
+    def test_fk_power_spectrum_e80(self):
+        # Peaks at the wave numbers and the frequency of the wave, the sign of
+        # k_x and k_y as their directions
+        for sign in [1.0, -1.0]:
+            k_vec = self._k_e80(0.02 * sign, -0.012 * sign)
+            v6, _, _ = self._inputs(k_vec, 300.0, [0.0, 0.0, 20.0], -22.5)
+            power_x, power_y = mms.fk_power_spectrum_e80(v6, self._tint(1.2, 1.3))
+
+            for power, k_0 in [(power_x, 0.02 * sign), (power_y, -0.012 * sign)]:
+                f_peak, k_peak, d_k = self._peak(power)
+
+                self.assertLessEqual(k_peak, k_0)
+                self.assertLess(k_0, k_peak + d_k)
+                self.assertLess(abs(f_peak / 300.0 - 1.0), 0.1)
+
+        # Wave numbers +-pi / d, d = 120 m / sqrt(2), frequencies from
+        # ceil(1 / 0.1 s) to 4000 Hz
+        d_diag = 120.0 / np.sqrt(2)
+        self.assertEqual(power_x.dims, ("f", "k"))
+        self.assertEqual(power_x.k.size, 101)
+        self.assertAlmostEqual(power_x.k.data[0], -np.pi / d_diag)
+        self.assertAlmostEqual(power_x.f.data[0], 10.0)
+        self.assertAlmostEqual(power_x.f.data[-1], 4000.0)
+        self.assertEqual(power_x.f.size, 100)
+        self.assertEqual(power_x.attrs["UNITS"], "(mV/m)^2/Hz")
+        self.assertEqual(power_x.k.attrs["UNITS"], "1/m")
+
+    def test_fk_power_spectrum_e80_power(self):
+        # The sum over k is the mean wavelet power of the fields of the two
+        # opposite sides over tint
+        v6, _, _ = self._inputs(self._k_e80(0.01, 0.02), 300.0, [0, 0, 20], -22.5)
+        tint = self._tint(1.2, 1.3)
+        power_x, power_y = mms.fk_power_spectrum_e80(v6, tint, n_f=20)
+
+        fields = pyrf.time_clip(mms.probe_fields(v6), pyrf.extend_tint(tint, [-1, 1]))
+        options = {"f": [10.0, 4000.0], "n_freqs": 20, "cut_edge": False}
+        wav = pyrf.time_clip(pyrf.wavelet(fields.e_diag, **options), tint)
+        wav = wav.mean("time")
+
+        np.testing.assert_allclose(
+            power_x.sum("k").data, (wav["14"] + wav["23"]).data / 2
+        )
+        np.testing.assert_allclose(
+            power_y.sum("k").data, (wav["13"] + wav["24"]).data / 2
+        )
+
+    def test_fk_power_spectrum_e80_k_along_x(self):
+        # A wave with k along x is not seen by E14 and E32 (perpendicular to
+        # it) and is at k_y = 0 in power_y; the boom shortening gives d =
+        # 96 m / sqrt(2)
+        v6, _, _ = self._inputs(self._k_e80(0.02, 0.0), 300.0, [0, 0, 20], -22.5)
+        tint = self._tint(1.2, 1.3)
+        power_x, power_y = mms.fk_power_spectrum_e80(
+            v6, tint, n_k=51, f=[100.0, 1000.0], boom_shortening=True
+        )
+        _, k_peak, d_k = self._peak(power_y)
+
+        self.assertLess(power_x.sum().data, 1e-3 * power_y.sum().data)
+        self.assertLessEqual(k_peak, 0.0)
+        self.assertLess(0.0, k_peak + d_k)
+        self.assertAlmostEqual(power_y.k.data[0], -np.pi / (96.0 / np.sqrt(2)))
+        self.assertAlmostEqual(power_y.f.data[0], 100.0)
+
+    def test_fk_power_spectrum_e80_errors(self):
+        v6, _, _ = self._inputs(np.zeros(3), 200.0, [0.0, 0.0, 20.0])
+
+        with self.assertRaisesRegex(ValueError, "no sample"):
+            mms.fk_power_spectrum_e80(v6, self._tint(5.0, 6.0))
+
     def test_fk_power_spectrum_errors(self):
         v6, b_xyz, z_phase = self._inputs(np.zeros(3), 200.0, [0.0, 0.0, 20.0])
         tint = self._tint(1.0, 1.5)
@@ -8365,9 +8585,9 @@ class FkPowerSpectrum4scTestCase(unittest.TestCase):
 
     def test_fk_power_spectrum_4sc_power_map(self):
         # Power summed in its (row, column) bins, the samples added in their
-        # order (the numba kernels); the edge bins of the wave numbers out of
-        # range
-        module = sys.modules["pyrfu.mms.fk_power_spectrum_4sc"]
+        # order (the numba kernels); the helper shared with
+        # pyrf.fk_power_spectrum_ampere
+        module = sys.modules["pyrfu.pyrf.fk_power_spectrum_ampere"]
         k_x, k_y, _, k_mag, power = self._k_power()
         i_f = np.broadcast_to(np.arange(6), power.shape)
 
@@ -8391,7 +8611,7 @@ class FkPowerSpectrum4scTestCase(unittest.TestCase):
     def test_fk_power_spectrum_4sc_weighted_mean_std(self):
         # Mean and standard deviation weighted by the power, NaN weights
         # (no power) left out
-        module = sys.modules["pyrfu.mms.fk_power_spectrum_4sc"]
+        module = sys.modules["pyrfu.pyrf.fk_power_spectrum_ampere"]
         x = np.array([1.0, 2.0, 4.0, 8.0])
         weights = np.array([1.0, np.nan, 3.0, 0.5])
         avg, std = module._weighted_mean_std(x, weights)
@@ -8649,14 +8869,15 @@ class GetDataDownloadTestCase(unittest.TestCase):
 
     def test_source_not_implemented(self):
         # An unknown source is a ValueError, as in db_get_ts and the other
-        # readers; the internal helpers keep their NotImplementedError
+        # readers, also in the internal helpers (NotImplementedError before
+        # 2.6.6)
         with self.assertRaisesRegex(ValueError, "Invalid source"):
             mms.get_data("b_gse_fgm_srvy_l2", [], 1, source="cdaweb")
 
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             self.module._list_files_sources("cdaweb", TEST_TINT, "1", {})
 
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             self.module._get_file_content_sources("cdaweb", "file.cdf")
 
 
@@ -10481,7 +10702,7 @@ class GetDistTestCase(unittest.TestCase):
             mms.get_dist(_cdf_fpi_dist(4), "mms1_dis_dist_brst", tint)
 
     def test_get_dist_species_error(self):
-        with self.assertRaises(AttributeError):
+        with self.assertRaisesRegex(ValueError, "not a DIS or DES variable"):
             mms.get_dist(_cdf_fpi_dist(4), "mms1_hpca_hplus_phase_space_density")
 
     def test_get_dist_mode_error(self):
@@ -11093,9 +11314,9 @@ class ReduceTestCase(unittest.TestCase):
 
     @data(
         ("2d", "cart", {}),
-        ("1d", "pol", {"vg": np.linspace(-1, 1, 42)}),
+        ("1d", "pol", {"velocity_grid": np.linspace(-1, 1, 42)}),
         ("1d", "pol", {"lower_e_lim": generate_ts(64.0, 42)}),
-        ("1d", "pol", {"vg_edges": np.linspace(-1.01, 1.01, 102)}),
+        ("1d", "pol", {"velocity_grid_edges": np.linspace(-1.01, 1.01, 102)}),
     )
     @unpack
     def test_reduce_options(self, dim, base, options):
@@ -11148,13 +11369,15 @@ class ReduceTestCase(unittest.TestCase):
 
         v_max = 1.5 * speed[-1]
         v_edges = np.linspace(0.0, v_max, 41)
-        polar = mms.reduce(vdf, np.eye(3), "2d", "pol", vg_edges=v_edges, **options)
+        polar = mms.reduce(
+            vdf, np.eye(3), "2d", "pol", velocity_grid_edges=v_edges, **options
+        )
         cart = mms.reduce(
             vdf,
             np.eye(3),
             "2d",
             "cart",
-            vg_edges=np.linspace(-v_max, v_max, 81),
+            velocity_grid_edges=np.linspace(-v_max, v_max, 81),
             **options,
         )
         area = 0.5 * np.diff(v_edges**2) * 2 * np.pi / 8
@@ -11162,6 +11385,19 @@ class ReduceTestCase(unittest.TestCase):
         n_cart = np.sum(cart.data, axis=(1, 2)) * (2 * v_max / 80) ** 2
         np.testing.assert_allclose(n_polar, n_cart, rtol=1e-9)
         self.assertTrue(np.all(n_polar > 0))
+
+        # Former names vg, vg_edges and phig, deprecated since 2.6.6
+        for old, new, value in [
+            ("vg", "velocity_grid", speed[:5]),
+            ("vg_edges", "velocity_grid_edges", v_edges),
+            ("phig", "phi_grid", np.deg2rad(polar.phi.data)),
+        ]:
+            with self.subTest(old=old):
+                with self.assertWarnsRegex(FutureWarning, f"'{old}' of reduce"):
+                    result = mms.reduce(vdf, np.eye(3), "2d", **{old: value}, **options)
+
+                expected = mms.reduce(vdf, np.eye(3), "2d", **{new: value}, **options)
+                xr.testing.assert_identical(result, expected)
 
     def test_reduce_cart_1d(self):
         # The 1d projection on 100 speeds from -v_max to v_max by default
@@ -11361,7 +11597,7 @@ class ReduceTestCase(unittest.TestCase):
             sc_pot = pyrf.ts_scalar(vdf.time.data, np.full(3, 10.0))
             result = mms.reduce(vdf, np.eye(3), sc_pot=sc_pot, n_mc=5, verbose=False)
 
-            expected = reduce_module._speed(e_top, mass(vdf)) / 1e3
+            expected = reduce_module._energy_to_speed(e_top, mass(vdf)) / 1e3
             self.assertAlmostEqual(float(np.max(np.abs(result.vx.data))), expected)
 
         # The ions are repelled: all their channels are ambient ions, kept
@@ -11398,7 +11634,7 @@ class ReduceTestCase(unittest.TestCase):
             del vdf.attrs[key]
 
         v_grid = np.linspace(-2500.0, 2500.0, 251) * 1e3
-        result = mms.reduce(vdf, np.eye(3), "1d", "pol", vg=v_grid, n_mc=50)
+        result = mms.reduce(vdf, np.eye(3), "1d", "pol", velocity_grid=v_grid, n_mc=50)
 
         v_x = result.vx.data * 1e3
         f_x = result.data[0]
@@ -11421,7 +11657,7 @@ class ReduceTestCase(unittest.TestCase):
         sky.attrs["delta_energy_minus"], sky.attrs["delta_energy_plus"] = half, half
 
         v_grid = np.linspace(-2.9e8, 2.9e8, 291)
-        result = mms.reduce(sky, np.eye(3), "1d", "pol", vg=v_grid, n_mc=200)
+        result = mms.reduce(sky, np.eye(3), "1d", "pol", velocity_grid=v_grid, n_mc=200)
         n_reduced = np.sum(result.data, axis=1) * (v_grid[1] - v_grid[0])
 
         # Direct sum with the relativistic speeds and the exact solid angles
@@ -11999,23 +12235,26 @@ class RotateTensorTestCase(unittest.TestCase):
             "bazinga!!",
             generate_ts(64.0, 100, tensor_order=1),
             "pp",
+            ValueError,
         ),
         (
             generate_ts(64.0, 100, tensor_order=2),
             "rot",
             generate_data(100, tensor_order=2),
             "",
+            NotImplementedError,
         ),
         (
             generate_ts(64.0, 100, tensor_order=2),
             "fac",
             generate_ts(64.0, 100, tensor_order=1),
             "bazinga!!",
+            ValueError,
         ),
     )
     @unpack
-    def test_rotate_tensor_input_method(self, inp, flag, vec, perp):
-        with self.assertRaises(NotImplementedError):
+    def test_rotate_tensor_input_method(self, inp, flag, vec, perp, error):
+        with self.assertRaises(error):
             mms.rotate_tensor(inp, flag, vec, perp)
 
     @data(
@@ -15959,7 +16198,8 @@ class VdfProjectionTestCase(unittest.TestCase):
 
     def test_vdf_projection_species(self):
         # O+ Maxwellian with the speeds of the proton one: the same peak
-        # speed. He++ (charge 2) at V is He at 2 V.
+        # speed. He++ (charge 2) at V is charge 1 at 2 V; without the charge
+        # attribute, that of the species (2 for He++).
         vdf = self._maxwellian([400.0, 0.0, 0.0])
         m_o = 15.99491461957 * constants.atomic_mass - constants.electron_mass
         ratio = m_o / constants.proton_mass
@@ -15973,11 +16213,14 @@ class VdfProjectionTestCase(unittest.TestCase):
 
         vdf.attrs["species"] = "helium++"
         sc_pot = pyrf.ts_scalar(vdf.time.data, np.full(2, 20.0))
+        v_2 = mms.vdf_projection(vdf, tint, sc_pot=sc_pot)[0]
+        vdf.attrs["charge"] = 1
         v_1 = mms.vdf_projection(vdf, tint, sc_pot=2.0 * sc_pot)[0]
         vdf.attrs["charge"] = 2
         np.testing.assert_allclose(
             mms.vdf_projection(vdf, tint, sc_pot=sc_pot)[0], v_1, rtol=1e-12
         )
+        np.testing.assert_allclose(v_2, v_1, rtol=1e-12)
 
         vdf.attrs["species"] = "bazinga"
         with self.assertRaisesRegex(ValueError, "Invalid species"):

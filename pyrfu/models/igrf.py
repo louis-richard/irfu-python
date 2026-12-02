@@ -63,7 +63,7 @@ def igrf(
 
     Raises
     ------
-    NotImplementedError
+    ValueError
         If flag is not dipole.
 
     Notes
@@ -139,7 +139,7 @@ def igrf(
         phi = np.pi / 2
         phi -= np.arctan((g11 * np.cos(lambda_) + h11 * np.sin(lambda_)) / g01)
     else:
-        raise NotImplementedError("input flag is not recognized")
+        raise ValueError(f"input flag {flag!r} is not recognized")
 
     out = (np.rad2deg(lambda_), np.rad2deg(phi))
     return out

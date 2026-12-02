@@ -6,6 +6,8 @@ import numpy as np
 from scipy import constants
 
 # Local imports
+from pyrfu._core.frames import _check_frames, _frame_attrs
+
 from ..pyrf.resample import resample
 from ..pyrf.ts_tensor_xyz import ts_tensor_xyz
 
@@ -40,6 +42,12 @@ def remove_imoms_background(n_i, v_gse_i, p_gse_i, n_bg_i, p_bg_i):
     p_gse_i : xarray.DataArray
         Time series of the corrected ion pressure tensor.
 
+    Raises
+    ------
+    ValueError
+        If v_gse_i and p_gse_i are in different coordinate systems
+        (``COORDINATE_SYSTEM``).
+
     References
     ----------
     .. [1]  Gershman, D. J., Dorelli, J. C., Avanov,L. A., Gliese, U., Barrie,
@@ -49,6 +57,9 @@ def remove_imoms_background(n_i, v_gse_i, p_gse_i, n_bg_i, p_bg_i):
             Research: Space Physics, 124, https://doi.org/10.1029/2019JA026980
 
     """
+
+    # The velocity and the pressure tensor in one coordinate system (checked)
+    frame = _check_frames({"v_gse_i": v_gse_i, "p_gse_i": p_gse_i})
 
     m_p = constants.proton_mass
 
@@ -103,7 +114,7 @@ def remove_imoms_background(n_i, v_gse_i, p_gse_i, n_bg_i, p_bg_i):
 
     # Create time series of the ion pressure tensor
     p_gse_i_new = ts_tensor_xyz(
-        p_gse_i.time.data, p_gse_i_new, attrs=dict(p_gse_i.attrs)
+        p_gse_i.time.data, p_gse_i_new, attrs={**p_gse_i.attrs, **_frame_attrs(frame)}
     )
 
     return n_i_new, v_gse_i_new, p_gse_i_new

@@ -63,15 +63,14 @@ def _login_lasp_cached(config_stamp):
         credential = _get_credential(config["sdc"]["username"])
 
         if not credential or not credential.username or not credential.password:
-            raise EnvironmentError(
-                "Incomplete credentials please update using mms.db_init()"
-            )
+            raise OSError("Incomplete credentials please update using mms.db_init()")
 
         lasp_url = LASP_SITL
         session.auth = (credential.username, credential.password)
     else:
-        raise EnvironmentError(
-            "Invalid MMS SDC rights, please update using mms.db_init()"
+        raise ValueError(
+            f"Invalid MMS SDC rights {config['sdc']['rights']!r} (not 'public' or "
+            "'sitl'), please update using mms.db_init()"
         )
 
     # Retry with backoff on rate limiting / transient server errors,

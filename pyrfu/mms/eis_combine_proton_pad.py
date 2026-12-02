@@ -7,7 +7,7 @@ import xarray as xr
 # Local imports
 from .eis_combine_proton_spec import eis_combine_proton_spec
 from .eis_pad import eis_pad
-from .eis_pad_spinavg import eis_pad_spinavg
+from .eis_pad_spin_avg import eis_pad_spin_avg
 
 
 def eis_combine_proton_pad(
@@ -38,7 +38,7 @@ def eis_combine_proton_pad(
     pa_width : int, Optional
         Size of the pitch angle bins, in degrees. Default is 15.
     despin : bool, Optional
-        Spin average (:func:`pyrfu.mms.eis_pad_spinavg`). Default is False.
+        Spin average (:func:`pyrfu.mms.eis_pad_spin_avg`). Default is False.
 
     Returns
     -------
@@ -49,7 +49,7 @@ def eis_combine_proton_pad(
     ------
     ValueError
         As :func:`pyrfu.mms.eis_combine_proton_spec`,
-        :func:`pyrfu.mms.eis_pad` and :func:`pyrfu.mms.eis_pad_spinavg`.
+        :func:`pyrfu.mms.eis_pad` and :func:`pyrfu.mms.eis_pad_spin_avg`.
 
     See Also
     --------
@@ -79,6 +79,6 @@ def eis_combine_proton_pad(
     out = eis_pad(proton_allt, vec, energy, pa_width)
 
     if despin:
-        out = eis_pad_spinavg(out, proton_allt.spin)
+        out = eis_pad_spin_avg(out, proton_allt.spin)
 
     return out

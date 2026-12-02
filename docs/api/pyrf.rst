@@ -81,6 +81,7 @@ Vector and tensor operations
    norm
    normalize
    trace
+   eig_ts
    dec_par_perp
    cart2sph
    cart2sph_ts
@@ -140,9 +141,12 @@ Spectral and wave analysis
    psd
    wave_fft
    wavelet
+   instantaneous_frequency
    compress_cwt
    ebsp
    wavepolarize_means
+   wave_detection
+   fk_power_spectrum_ampere
    poynting_flux
    match_phibe_dir
    match_phibe_v
@@ -172,10 +176,14 @@ Multi-spacecraft methods
    c_4_k
    c_4_r
    c_4_grad
+   c_4_ddt
    c_4_j
+   c_4_drifts_gc
+   c_4_drifts_fluid
    jz
    c_4_v
    c_4_v_xcorr
+   mdd
    st_diff
    pid_4sc
    pid_4sc_err
@@ -206,6 +214,7 @@ Pressure tensor, anisotropy and agyrotropy
    :nosignatures:
 
    pres_anis
+   dec_cgl
    anisotropy_thresholds
    calc_ag
    calc_agyro
