@@ -209,8 +209,8 @@ def _init(vdf: Dataset, tint: list):
 
     theta = vdf.theta.data
     polar = np.deg2rad(theta)
-    # A DataArray (deg2rad of a DataArray), then its data
-    azimuthal: Any = np.deg2rad(phi)
+    # A DataArray, then its data
+    azimuthal: Any = phi.copy(data=np.deg2rad(phi.data))
     # Energy table per time: array, then the value at t_id or the time clip
     step_table: Any = vdf.attrs.get("esteptable", np.zeros(len(vdf.time)))
 
