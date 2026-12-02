@@ -6955,14 +6955,19 @@ class MedianBinsTestCase(unittest.TestCase):
                 pyrf.median_bins(inp0, inp1)
 
 
+@ddt
 class MvaGuiTestCase(unittest.TestCase):
+    def _gui(self, **kwargs):
+        gui = pyrf.mva_gui(generate_ts(64.0, 100, tensor_order=1), **kwargs)
+        self.addCleanup(plt.close, gui.fig)
+        return gui
+
     def test_mva_gui_reset(self):
         # A click on Reset, through the events of the figure, clears the
-        # selection
-        gui = pyrf.mva_gui(generate_ts(64.0, 100, tensor_order=1))
-        self.addCleanup(plt.close, gui.fig)
+        # selection, its frame and its results
+        gui = self._gui()
         gui.update_onselect(*dates.date2num(gui.t[[10, 60]]))
-        self.assertTrue(gui.fig.axes[2].lines)
+        self.assertTrue(gui.fig.axes[1].lines and gui.fig.axes[2].lines)
 
         canvas = gui.fig.canvas
         x_pix, y_pix = gui.resetbutton.ax.transAxes.transform((0.5, 0.5))
@@ -6971,14 +6976,36 @@ class MvaGuiTestCase(unittest.TestCase):
             event = MouseEvent(name, canvas, x_pix, y_pix, button=1)
             canvas.callbacks.process(name, event)
 
-        self.assertFalse(gui.fig.axes[2].lines or gui.fig.axes[3].lines)
-        self.assertFalse(any(txt.get_visible() for txt in gui.fig.axes[4].texts))
+        for axis in gui.fig.axes[1:4]:
+            self.assertFalse(axis.lines)
+
+        self.assertFalse(gui.fig.axes[4].texts)
+        self.assertIsNone(gui.lmn)
+
+    @data("mvar", "<bn>=0", "td")
+    def test_mva_gui_results(self, flag):
+        # The MVA of the selection, with the constraint; L and M with their
+        # largest component positive, N = L x M
+        gui = self._gui(flag=flag)
+        gui.update_onselect(*dates.date2num(gui.t[[10, 60]]))
+
+        np.testing.assert_array_equal(gui.tint, gui.t[[10, 60]])
+        _, lamb, lmn = pyrf.mva(pyrf.time_clip(gui.b, list(gui.t[[10, 60]])), flag)
+        np.testing.assert_allclose(gui.lamb, lamb)
+        np.testing.assert_allclose(np.abs(gui.lmn), np.abs(lmn), atol=1e-12)
+
+        for i in range(2):
+            self.assertGreater(gui.lmn[np.argmax(np.abs(gui.lmn[:, i])), i], 0)
+
+        np.testing.assert_allclose(
+            gui.lmn[:, 2], np.cross(gui.lmn[:, 0], gui.lmn[:, 1]), atol=1e-12
+        )
+        np.testing.assert_array_equal(gui.get_minvar(), gui.lmn[:, 2])
 
     def test_mva_gui_minvar(self):
         # The normal of the selection; none after Reset and before any
         # selection
-        gui = pyrf.mva_gui(generate_ts(64.0, 100, tensor_order=1))
-        self.addCleanup(plt.close, gui.fig)
+        gui = self._gui()
 
         with self.assertRaisesRegex(RuntimeError, "not been calculated"):
             gui.get_minvar()
@@ -6991,10 +7018,35 @@ class MvaGuiTestCase(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "not been calculated"):
             gui.get_minvar()
 
-        # A selection of less than two samples is ignored
-        gui.update_onselect(*dates.date2num(gui.t[[10, 10]]))
+        # A selection of less than 4 samples (in a plane) is ignored
+        gui.update_onselect(*dates.date2num(gui.t[[10, 12]]))
         with self.assertRaisesRegex(RuntimeError, "not been calculated"):
             gui.get_minvar()
+
+    def test_mva_gui_time_axis(self):
+        # The time axis of the time series, not extended by the span selector;
+        # the units of the input
+        b_xyz = generate_ts(64.0, 100, tensor_order=1)
+        b_xyz.attrs["UNITS"] = "nT"
+        gui = pyrf.mva_gui(b_xyz)
+        self.addCleanup(plt.close, gui.fig)
+        self.assertEqual(gui.fig.axes[0].get_ylabel(), "[nT]")
+        x_min, x_max = gui.fig.axes[0].get_xlim()
+        self.assertGreaterEqual(x_min, dates.date2num(gui.t[0]) - 1)
+        self.assertLessEqual(x_max, dates.date2num(gui.t[-1]) + 1)
+
+    def test_mva_gui_select(self):
+        # A time interval selected from the code, as with the mouse
+        gui = self._gui()
+        gui.select([str(gui.t[10]), str(gui.t[60])])
+
+        np.testing.assert_array_equal(gui.tint, gui.t[[10, 60]])
+        np.testing.assert_allclose(gui.span.extents, dates.date2num(gui.t[[10, 60]]))
+        self.assertTrue(gui.span.get_visible())
+
+    def test_mva_gui_input(self):
+        with self.assertRaises(ValueError):
+            pyrf.mva_gui(generate_ts(64.0, 100, tensor_order=1), flag="bn")
 
 
 @ddt
