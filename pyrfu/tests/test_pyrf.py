@@ -31,6 +31,7 @@ from matplotlib import dates
 from matplotlib.backend_bases import MouseEvent
 from scipy import constants, interpolate, signal, stats
 
+from pyrfu._core.kinematics import _energy_to_speed, _speed_to_energy
 from pyrfu._core.time import _seconds
 from pyrfu._core.units import _attrs, _check_units, _power, _product, _ratio, _units
 from pyrfu.pyrf.wave_detection import _group_peaks, _spectral_peaks
@@ -3548,6 +3549,116 @@ class DynamicPressTestCase(unittest.TestCase):
 
         result = pyrf.dynamic_press(n_s, v_xyz, species="alphas")
         xr.testing.assert_identical(old, result)
+
+
+@ddt
+class EnergyToSpeedTestCase(unittest.TestCase):
+    def test_energy_to_speed_limits(self):
+        # Low energy: v = sqrt(2 e E / m) (1 - 3 eps / 4), eps = e E / (m c^2),
+        # to O(eps^2), with no cancellation at 1 meV (eps = 2e-9)
+        energy = np.array([1e-3, 1e-1, 1.0])
+        eps = constants.e * energy / (constants.m_e * constants.c**2)
+        v_low = np.sqrt(2 * constants.e * energy / constants.m_e) * (1 - 0.75 * eps)
+        np.testing.assert_allclose(pyrf.energy_to_speed(energy), v_low, rtol=1e-11)
+
+        # High energy (1 MeV): v = c sqrt(1 - 1 / gamma^2), no cancellation
+        gamma = 1 + 1e6 / (constants.m_e * constants.c**2 / constants.e)
+        v_high = constants.c * np.sqrt(1 - 1 / gamma**2)
+        np.testing.assert_allclose(pyrf.energy_to_speed(1e6), v_high, rtol=1e-12)
+
+        # 1 keV electrons and protons
+        np.testing.assert_allclose(pyrf.energy_to_speed(1e3), 1.87279e7, rtol=1e-5)
+        np.testing.assert_allclose(
+            pyrf.energy_to_speed(1e3, "ions"), 4.37695e5, rtol=1e-5
+        )
+
+    def test_speed_to_energy_limits(self):
+        # Low speed: E = m v^2 / 2 (1 + 3 beta^2 / 4) / e, to O(beta^4)
+        speed = np.array([1e2, 1e4, 1e5])
+        beta2 = (speed / constants.c) ** 2
+        e_low = constants.m_e * speed**2 / 2 * (1 + 0.75 * beta2) / constants.e
+        np.testing.assert_allclose(pyrf.speed_to_energy(speed), e_low, rtol=1e-11)
+
+        # v = c / 2: gamma = 2 / sqrt(3)
+        e_half = (2 / np.sqrt(3) - 1) * constants.m_e * constants.c**2 / constants.e
+        e_half_c = pyrf.speed_to_energy(constants.c / 2)
+        np.testing.assert_allclose(e_half_c, e_half, rtol=1e-12)
+
+    @data("electrons", "ions", "alphas", "oxygen+")
+    def test_energy_speed_round_trip(self, species):
+        energy = np.logspace(-3, 7, 41)
+        speed = pyrf.energy_to_speed(energy, species)
+        self.assertTrue(np.all(np.diff(speed) > 0))
+        self.assertTrue(np.all(speed < constants.c))
+        result = pyrf.speed_to_energy(speed, species)
+        np.testing.assert_allclose(result, energy, rtol=1e-9)
+
+    def test_energy_speed_species(self):
+        # Same energy: v scales as 1 / sqrt(m) at low energy
+        m_alpha = constants.physical_constants["alpha particle mass"][0]
+        ratio = pyrf.energy_to_speed(1.0, "ions") / pyrf.energy_to_speed(1.0, "alphas")
+        np.testing.assert_allclose(ratio, np.sqrt(m_alpha / constants.m_p), rtol=1e-9)
+
+        with self.assertRaises(ValueError):
+            pyrf.energy_to_speed(1.0, "I AM GROOT!!")
+
+        with self.assertRaises(ValueError):
+            pyrf.speed_to_energy(1.0, "I AM GROOT!!")
+
+    def test_energy_speed_sign(self):
+        # Odd functions: energies and speeds along and opposite to a direction
+        energy = np.array([-1e3, -1.0, 0.0, 1.0, 1e3])
+        speed = pyrf.energy_to_speed(energy)
+        np.testing.assert_array_equal(speed, -speed[::-1])
+        self.assertEqual(speed[2], 0.0)
+        np.testing.assert_allclose(pyrf.speed_to_energy(speed), energy, rtol=1e-12)
+
+    def test_speed_to_energy_above_c(self):
+        # Infinite at c, NaN above, no warning
+        speed = np.array([-1.5, -1.0, 0.5, 1.0, 1.5]) * constants.c
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = pyrf.speed_to_energy(speed)
+
+        np.testing.assert_array_equal(result[[1, 3]], [-np.inf, np.inf])
+        self.assertTrue(np.all(np.isnan(result[[0, 4]])))
+        self.assertTrue(np.isfinite(result[2]))
+
+    def test_energy_speed_dataarray(self):
+        time = generate_timeline(1.0, 4)
+        energy = pyrf.ts_scalar(time, np.array([1.0, 10.0, 100.0, 1e3]))
+        energy.attrs["UNITS"] = "eV"
+        energy.attrs["FIELDNAM"] = "Energy"
+
+        speed = pyrf.energy_to_speed(energy)
+        self.assertIsInstance(speed, xr.DataArray)
+        xr.testing.assert_identical(speed.time, energy.time)
+        self.assertEqual(speed.attrs["UNITS"], "m/s")
+        self.assertEqual(speed.attrs["FIELDNAM"], "Energy")
+        self.assertEqual(energy.attrs["UNITS"], "eV")  # input unchanged
+        np.testing.assert_allclose(speed.data, pyrf.energy_to_speed(energy.data))
+
+        result = pyrf.speed_to_energy(speed)
+        self.assertEqual(result.attrs["UNITS"], "eV")
+        np.testing.assert_allclose(result.data, energy.data, rtol=1e-12)
+
+        # Speeds are in m/s, not km/s (the FPI bulk velocities)
+        speed_kms = speed.assign_attrs(UNITS="km/s")
+        with self.assertWarnsRegex(UserWarning, "speed is assumed in m/s"):
+            pyrf.speed_to_energy(speed_kms)
+
+    def test_energy_speed_private_helpers(self):
+        # The helpers of the distribution routines are unchanged (positive
+        # energies and speeds)
+        energy = np.logspace(-3, 7, 11)
+        np.testing.assert_array_equal(
+            pyrf.energy_to_speed(energy), _energy_to_speed(energy, constants.m_e)
+        )
+        speed = _energy_to_speed(energy, constants.m_p)
+        np.testing.assert_array_equal(
+            pyrf.speed_to_energy(speed, "ions"),
+            _speed_to_energy(speed, constants.m_p),
+        )
 
 
 @ddt

@@ -201,6 +201,8 @@ Plasma parameters
    iplasma_calc
    plasma_beta
    dynamic_press
+   energy_to_speed
+   speed_to_energy
    e_vxb
    edb
    vht

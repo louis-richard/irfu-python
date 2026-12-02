@@ -6,15 +6,14 @@ import numpy as np
 import xarray as xr
 
 # Local imports
+from pyrfu._core.kinematics import _energy_to_speed, _speed_to_energy
 from pyrfu.mms._internal.psd_units import _attrs, _is_relativistic
 from pyrfu.mms._internal.vdf_bins import (
     _bins_d3v,
-    _energy_to_speed,
     _is_skymap,
     _mass,
     _no_data,
     _source_bins,
-    _speed_to_energy,
 )
 from pyrfu.mms._internal.vdf_mc import _sample
 

@@ -10,13 +10,8 @@ import xarray as xr
 from scipy import constants
 
 # Local imports
-from pyrfu.mms._internal.vdf_bins import (
-    _energy_to_speed,
-    _is_skymap,
-    _mass,
-    _phi_edges,
-    _speed_edges,
-)
+from pyrfu._core.kinematics import _energy_to_speed
+from pyrfu.mms._internal.vdf_bins import _is_skymap, _mass, _phi_edges, _speed_edges
 
 from ..pyrf.ts_scalar import ts_scalar
 from .psd_moments import psd_moments

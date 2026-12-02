@@ -5315,7 +5315,7 @@ class PsdMomentsTestCase(unittest.TestCase):
         # Relativistic speed of a kinetic energy and back, from 1 meV to 1 GeV
         # (beta from 2e-7 to 1 for electrons); 0 eV is at rest; at 1 eV the
         # non-relativistic speed sqrt(2 E / m)
-        vdf_bins = sys.modules["pyrfu.mms._internal.vdf_bins"]
+        vdf_bins = sys.modules["pyrfu._core.kinematics"]
         energy = np.logspace(-3, 9, 49)
 
         for mass in [constants.electron_mass, constants.proton_mass]:

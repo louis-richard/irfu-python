@@ -11,12 +11,12 @@ import xarray as xr
 from scipy import constants
 
 # Local imports
+from pyrfu._core.kinematics import _energy_to_speed
 from pyrfu.mms._internal.vdf_bins import (
     _bin_pitch_angles,
     _charge,
     _charge_sign,
     _check_time_attrs,
-    _energy_to_speed,
     _mass,
     _phi_edges,
     _theta_edges,

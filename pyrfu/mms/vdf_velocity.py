@@ -6,12 +6,8 @@ import numpy as np
 import xarray as xr
 
 # Local imports
-from pyrfu.mms._internal.vdf_bins import (
-    _energy_to_speed,
-    _kinetic_energy,
-    _mass,
-    _sc_pot,
-)
+from pyrfu._core.kinematics import _energy_to_speed
+from pyrfu.mms._internal.vdf_bins import _kinetic_energy, _mass, _sc_pot
 from pyrfu.pyrf.resample import resample
 
 

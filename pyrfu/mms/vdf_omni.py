@@ -6,6 +6,7 @@ import numpy as np
 import xarray as xr
 
 # Local imports
+from pyrfu._core.kinematics import _energy_to_speed
 from pyrfu.mms._internal.psd_units import (
     _factor,
     _is_relativistic,
@@ -14,7 +15,6 @@ from pyrfu.mms._internal.psd_units import (
 )
 from pyrfu.mms._internal.vdf_bins import (
     _band_solid_angles,
-    _energy_to_speed,
     _mass,
     _phi_edges,
     _speed_edges,

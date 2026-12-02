@@ -6,8 +6,9 @@ import numpy as np
 from scipy import constants
 
 # Local imports
+from pyrfu._core.kinematics import _energy_to_speed
 from pyrfu.mms._internal.psd_units import _attrs, _is_relativistic
-from pyrfu.mms._internal.vdf_bins import _charge, _energy_to_speed, _mass
+from pyrfu.mms._internal.vdf_bins import _charge, _mass
 
 from ..pyrf.dec_par_perp import dec_par_perp
 from ..pyrf.norm import norm

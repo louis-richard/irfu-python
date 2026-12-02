@@ -11,13 +11,9 @@ import xarray as xr
 
 # Local imports
 from pyrfu._core.deprecation import deprecated_kwarg
+from pyrfu._core.kinematics import _energy_to_speed
 from pyrfu.mms._internal.psd_units import _factor, _is_relativistic, _mass_ratio
-from pyrfu.mms._internal.vdf_bins import (
-    _charge,
-    _check_time_attrs,
-    _energy_to_speed,
-    _mass,
-)
+from pyrfu.mms._internal.vdf_bins import _charge, _check_time_attrs, _mass
 from pyrfu.mms.vdf_convert import vdf_convert
 from pyrfu.pyrf.datetime642iso8601 import datetime642iso8601
 from pyrfu.pyrf.int_sph_dist import _speed_bin_edges, int_sph_dist

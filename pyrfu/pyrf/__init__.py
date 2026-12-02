@@ -46,6 +46,7 @@ from .ebsp import ebsp
 from .edb import edb
 from .eig_ts import eig_ts
 from .end import end
+from .energy_to_speed import energy_to_speed
 from .estimate import estimate
 from .extend_tint import extend_tint
 from .filt import filt
@@ -104,6 +105,7 @@ from .shock_normal import shock_normal
 from .shock_parameters import shock_parameters
 from .sliding_derivative import sliding_derivative
 from .solid_angle import solid_angle
+from .speed_to_energy import speed_to_energy
 from .sph2cart import sph2cart
 from .spin_epoch import spin_epoch
 from .st_diff import st_diff
@@ -178,6 +180,7 @@ __all__ = [
     "edb",
     "eig_ts",
     "end",
+    "energy_to_speed",
     "estimate",
     "extend_tint",
     "filt",
@@ -237,6 +240,7 @@ __all__ = [
     "shock_parameters",
     "sliding_derivative",
     "solid_angle",
+    "speed_to_energy",
     "sph2cart",
     "spin_epoch",
     "st_diff",

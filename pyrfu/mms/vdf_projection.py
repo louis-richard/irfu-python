@@ -11,18 +11,13 @@ import xarray as xr
 from xarray import Dataset
 
 # Local imports
+from pyrfu._core.kinematics import _energy_to_speed
 from pyrfu.mms._internal.psd_units import (
     _is_relativistic,
     _output,
     _relativistic_factor,
 )
-from pyrfu.mms._internal.vdf_bins import (
-    _charge,
-    _charge_sign,
-    _energy_edges,
-    _energy_to_speed,
-    _mass,
-)
+from pyrfu.mms._internal.vdf_bins import _charge, _charge_sign, _energy_edges, _mass
 from pyrfu.mms.psd_rebin import psd_rebin
 from pyrfu.mms.vdf_convert import _PSD
 from pyrfu.pyrf.iso86012datetime64 import iso86012datetime64

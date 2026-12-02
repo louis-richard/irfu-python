@@ -6,8 +6,9 @@ import numpy as np
 from xarray import DataArray, Dataset
 
 # Local imports
+from pyrfu._core.kinematics import _energy_to_speed
 from pyrfu.mms._internal.psd_units import _is_relativistic, _relativistic_factor
-from pyrfu.mms._internal.vdf_bins import _charge, _energy_to_speed, _mass
+from pyrfu.mms._internal.vdf_bins import _charge, _mass
 from pyrfu.pyrf.resample import resample
 from pyrfu.pyrf.ts_scalar import ts_scalar
 
