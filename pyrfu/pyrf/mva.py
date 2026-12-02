@@ -24,14 +24,14 @@ def _eig(m_mu_nu):
 
 def _variance_frame(data, centred: bool = True):
     r"""Eigenvalues (decreasing) and eigenvectors (columns, right-handed) of
-    the variance matrix <B_i B_j> - <B_i> <B_j> of data (time, 3), or
-    <B_i B_j> if not centred, the averages ignoring NaN, as irf_minvar."""
+    the variance matrix <B_i B_j> - <B_i> <B_j> of data (time, 3) without
+    NaN, or <B_i B_j> if not centred."""
 
     idx_1, idx_2 = [[0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]]
-    m_mu_nu_m = np.nanmean(data[:, idx_1] * data[:, idx_2], 0)
+    m_mu_nu_m = np.mean(data[:, idx_1] * data[:, idx_2], 0)
 
     if centred:
-        m_mu_nu_m -= np.nanmean(data, 0)[idx_1] * np.nanmean(data, 0)[idx_2]
+        m_mu_nu_m -= np.mean(data, 0)[idx_1] * np.mean(data, 0)[idx_2]
 
     m_mu_nu = np.array(
         [m_mu_nu_m[[0, 3, 4]], m_mu_nu_m[[3, 1, 5]], m_mu_nu_m[[4, 5, 2]]],
@@ -113,9 +113,10 @@ def mva(inp, flag: str = "mvar"):
       L and M are those of the field with B.n removed.
     * "td" (tangential discontinuity) minimises <(B.n)^2> instead, with the
       matrix <B_i B_j>; L and M are those of the field with B.n removed.
-    * The averages ignore the NaN samples (each element of the variance
-      matrix uses the samples where its two components are finite), as
-      irf_minvar.
+    * The samples with a NaN component are left out. irf_minvar averages
+      each element of the variance matrix over the samples where its two
+      components are finite instead, which can give a negative variance when
+      some samples miss only some components.
 
     References
     ----------
@@ -156,14 +157,16 @@ def mva(inp, flag: str = "mvar"):
 
     flag = flag.lower()
 
-    inp_data = inp.data
+    # Without the samples with a NaN component (averages over the finite
+    # values of each pair of components can give a negative variance)
+    inp_data = inp.data[np.all(np.isfinite(inp.data), axis=1)]
     n_t = inp_data.shape[0]
 
     lamb, lmn = _variance_frame(inp_data, flag != "td")
 
     if flag == "<bn>=0":
-        # Averages of the field along L, M and N, ignoring NaN
-        inp_mvar_mean = np.nanmean(inp_data @ lmn, axis=0)
+        # Averages of the field along L, M and N
+        inp_mvar_mean = np.mean(inp_data @ lmn, axis=0)
 
         coeffs = np.zeros(3)
         coeffs[0] = np.sum(inp_mvar_mean**2)

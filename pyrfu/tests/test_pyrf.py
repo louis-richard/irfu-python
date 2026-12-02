@@ -7355,6 +7355,22 @@ class MvaTestCase(unittest.TestCase):
         np.testing.assert_allclose(lmn, lmn_ref, atol=1e-10)
         self.assertTrue(np.all(np.isnan(b_lmn.data[[10, 500, 1500]])))
 
+    @data("mvar", "<bn>=0", "td")
+    def test_mva_nan_component(self, flag):
+        # A sample with a NaN component is left out (the averages over the
+        # finite values of each pair of components gave other eigenvalues,
+        # possibly negative)
+        b_xyz, _ = self._field()
+        b_nan = b_xyz.copy()
+        b_nan.data[[10, 500, 1500], 0] = np.nan
+        b_nan.data[[20, 600], 2] = np.nan
+        _, lamb, lmn = pyrf.mva(b_nan, flag)
+        rows = [10, 20, 500, 600, 1500]
+        _, lamb_ref, lmn_ref = pyrf.mva(b_xyz.drop_isel(time=rows), flag)
+
+        np.testing.assert_allclose(lamb, lamb_ref, rtol=1e-12)
+        np.testing.assert_allclose(lmn, lmn_ref, atol=1e-12)
+
     def test_mva_errors(self):
         b_xyz, _ = self._field()
 

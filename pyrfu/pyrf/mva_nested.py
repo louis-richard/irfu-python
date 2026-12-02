@@ -118,9 +118,7 @@ def mva_nested(inp, t_center):
     n_samples = np.empty(len(half_widths), dtype=int)
 
     for i, j in enumerate(half_widths):
-        # Without the samples with a NaN component: the variance matrix of
-        # the averages over the finite values of each pair of components (as
-        # pyrfu.pyrf.mva) can have a negative eigenvalue
+        # Without the samples with a NaN component, as pyrfu.pyrf.mva
         data = inp.data[i_c - j : i_c + j + 1]
         data = data[np.all(np.isfinite(data), axis=1)]
         lamb[i], frame = _variance_frame(data)
