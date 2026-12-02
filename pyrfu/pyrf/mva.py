@@ -49,6 +49,27 @@ def _variance_frame(data, centred: bool = True):
     return lamb, lmn
 
 
+def _oriented(lmn, ref=None):
+    r"""MVA frame with the signs of L and M chosen, N = L x M (right-handed):
+    the signs of the eigenvectors are arbitrary. Without ref, the largest
+    component of L and of M positive; with ref (a frame), L and M along those
+    of ref (positive dot products)."""
+
+    out = lmn.copy()
+
+    for i in range(2):
+        if ref is None:
+            sign = np.sign(out[np.argmax(np.abs(out[:, i])), i])
+        else:
+            sign = np.sign(np.dot(out[:, i], ref[:, i]))
+
+        if sign < 0:
+            out[:, i] *= -1
+
+    out[:, 2] = np.cross(out[:, 0], out[:, 1])
+    return out
+
+
 def mva(inp, flag: str = "mvar"):
     r"""Compute the minimum variance frame, as irfu-matlab irf_minvar.
 

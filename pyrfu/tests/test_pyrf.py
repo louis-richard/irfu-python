@@ -7049,6 +7049,115 @@ class MvaGuiTestCase(unittest.TestCase):
             pyrf.mva_gui(generate_ts(64.0, 100, tensor_order=1), flag="bn")
 
 
+class MvaNestedTestCase(unittest.TestCase):
+    @staticmethod
+    def _sheet(seed, n_t=201, noise=1.0, attrs=None):
+        # Rotational discontinuity along a random frame, B_n = 2 nT, 8 Hz
+        rng = np.random.default_rng(seed)
+        frame = np.linalg.qr(rng.normal(size=(3, 3)))[0]
+        frame[:, 2] = np.cross(frame[:, 0], frame[:, 1])
+        s_n = (np.arange(n_t) - n_t // 2) / 20.0
+        b_lmn = np.stack([20 * np.tanh(s_n), 8 + 10 / np.cosh(s_n), 2 + 0 * s_n], 1)
+        b_xyz = pyrf.ts_vec_xyz(
+            generate_timeline(8.0, n_t),
+            (b_lmn + noise * rng.normal(size=(n_t, 3))) @ frame.T,
+            attrs=attrs,
+        )
+        return b_xyz, frame
+
+    def test_mva_nested(self):
+        # Each segment is pyrf.mva on 2 j + 1 samples centred on t_center,
+        # right-handed and with the signs of the previous segment
+        b_xyz, _ = self._sheet(0, attrs={"UNITS": "nT", "COORDINATE_SYSTEM": "GSE"})
+        result = pyrf.mva_nested(b_xyz, b_xyz.time.data[100])
+
+        np.testing.assert_array_equal(result.n_samples, np.arange(5, 202, 2))
+        np.testing.assert_allclose(result.width, (result.n_samples - 1) / 8.0)
+
+        for k in [0, 30, 97]:
+            j = (int(result.n_samples[k]) - 1) // 2
+            _, lamb, lmn = pyrf.mva(b_xyz[100 - j : 101 + j])
+            np.testing.assert_allclose(result.lamb[k], lamb)
+            np.testing.assert_allclose(np.abs(result.lmn[k]), np.abs(lmn), atol=1e-12)
+
+        lmn = result.lmn.data
+        np.testing.assert_allclose(np.linalg.det(lmn), 1.0)
+        self.assertTrue(np.all(np.einsum("kij,kij->kj", lmn[1:], lmn[:-1]) > 0))
+
+        # Errors, eqs. 8.23 and 8.24 of Sonnerup and Scheible (1998)
+        lamb = result.lamb.data[50]
+        b_mean = np.mean(b_xyz.data[100 - 52 : 101 + 52], axis=0) @ lmn[50]
+        dphi = np.sqrt(lamb[2] / 104 * lamb[:2] / (lamb[:2] - lamb[2]) ** 2)
+        np.testing.assert_allclose(result.dphi_31[50], np.rad2deg(dphi[0]))
+        np.testing.assert_allclose(result.dphi_32[50], np.rad2deg(dphi[1]))
+        np.testing.assert_allclose(result.b_n[50], b_mean[2])
+        np.testing.assert_allclose(
+            result.b_n_err[50],
+            np.sqrt(lamb[2] / 104 + np.sum((dphi * b_mean[:2]) ** 2)),
+        )
+
+        self.assertEqual(result.lamb.attrs["UNITS"], "(nT)^2")
+        self.assertEqual(result.b_n_err.attrs["UNITS"], "nT")
+        self.assertEqual(result.lmn.attrs["COORDINATE_SYSTEM"], "GSE")
+        self.assertEqual(result.attrs["t_center"], str(b_xyz.time.data[100]))
+
+    def test_mva_nested_errors(self):
+        # The errors against the spread of 200 noise realisations, for the
+        # largest segment (151 samples, the current sheet and the regions
+        # around it)
+        b_clean, frame = self._sheet(0, n_t=151, noise=0.0)
+        normals, b_n, errors = [], [], []
+
+        for seed in range(200):
+            noise = np.random.default_rng(seed).normal(size=(151, 3))
+            b_xyz = b_clean.copy(data=b_clean.data + noise)
+            result = pyrf.mva_nested(b_xyz, b_xyz.time.data[75]).isel(width=-1)
+            sign = np.sign(np.dot(result.lmn.data[:, 2], frame[:, 2]))
+            normal = sign * result.lmn.data[:, 2]
+            normals.append([np.dot(normal, frame[:, 0]), np.dot(normal, frame[:, 1])])
+            b_n.append(sign * float(result.b_n))
+            errors.append([result.dphi_31, result.dphi_32, result.b_n_err])
+
+        errors = np.mean(errors, axis=0)
+        np.testing.assert_allclose(
+            np.rad2deg(np.std(normals, axis=0)), errors[:2], rtol=0.2
+        )
+        np.testing.assert_allclose(np.std(b_n), errors[2], rtol=0.2)
+        np.testing.assert_allclose(np.mean(b_n), 2.0, atol=3 * errors[2] / np.sqrt(200))
+
+    def test_mva_nested_nan(self):
+        # The samples with a NaN component are left out (the averages over the
+        # finite values of each pair of components gave a negative variance
+        # and NaN errors); no attributes without units or coordinate system
+        b_xyz, _ = self._sheet(1)
+        b_xyz.data[99, 0] = np.nan
+        result = pyrf.mva_nested(b_xyz, b_xyz.time.data[100])
+
+        np.testing.assert_array_equal(result.n_samples[:3], [4, 6, 8])
+        _, lamb, _ = pyrf.mva(b_xyz[[98, 100, 101, 102]])
+        np.testing.assert_allclose(result.lamb[0], lamb)
+        self.assertTrue(np.all(result.lamb > 0))
+        self.assertTrue(np.all(np.isfinite(result.b_n_err)))
+        self.assertDictEqual(result.lamb.attrs, {})
+        self.assertDictEqual(result.lmn.attrs, {})
+
+    def test_mva_nested_input(self):
+        b_xyz, _ = self._sheet(2)
+        t_c = b_xyz.time.data[100]
+
+        with self.assertRaises(TypeError):
+            pyrf.mva_nested(b_xyz.data, t_c)
+
+        for inp, t_center in [
+            (b_xyz[:, :2], t_c),
+            (b_xyz, b_xyz.time.data[0] - np.timedelta64(1, "s")),
+            (b_xyz, b_xyz.time.data[-1] + np.timedelta64(1, "s")),
+            (b_xyz, b_xyz.time.data[1]),
+        ]:
+            with self.assertRaises(ValueError):
+                pyrf.mva_nested(inp, t_center)
+
+
 @ddt
 class MvaTestCase(unittest.TestCase):
     @data("mvar", "<bn>=0", "td")

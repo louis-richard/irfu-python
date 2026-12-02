@@ -13,7 +13,7 @@ from matplotlib import dates, gridspec
 from matplotlib.widgets import Button, SpanSelector
 
 # Local imports
-from .mva import mva
+from .mva import _oriented, mva
 from .new_xyz import new_xyz
 from .norm import norm
 from .time_clip import _time_interval, time_clip
@@ -27,19 +27,6 @@ _LEGEND: dict[str, Any] = {
     "framealpha": 1,
     "bbox_to_anchor": (1, 0.5),
 }
-
-
-def _oriented(lmn):
-    r"""MVA frame with the largest component of L and of M positive, and
-    N = L x M (right-handed): the signs of the eigenvectors are arbitrary."""
-
-    out = lmn.copy()
-
-    for i in range(2):
-        out[:, i] *= np.sign(out[np.argmax(np.abs(out[:, i])), i])
-
-    out[:, 2] = np.cross(out[:, 0], out[:, 1])
-    return out
 
 
 def _units_label(axis, inp):
