@@ -11434,6 +11434,33 @@ class TsSpectrTestCase(unittest.TestCase):
 
         self.assertDictEqual(attrs, {"UNITS": "keV/(cm^2 s sr keV)"})
 
+    def test_ts_spectr_coords_attrs(self):
+        # The units of the axis, with one energy table or energies varying
+        # with time; the caller's dict unchanged
+        time = generate_timeline(64.0, 10)
+        energy = np.tile(np.arange(1.0, 3.0), (10, 1))
+        coords_attrs = {"frequency": {"UNITS": "Hz"}}
+
+        result = pyrf.ts_spectr(
+            time, energy[0], np.ones((10, 2)), "frequency", coords_attrs=coords_attrs
+        )
+        self.assertDictEqual(result.frequency.attrs, {"UNITS": "Hz"})
+
+        result.frequency.attrs["UNITS"] = "kHz"
+        self.assertDictEqual(coords_attrs, {"frequency": {"UNITS": "Hz"}})
+
+        energy[::2] *= 1.1
+        result = pyrf.ts_spectr(
+            time, energy, np.ones((10, 2)), coords_attrs={"energy": {"UNITS": "eV"}}
+        )
+        self.assertDictEqual(result.energy.attrs, {"UNITS": "eV"})
+
+        with self.assertRaisesRegex(ValueError, "'freq' is not a coordinate"):
+            pyrf.ts_spectr(time, energy[0], np.ones((10, 2)), coords_attrs={"freq": {}})
+
+        with self.assertRaisesRegex(TypeError, "coords_attrs must be a dict"):
+            pyrf.ts_spectr(time, energy[0], np.ones((10, 2)), coords_attrs="Hz")
+
     def test_ts_spectr_checks(self):
         time = generate_timeline(64.0, 10)
 
