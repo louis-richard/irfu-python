@@ -2293,6 +2293,20 @@ class C4JTestCase(unittest.TestCase):
         )
 
 
+def _rotated_about_b(n_angles=7):
+    # A pressure tensor in field-aligned coordinates (B first) with unequal
+    # perpendicular diagonals and off-diagonal terms, its perpendicular axes
+    # rotated about B by angles in [0, pi]
+    p_fac = np.array([[1.0, 0.1, 0.05], [0.1, 0.8, 0.0], [0.05, 0.0, 0.6]])
+    angles = np.linspace(0.0, np.pi, n_angles)
+    rot = np.zeros((n_angles, 3, 3))
+    rot[:, 0, 0] = 1.0
+    rot[:, 1, 1], rot[:, 1, 2] = np.cos(angles), -np.sin(angles)
+    rot[:, 2, 1], rot[:, 2, 2] = np.sin(angles), np.cos(angles)
+    p_rot = np.einsum("nij,jk,nlk->nil", rot, p_fac, rot)
+    return pyrf.ts_tensor_xyz(generate_timeline(1.0, n_angles), p_rot)
+
+
 @ddt
 class CalcAgTestCase(unittest.TestCase):
     @data(0.0, generate_data(100))
@@ -2330,17 +2344,22 @@ class CalcAgTestCase(unittest.TestCase):
 
     def test_calc_ag_perp_rotation_invariant(self):
         # Rotating the perpendicular axes about B (first axis) must not change AG
-        p_fac = np.array([[1.0, 0.1, 0.05], [0.1, 0.8, 0.0], [0.05, 0.0, 0.6]])
-        angles = np.linspace(0.0, np.pi, 7)
-        rot = np.zeros((len(angles), 3, 3))
-        rot[:, 0, 0] = 1.0
-        rot[:, 1, 1], rot[:, 1, 2] = np.cos(angles), -np.sin(angles)
-        rot[:, 2, 1], rot[:, 2, 2] = np.sin(angles), np.cos(angles)
-        p_rot = np.einsum("nij,jk,nlk->nil", rot, p_fac, rot)
-        result = pyrf.calc_ag(
-            pyrf.ts_tensor_xyz(generate_timeline(1.0, len(angles)), p_rot)
-        )
+        result = pyrf.calc_ag(_rotated_about_b())
         np.testing.assert_allclose(result.data, 0.018 / 0.962, rtol=1e-12)
+
+    def test_agyrotropy_frame(self):
+        # The four measures need field-aligned coordinates: a tensor labelled
+        # in another frame raises, one labelled FAC or not labelled passes
+        p_fac = _rotated_about_b()
+
+        for func in [pyrf.calc_ag, pyrf.calc_agyro, pyrf.calc_dng, pyrf.calc_sqrtq]:
+            with self.subTest(func=func.__name__):
+                p_gse = p_fac.assign_attrs(COORDINATE_SYSTEM="GSE")
+
+                with self.assertRaisesRegex(ValueError, "fac coordinates, not GSE"):
+                    func(p_gse)
+
+                func(p_fac.assign_attrs(COORDINATE_SYSTEM="FAC"))
 
     def test_calc_ag_nan(self):
         p_fac = np.tile(np.eye(3), (3, 1, 1))
@@ -2377,6 +2396,13 @@ class CalcAgyroTestCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             pyrf.calc_agyro(generate_ts(64.0, 100, tensor_order=1))
 
+    def test_calc_agyro_perp_rotation_invariant(self):
+        # The difference of the eigenvalues of the perpendicular block (0.8
+        # and 0.6) over their sum, for any perpendicular axes, among them
+        # those of "pp" (P22 = P33) and "qq" (P23 = 0)
+        result = pyrf.calc_agyro(_rotated_about_b())
+        np.testing.assert_allclose(result.data, 0.2 / 1.4, rtol=1e-12)
+
 
 class CalcDngTestCase(unittest.TestCase):
     def test_calc_dng_input_type(self):
@@ -2403,6 +2429,13 @@ class CalcDngTestCase(unittest.TestCase):
     def test_calc_dng_input_shape(self):
         with self.assertRaises(ValueError):
             pyrf.calc_dng(generate_ts(64.0, 100, tensor_order=1))
+
+    def test_calc_dng_perp_rotation_invariant(self):
+        # 2 |N| / tr(P) with N = P - G, G = diag(1, 0.7, 0.7): off-diagonal
+        # terms 0.1, 0.05, 0 and diagonal 0, 0.1, -0.1 (Aunai et al. 2013)
+        result = pyrf.calc_dng(_rotated_about_b())
+        expected = 2 * np.sqrt(2 * (0.1**2 + 0.05**2) + 2 * 0.1**2) / 2.4
+        np.testing.assert_allclose(result.data, expected, rtol=1e-12)
 
 
 @ddt
@@ -2516,6 +2549,15 @@ class CalcSqrtQTestCase(unittest.TestCase):
         self.assertEqual(len(result), 100)
         self.assertListEqual(list(result.dims), ["time"])
         self.assertEqual(result.attrs["TENSOR_ORDER"], 0)
+
+    def test_calc_sqrtq_perp_rotation_invariant(self):
+        # Q = 1 - 4 I2 / ((I1 - P_par) (I1 + 3 P_par)) from the invariants of P
+        # (Swisdak 2016), for any perpendicular axes
+        p_fac = _rotated_about_b()
+        i_1 = 2.4
+        i_2 = 0.8 + 0.6 + 0.48 - 0.1**2 - 0.05**2
+        expected = np.sqrt(1 - 4 * i_2 / ((i_1 - 1.0) * (i_1 + 3.0)))
+        np.testing.assert_allclose(pyrf.calc_sqrtq(p_fac).data, expected, rtol=1e-12)
 
 
 class Cart2SphTestCase(unittest.TestCase):
