@@ -107,5 +107,6 @@ def feeps_pad_spin_avg(
         dims=["time", "theta"],
         attrs={**pad.attrs},
     )
+    out.theta.attrs = dict(pad.theta.attrs)
 
     return out

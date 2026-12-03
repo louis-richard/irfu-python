@@ -103,4 +103,8 @@ def hpca_spin_sum(inp, saz, method: Literal["mean", "sum"] = "mean"):
 
     out = xr.DataArray(out_data, coords=coords, dims=dims, attrs=inp.attrs)
 
+    # The axes with their attributes (units)
+    for dim in dims[1:]:
+        out[dim].attrs = dict(inp[dim].attrs)
+
     return out

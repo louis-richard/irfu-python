@@ -244,7 +244,10 @@ def vdf_omni(
     attrs = {**vdf.data.attrs, **vdf.attrs}
     attrs = {k: attrs[k] for k in sorted(attrs)}
 
-    out = ts_spectr(time, energy, omni, attrs=attrs)
+    # The energies in the units of those of vdf (eV), also for a new grid
+    out = ts_spectr(
+        time, energy, omni, attrs=attrs, coords_attrs={"energy": dict(vdf.energy.attrs)}
+    )
 
     # Time varying energies (alternating tables): units on the data variable
     # and the other attributes global, as for vdf

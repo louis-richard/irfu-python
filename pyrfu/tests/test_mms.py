@@ -2774,6 +2774,7 @@ class EisSpecCombineScTestCase(unittest.TestCase):
             dims=["time", "energy"],
             attrs={"delta_energy_plus": energies / 10, "UNITS": "1/(cm^2 s sr keV)"},
         )
+        out.energy.attrs = {"UNITS": "keV"}
 
         if spin_avg:
             return out
@@ -2807,6 +2808,7 @@ class EisSpecCombineScTestCase(unittest.TestCase):
                 self.assertDictEqual(result.attrs["GLOBAL"], {"Project": "STP>MMS"})
                 self.assertEqual(result.attrs["UNITS"], omnis[0].attrs["UNITS"])
                 self.assertEqual(result.attrs["species"], "proton")
+                self.assertEqual(result.energy.attrs["UNITS"], "keV")
 
         # Names that differ by more than the spacecraft: none
         omnis[0].attrs["FIELDNAM"] = "mms2_epd_eis_brst_l2_extof_proton_P4_flux_omni"
@@ -3088,6 +3090,8 @@ class EisPadSpinAvgTestCase(unittest.TestCase):
         eis_pad = mms.eis_pad(eis, [0, 0, 1])
         result = mms.eis_pad_spin_avg(eis_pad, eis.spin)
         self.assertIsInstance(result, xr.DataArray)
+        self.assertEqual(result.theta.attrs["UNITS"], "deg")
+        self.assertDictEqual(result.energy.attrs, eis_pad.energy.attrs)
 
 
 @ddt
@@ -6553,6 +6557,7 @@ def _feeps_omni_4sc(values, energies=None):
         else:
             energy = energies[i]
 
+        energy = xr.DataArray(energy, dims="energy", attrs={"UNITS": "keV"})
         out.append(
             xr.DataArray(
                 np.full((4, 3), value),
@@ -6597,6 +6602,9 @@ class FeepsAvg4scTestCase(unittest.TestCase):
 
         # A time with one spacecraft less
         np.testing.assert_allclose(mms.feeps_avg_4sc(omni, method="sum").data[2], 6.0)
+
+        # The energies in keV, as those of the spacecraft
+        self.assertEqual(result.energy.attrs["UNITS"], "keV")
 
         # Default from the units of the first spacecraft
         omni[0].attrs["units_name"] = "counts"
@@ -7265,6 +7273,7 @@ class FeepsPadSpinAvgTestCase(unittest.TestCase):
         feeps_pad = mms.feeps_pad(feeps_alle, generate_ts(64.0, 100, tensor_order=1))
         result = mms.feeps_pad_spin_avg(feeps_pad, feeps_alle.spinsectnum)
         self.assertIsInstance(result, xr.DataArray)
+        self.assertEqual(result.theta.attrs["UNITS"], "deg")
 
     def test_feeps_pad_spin_avg_input_types(self):
         feeps_alle = _feeps_split("srvy", "electron", 1)
@@ -8061,6 +8070,7 @@ class FeepsSpinAvgTestCase(unittest.TestCase):
 
         result = mms.feeps_spin_avg(feeps_omni, feeps_alle.spinsectnum)
         self.assertIsInstance(result, xr.DataArray)
+        self.assertEqual(result.energy.attrs["UNITS"], "keV")
 
     def test_feeps_spin_avg_method(self):
         # Mean, sum or quadrature of the samples of a spin, by default from the
@@ -12919,6 +12929,16 @@ class VdfOmniTestCase(unittest.TestCase):
         result = mms.vdf_omni(generate_vdf(64.0, 100, (32, 32, 16)), method)
         self.assertIsInstance(result, xr.DataArray)
 
+    def test_vdf_omni_energy_units(self):
+        # The energies with the attributes (units) of those of vdf, for one
+        # energy table (coordinate) and alternating tables (variable)
+        for energy01, kind in [(False, xr.DataArray), (True, xr.Dataset)]:
+            vdf = generate_vdf(64.0, 10, (32, 32, 16), energy01=energy01)
+            vdf.energy.attrs = {"UNITS": "eV"}
+            result = mms.vdf_omni(vdf)
+            self.assertIsInstance(result, kind)
+            self.assertDictEqual(result.energy.attrs, {"UNITS": "eV"})
+
     @staticmethod
     def _vdf(energy01=False):
         # f = (i_energy + 1) (i_theta + 1) on FPI-like theta (centres of 16 bins)
@@ -13715,8 +13735,8 @@ def _spectr_pad(n_t=3, n_pitch=12, alternating=False):
     return xr.Dataset(
         {
             "data": (["time", "idx0", "idx1"], data, {"UNITS": "s^3/cm^6"}),
-            "energy": (["time", "idx0"], energy),
-            "theta": (["time", "idx1"], np.tile(pitch, (n_t, 1))),
+            "energy": (["time", "idx0"], energy, {"UNITS": "eV"}),
+            "theta": (["time", "idx1"], np.tile(pitch, (n_t, 1)), {"UNITS": "deg"}),
             "time": time,
             "idx0": np.arange(32),
             "idx1": np.arange(n_pitch),
@@ -13743,6 +13763,7 @@ class VdfSpectrTestCase(unittest.TestCase):
         spec = mms.vdf_spectr(pad, "energy", indices=[0, 11])
         np.testing.assert_allclose(spec.data[1], np.arange(32.0) + 0.055)
         self.assertTupleEqual(spec.dims, ("time", "energy"))
+        self.assertEqual(spec.energy.attrs["UNITS"], "eV")
 
         # One pitch angle: the energy spectrogram by default; alternating
         # tables: a Dataset with the energies of each time
@@ -16666,6 +16687,7 @@ class HpcaSpinSumTestCase(unittest.TestCase):
             dims=["time", "polar", "energy"],
             attrs={"UNITS": "cm^-2 s^-1 sr^-1 eV^-1"},
         )
+        inp.energy.attrs = {"UNITS": "eV"}
         return inp, pyrf.ts_scalar(time, np.asarray(start_az, dtype=float))
 
     def test_hpca_spin_sum(self):
@@ -16683,6 +16705,7 @@ class HpcaSpinSumTestCase(unittest.TestCase):
             np.testing.assert_array_equal(result.time.data, saz.time.data[[0, 16, 32]])
             self.assertEqual(result.dims, inp.dims)
             self.assertDictEqual(result.attrs, inp.attrs)
+            self.assertDictEqual(result.energy.attrs, {"UNITS": "eV"})
 
     def test_hpca_spin_sum_nan(self):
         # The samples without data are left out; a spin without data is NaN
