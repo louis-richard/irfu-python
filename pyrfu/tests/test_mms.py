@@ -12878,6 +12878,27 @@ class Scpot2NeTestCase(unittest.TestCase):
         np.testing.assert_allclose(params, i_ph, rtol=1e-4)
         np.testing.assert_allclose(n_esc.data, n_e.data, rtol=1e-4)
 
+    def test_scpot2ne_aspoc(self):
+        # Photoelectron current = electron + ASPOC currents (0.5 muA): the
+        # density from the potential is the density, NaN where the ASPOC
+        # current (5 muA, no density measured) exceeds the photoelectron one
+        i_ph, sc_pot, n_e, t_e = self._case()
+        v_sc = sc_pot.data
+        current = i_ph[0] * np.exp(-v_sc / i_ph[1]) + i_ph[2] * np.exp(-v_sc / i_ph[3])
+        i_aspoc = np.full(len(v_sc), 0.5)
+        i_aspoc[-20:] = 5.0
+        n_e.data *= 1 - i_aspoc / current
+        n_e.data[-20:] = np.nan
+        i_aspoc = pyrf.ts_scalar(sc_pot.time.data, i_aspoc, {"UNITS": "uA"})
+
+        with self.assertLogs("pyrfu.mms.scpot2ne", "WARNING") as logs:
+            n_esc, *params = mms.scpot2ne(sc_pot, n_e, t_e, i_aspoc)
+
+        np.testing.assert_allclose(params, i_ph, rtol=1e-4)
+        np.testing.assert_allclose(n_esc.data[:-20], n_e.data[:-20], rtol=1e-4)
+        self.assertTrue(np.all(np.isnan(n_esc.data[-20:])))
+        self.assertIn("20 of 400", logs.output[0])
+
     def test_scpot2ne_scalar_temperature(self):
         # A scalar temperature gives the result of the tensor with that trace
         _, sc_pot, n_e, t_e = self._case()
