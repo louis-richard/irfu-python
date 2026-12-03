@@ -6,6 +6,7 @@ import numpy as np
 
 # Local imports
 from pyrfu._core.frames import _check_frames
+from pyrfu._core.units import _check_units
 
 from .calc_dt import calc_dt
 from .filt import filt
@@ -36,9 +37,11 @@ def match_phibe_dir(
     Parameters
     ----------
     b_xyz : xarray.DataArray
-        Time series of the magnetic field (to be filtered if f is given).
+        Time series of the magnetic field in nT (to be filtered if f is
+        given).
     e_xyz : xarray.DataArray
-        Time series of the electric field (to be filtered if f is given).
+        Time series of the electric field in mV/m (to be filtered if f is
+        given).
     angles : array_like, Optional
         The angles in degrees to try, in the plane perpendicular to the mean
         magnetic field. Default is 1, 4, 7, ..., 358.
@@ -82,6 +85,10 @@ def match_phibe_dir(
 
     # The magnetic and electric fields in one coordinate system (checked)
     _check_frames({"b_xyz": b_xyz, "e_xyz": e_xyz})
+
+    # In nT and mV/m, as match_phibe_v
+    _check_units(b_xyz, "nT", "b_xyz")
+    _check_units(e_xyz, "mV/m", "e_xyz")
 
     # Resample B to E if they have different size
     b_xyz = resample(b_xyz, e_xyz)

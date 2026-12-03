@@ -8,7 +8,7 @@ from xarray import DataArray
 
 # Local imports
 from pyrfu._core.frames import _check_frames, _frame_attrs
-from pyrfu._core.units import _attrs, _units
+from pyrfu._core.units import _attrs, _check_units, _units
 from pyrfu.pyrf.resample import resample
 from pyrfu.pyrf.ts_scalar import ts_scalar
 from pyrfu.pyrf.ts_vec_xyz import ts_vec_xyz
@@ -27,7 +27,8 @@ def dec_par_perp(
         Time series of the field to decompose (3 components; with
         flag_spin_plane, 2 or 3, of which x and y are used).
     b_bgd : xarray.DataArray
-        Time series of the background magnetic field (3 components).
+        Time series of the background magnetic field in nT (3 components),
+        its magnitude taken as 1e-3 nT where it is smaller.
     flag_spin_plane : bool, Optional
         Flag if True gives the projection in XY plane.
 
@@ -101,6 +102,9 @@ def dec_par_perp(
     b_bgd = resample(b_bgd, inp)
 
     # Get times and data
+    # The floor of |B| in nT
+    _check_units(b_bgd, "nT", "b_bgd")
+
     inp_time = inp.time.data
     inp_data = inp.data
     b_bgd_data = b_bgd.data

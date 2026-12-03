@@ -109,5 +109,6 @@ def xyz_frame(x, y, time=None):
 
     out = ts_tensor_xyz(ref.data, np.stack([x_hat, y_hat, z_hat], axis=2))
     out.attrs["xyz"] = "columns"
+    out.attrs["UNITS"] = ""
 
     return out

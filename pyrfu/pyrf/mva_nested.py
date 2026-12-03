@@ -6,6 +6,8 @@ import numpy as np
 import xarray as xr
 
 # Local imports
+from pyrfu._core.units import _power
+
 from .mva import _oriented, _variance_frame
 
 
@@ -147,10 +149,10 @@ def mva_nested(inp, t_center):
     )
 
     # Units and coordinate system of inp, if it has them
-    attrs = {"lamb": {}, "lmn": {}, "b_n": {}}
+    attrs = {"lamb": {}, "lmn": {"UNITS": ""}, "b_n": {}}
 
     if inp.attrs.get("UNITS"):
-        attrs["lamb"]["UNITS"] = f"({inp.attrs['UNITS']})^2"
+        attrs["lamb"]["UNITS"] = _power(inp.attrs["UNITS"], 2)
         attrs["b_n"]["UNITS"] = inp.attrs["UNITS"]
 
     if inp.attrs.get("COORDINATE_SYSTEM"):

@@ -171,6 +171,7 @@ def c_4_drifts_gc(
     curv_b = c_4_grad(r_mms, b_mms, "curv").data
 
     # E x B drift
+    _check_units(e_mms[0], "mV/m", "e_mms")
     v_exb = e_vxb(avg_4sc(e_mms), avg_4sc(b_mms), "exb")
 
     # W / q in V, B in nT and gradients per km: 1e3 for km/s

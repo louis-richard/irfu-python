@@ -15,7 +15,7 @@ from scipy import fft
 # Local imports
 from pyrfu._core.frames import _check_frames
 from pyrfu._core.time import _unix
-from pyrfu._core.units import _check_units, _power, _ratio, _units
+from pyrfu._core.units import _check_same_units, _check_units, _power, _ratio, _units
 from pyrfu.pyrf.calc_fs import calc_fs
 from pyrfu.pyrf.cart2sph import cart2sph
 from pyrfu.pyrf.convert_fac import convert_fac
@@ -625,6 +625,7 @@ def ebsp(
     b_bgd = resample(b_bgd, db_xyz, **{"f_s": fs_b})
 
     if flag_full_b_db:
+        _check_same_units([db_xyz, b_bgd], "full field and background field")
         b_xyz = db_xyz
         res["full_b"] = b_xyz
         db_xyz = db_xyz - b_bgd
@@ -1016,5 +1017,10 @@ def ebsp(
         _set_units(res, ["dop", "dop2d", "planarity", "ellipticity"], "")
 
         _set_units(res, ["k_tp"], "deg")
+
+    # The frequency axis of the spectra
+    for value in res.values():
+        if isinstance(value, xr.DataArray) and "frequency" in value.coords:
+            value["frequency"].attrs["UNITS"] = "Hz"
 
     return res

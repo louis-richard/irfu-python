@@ -107,7 +107,7 @@ def eig_ts(inp: DataArray) -> tuple[DataArray, DataArray, DataArray, DataArray]:
     )
 
     # The eigenvectors are dimensionless
-    attrs = {k: v for k, v in inp.attrs.items() if k != "UNITS"}
+    attrs = {**inp.attrs, "UNITS": ""}
     v_1 = ts_vec_xyz(time, eig_vec[:, :, 0], attrs)
     v_2 = ts_vec_xyz(time, eig_vec[:, :, 1], attrs)
     v_3 = ts_vec_xyz(time, eig_vec[:, :, 2], attrs)

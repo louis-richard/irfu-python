@@ -14,6 +14,8 @@ from scipy import constants, interpolate, optimize
 from scipy.spatial.transform import Rotation as R
 
 # Local imports
+from pyrfu._core.units import _check_units
+
 from ..constants import R_E
 
 __all__ = ["shock_normal"]
@@ -42,7 +44,8 @@ def shock_normal(spec, leq90: bool = True):
         * v_d : Downstream plasma bulk velocity.
         * n_u : Upstream number density (cm^-3).
         * n_d : Downstream number density.
-        * r_xyz : Spacecraft position in time series format of 1x3 vector. Optional.
+        * r_xyz : Spacecraft position in km, a time series or a 1x3 vector.
+          Optional.
         * d2u : Down-to-up, is 1 or -1. Optional.
         * dt_f : Time duration of shock foot (s). Optional.
         * f_cp : Reflected ion gyrofrequency (Hz). Optional.
@@ -410,6 +413,7 @@ def _shock_model(spec, *args):
     # sc position in GSE (or GSM or whatever) in Earth radii
     if isinstance(spec["r_xyz"], xr.DataArray):
         # Time series
+        _check_units(spec["r_xyz"], "km", "r_xyz")
         r_sc = np.mean(spec["r_xyz"].data, axis=0) / R_E
     elif isinstance(spec["r_xyz"], (np.ndarray, list)) and len(spec["r_xyz"]) == 3:
         # Array like

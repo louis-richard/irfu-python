@@ -150,6 +150,7 @@ def psd(
     out = xr.DataArray(
         p_xx, coords=coords, dims=["f", *inp.dims[1:]], attrs=_attrs({}, units)
     )
+    out["f"].attrs["UNITS"] = "Hz"
 
     if confidence is None:
         return out
@@ -194,5 +195,6 @@ def psd(
         dims=[*out.dims, "bound"],
         attrs={**out.attrs, "confidence": confidence, "edf": edf},
     )
+    out_ci["f"].attrs["UNITS"] = "Hz"
 
     return out, out_ci

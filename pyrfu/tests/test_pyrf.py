@@ -1628,6 +1628,18 @@ class UnitsSpectraTestCase(unittest.TestCase):
 
         for out, units in zip(outs, ["nT^2/Hz", "deg", "", "", ""]):
             self.assertEqual(out.attrs["UNITS"], units)
+            self.assertEqual(out.frequency.attrs["UNITS"], "Hz")
+
+    def test_units_coordinates(self):
+        # The frequency axis of psd (with its confidence interval) in Hz, the
+        # lag of autocorr in s
+        b_x = self.b_xyz[:, 0]
+        p_xx, p_ci = pyrf.psd(b_x, confidence=0.9)
+
+        self.assertEqual(pyrf.psd(b_x).f.attrs["UNITS"], "Hz")
+        self.assertEqual(p_xx.f.attrs["UNITS"], "Hz")
+        self.assertEqual(p_ci.f.attrs["UNITS"], "Hz")
+        self.assertEqual(pyrf.autocorr(b_x).lag.attrs["UNITS"], "s")
 
     def test_units_ebsp(self):
         t_sec = np.arange(1024) / 64.0
@@ -1658,6 +1670,22 @@ class UnitsSpectraTestCase(unittest.TestCase):
 
         self.assertNotIn("UNITS", res["pf_rtp"].attrs)
 
+        # The frequency axis in Hz on every spectrum
+        for key in ["bb_xxyyzzss", "ee_ss", "pf_xyz", "dop", "k_tp"]:
+            self.assertEqual(res[key].frequency.attrs["UNITS"], "Hz")
+
+        # The full field and the background field subtracted: same units
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            pyrf.ebsp(
+                e_xyz,
+                d_b,
+                d_b,
+                b_0.assign_attrs(UNITS="T"),
+                None,
+                [1.0, 10.0],
+                full_b_db=True,
+            )
+
         # The Poynting flux assumes mV/m and nT
         e_xyz.attrs["UNITS"] = "V/m"
         with self.assertWarnsRegex(UserWarning, "e_xyz is assumed in mV/m"):
@@ -1677,6 +1705,13 @@ class UnitsVectorTestCase(unittest.TestCase):
             self.time, rng.normal(size=(64, 3)), {"UNITS": "mV/m"}
         )
 
+    def test_units_dec_par_perp_floor(self):
+        # |B| is floored at 1e-3 nT: B in nT
+        b_t = self.b_xyz.assign_attrs(UNITS="T")
+
+        with self.assertWarnsRegex(UserWarning, "b_bgd is assumed in nT"):
+            pyrf.dec_par_perp(self.e_xyz, b_t)
+
     def test_units_vector_algebra(self):
         n_s = pyrf.ts_scalar(self.time, np.ones(64), {"UNITS": "cm^-3"})
         r_xyz = pyrf.ts_vec_xyz(self.time, np.tile([1.0, 0.0, 0.0], (64, 1)))
@@ -1691,6 +1726,11 @@ class UnitsVectorTestCase(unittest.TestCase):
         ]
         a_para, a_perp, alpha = pyrf.dec_par_perp(self.e_xyz, self.b_xyz)
         cases += [(a_para, "mV/m"), (a_perp, "mV/m"), (alpha, "rad")]
+        tensor = pyrf.ts_tensor_xyz(
+            self.time, np.tile(np.diag([3.0, 2.0, 1.0]), (64, 1, 1)), {"UNITS": "nPa"}
+        )
+        cases += [(v, "") for v in pyrf.eig_ts(tensor)[1:]]
+        cases += [(pyrf.xyz_frame(self.b_xyz, self.e_xyz), "")]
 
         for i, (out, units) in enumerate(cases):
             with self.subTest(i=i, units=units):
@@ -6994,6 +7034,14 @@ class MatchPhibeTestCase(unittest.TestCase):
             time, np.outer(d_b, [0.0, 0.0, 1.0]) + [0, 0, self.b_0]
         )
 
+    def test_match_phibe_dir_units(self):
+        # B in nT and E in mV/m, as match_phibe_v
+        with self.assertWarnsRegex(UserWarning, "b_xyz is assumed in nT"):
+            pyrf.match_phibe_dir(self.b_xyz.assign_attrs(UNITS="T"), self.e_xyz)
+
+        with self.assertWarnsRegex(UserWarning, "e_xyz is assumed in mV/m"):
+            pyrf.match_phibe_dir(self.b_xyz, self.e_xyz.assign_attrs(UNITS="V/m"))
+
     def test_match_phibe_dir_values(self):
         b_data = self.b_xyz.data.copy()
         x_, _, z_, corr_vec, int_e_dt, b_z, b_0, *_ = pyrf.match_phibe_dir(
@@ -7410,7 +7458,8 @@ class MvaNestedTestCase(unittest.TestCase):
             np.sqrt(lamb[2] / 104 + np.sum((dphi * b_mean[:2]) ** 2)),
         )
 
-        self.assertEqual(result.lamb.attrs["UNITS"], "(nT)^2")
+        self.assertEqual(result.lamb.attrs["UNITS"], "nT^2")
+        self.assertEqual(result.lmn.attrs["UNITS"], "")
         self.assertEqual(result.b_n_err.attrs["UNITS"], "nT")
         self.assertEqual(result.lmn.attrs["COORDINATE_SYSTEM"], "GSE")
         self.assertEqual(result.attrs["t_center"], str(b_xyz.time.data[100]))
@@ -7453,7 +7502,7 @@ class MvaNestedTestCase(unittest.TestCase):
         self.assertTrue(np.all(result.lamb > 0))
         self.assertTrue(np.all(np.isfinite(result.b_n_err)))
         self.assertDictEqual(result.lamb.attrs, {})
-        self.assertDictEqual(result.lmn.attrs, {})
+        self.assertDictEqual(result.lmn.attrs, {"UNITS": ""})
 
     def test_mva_nested_input(self):
         b_xyz, _ = self._sheet(2)
@@ -7777,7 +7826,7 @@ class EigTsTestCase(unittest.TestCase):
 
         self.assertListEqual(list(result[0].dims), ["time", "idx"])
         self.assertEqual(result[0].attrs["UNITS"], "nPa")
-        self.assertNotIn("UNITS", result[1].attrs)
+        self.assertEqual(result[1].attrs["UNITS"], "")
         self.assertEqual(result[1].attrs["COORDINATE_SYSTEM"], "gse")
         self.assertDictEqual(inp.attrs, {**attrs, "TENSOR_ORDER": 2})
 
@@ -7967,6 +8016,15 @@ class WaveDetectionTestCase(unittest.TestCase):
         self.assertEqual(result.mask.dims, ("time", "frequency"))
         self.assertEqual(result.power.attrs["UNITS"], "nT^2/Hz")
         self.assertEqual(result.attrs["threshold"], 2.0)
+
+    def test_wave_detection_units(self):
+        # The frequency axis in Hz; the noise levels (nT^2/Hz) assume B in nT
+        b_wave, b_bgd = self._series(2048.0, 4.0, 10.0, (56.0, 0.1, 1, 1.0, 3.0), 1e-3)
+        result = pyrf.wave_detection(b_wave, b_bgd, 1e-7)
+        self.assertEqual(result.frequency.attrs["UNITS"], "Hz")
+
+        with self.assertWarnsRegex(UserWarning, "b_wave is assumed in nT"):
+            pyrf.wave_detection(b_wave.assign_attrs(UNITS="pT"), b_bgd, 1e-7)
 
     def test_wave_detection_polarization(self):
         # Left-handed: not a whistler, unless the ellipticity cut is removed
@@ -9288,6 +9346,25 @@ class ShockNormalTestCase(unittest.TestCase):
         self.assertEqual(result["info"]["msh"], 0.0)
         self.assertEqual(result["info"]["vsh"], 0.0)
 
+    def test_shock_normal_units(self):
+        # The position in km (Earth radii from km)
+        spec = {
+            "b_u": np.array([5.0, 3.0, -2.0]),
+            "b_d": np.array([12.0, 15.0, -8.0]),
+            "v_u": np.array([-450.0, 20.0, 10.0]),
+            "v_d": np.array([-180.0, 40.0, 25.0]),
+            "n_u": 5.0,
+            "n_d": 18.0,
+            "r_xyz": pyrf.ts_vec_xyz(
+                generate_timeline(1.0, 2),
+                np.tile(np.array([12.0, 3.0, 1.0]) * 6.371e6, (2, 1)),
+                {"UNITS": "m"},
+            ),
+        }
+
+        with self.assertWarnsRegex(UserWarning, "r_xyz is assumed in km"):
+            pyrf.shock_normal(spec)
+
     def test_shock_normal_models_read_once(self):
         # shock_models_parameters.json is read once, and the Slavin-Holzer
         # alpha of each call (from v_u) doesn't change the cache
@@ -10101,6 +10178,14 @@ class C4DriftsGcTestCase(unittest.TestCase):
         ]
         return r_mms, e_mms, b_mms
 
+    def test_c_4_drifts_gc_units(self):
+        # E in mV/m (the E x B drift in km/s)
+        r_mms, e_mms, b_mms = self._fields(lambda r: [0.0, 0.0, 20.0])
+        e_v = [e_xyz.assign_attrs(UNITS="V/m") for e_xyz in e_mms]
+
+        with self.assertWarnsRegex(UserWarning, "e_mms is assumed in mV/m"):
+            pyrf.c_4_drifts_gc(r_mms, e_v, b_mms, "ions")
+
     def test_c_4_drifts_gc_gradient(self):
         # B = (B0 + g x) z: E x B = -E / B0 y (50 km/s), gradient drift
         # W g / (q B0^2) y (250 km/s for 1 keV protons, g = 0.1 nT/km, B0 =
@@ -10220,6 +10305,20 @@ class C4DriftsFluidTestCase(unittest.TestCase):
     @staticmethod
     def _gyrotropic(p_para, p_perp):
         return lambda r, b: p_perp * np.eye(3) + (p_para - p_perp) * np.outer(b, b)
+
+    def test_c_4_drifts_fluid_units(self):
+        # E in mV/m (the E x B drift in km/s)
+        inputs = list(
+            self._inputs(
+                lambda r: [0.0, 0.0, 20.0],
+                lambda r, b: 0.1 * np.eye(3),
+                lambda r, t: [100.0, 0.0, 50.0],
+            )
+        )
+        inputs[1] = [e_xyz.assign_attrs(UNITS="V/m") for e_xyz in inputs[1]]
+
+        with self.assertWarnsRegex(UserWarning, "e_mms is assumed in mV/m"):
+            pyrf.c_4_drifts_fluid(*inputs, "ions")
 
     def test_c_4_drifts_fluid_diamagnetic(self):
         # B = 20 nT z, p = 0.1 + 1e-3 x nPa (isotropic), V = (100, 0, 50)
@@ -12859,6 +12958,13 @@ class SpinEpochTestCase(unittest.TestCase):
         np.testing.assert_allclose(result.data, expected, rtol=0, atol=1e-12)
         self.assertTrue(np.all(np.isfinite(result.data)))
         xr.testing.assert_identical(result.time, inp.time)
+
+    def test_spin_epoch_units(self):
+        # The phase in degrees
+        inp, phase, _, _ = self._signal()
+
+        with self.assertWarnsRegex(UserWarning, "phase is assumed in deg"):
+            pyrf.spin_epoch(inp, phase.assign_attrs(UNITS="rad"))
 
     def test_spin_epoch_periodic(self):
         # A signal synchronous with the spin is its own model (to the

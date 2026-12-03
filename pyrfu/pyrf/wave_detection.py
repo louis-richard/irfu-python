@@ -413,6 +413,7 @@ def wave_detection(
         raise ValueError("background must be 'mean' or 'median'")
 
     _check_units(b_bgd, "nT", "b_bgd")
+    _check_units(b_wave, "nT", "b_wave")
 
     # Band of the spectra over the whole input
     f_c = _gyrofrequency(b_bgd, b_wave, options["mass"])
@@ -502,7 +503,11 @@ def wave_detection(
             "power": (["time", "frequency"], power, {"UNITS": "nT^2/Hz"}),
             "mask": (["time", "frequency"], mask),
         },
-        coords={"time": time, "frequency": freq, "packet": np.arange(n_packets)},
+        coords={
+            "time": time,
+            "frequency": ("frequency", freq, {"UNITS": "Hz"}),
+            "packet": np.arange(n_packets),
+        },
         attrs={
             "wave": wave,
             "min_psd": min_psd,
