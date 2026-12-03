@@ -19,6 +19,7 @@ from .db_init import _read_config
 from .get_data import _resolve_source, get_data
 from .list_files_aws import _bucket_and_prefix, _s3_resource
 from .list_files_sdc import LASP_PUBL, SDC_TIMEOUT, _login_lasp
+from .vdf_convert import vdf_convert
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +106,8 @@ def remove_edist_background(
     Parameters
     ----------
     vdf : xarray.Dataset
-        Measured electron velocity distribution function.
+        Measured electron velocity distribution function, in any units of
+        `vdf_convert` (``UNITS``).
     n_sec : float, Optional
         Artificial secondary electron density (isotropic): `n_sec` times the
         photoelectron model averaged over azimuth (NaN bins left out) is also
@@ -127,11 +129,19 @@ def remove_edist_background(
     Returns
     -------
     vdf_new : xarray.Dataset
-        Electron VDF with photoelectrons removed.
+        Electron VDF with photoelectrons removed, in the units of `vdf`.
     vdf_bkg : xarray.Dataset
-        Photoelectron VDF.
+        Photoelectron VDF, in the units of `vdf`.
     photoe_scle : float
         Scaling factor of the des-moms files (cm^-3), whatever `n_art`.
+
+    Raises
+    ------
+    ValueError
+        If the units of `vdf` (``UNITS``) are missing or not supported, or
+        if the spacecraft is not MMS1 to MMS4.
+    TypeError
+        If the data rate of `vdf` is neither burst nor fast.
 
     Notes
     -----
@@ -169,6 +179,12 @@ def remove_edist_background(
             https://doi.org/10.48322/VSHD-SV21
 
     """
+
+    # The photoelectron model is a phase-space density in s^3/cm^6: the
+    # background is removed in these units, and the outputs are in those of
+    # vdf
+    units = vdf.data.attrs.get("UNITS")
+    vdf_psd = vdf_convert(vdf, "s^3/cm^6")
 
     # Time interval of VDF
     tint = list(datetime642iso8601(vdf.time.data[[0, -1]]))
@@ -275,16 +291,16 @@ def remove_edist_background(
 
     # Background-subtracted distributions, negative values (and background)
     # set to 0
-    vdf_new = vdf.data.data - bkg_data
+    vdf_new = vdf_psd.data.data - bkg_data
     vdf_new[vdf_new < 0] = 0.0
     bkg_data[bkg_data < 0] = 0.0
-    vdf_new = vdf_new.astype(vdf.data.data.dtype, copy=False)
-    bkg_data = bkg_data.astype(vdf.data.data.dtype, copy=False)
+    vdf_new = vdf_new.astype(vdf_psd.data.data.dtype, copy=False)
+    bkg_data = bkg_data.astype(vdf_psd.data.data.dtype, copy=False)
 
     # Construct the new VDFs (copies, so the attributes of the input and of the
     # two outputs are independent)
     glob_attrs = dict(vdf.attrs)
-    vdf_attrs = dict(vdf.data.attrs)
+    vdf_attrs = {**vdf.data.attrs, "UNITS": "s^3/cm^6"}
     coords_attrs = {k: dict(vdf[k].attrs) for k in ["time", "energy", "phi", "theta"]}
 
     vdf_new = ts_skymap(
@@ -309,5 +325,9 @@ def remove_edist_background(
         glob_attrs=glob_attrs,
     )
     vdf_bkg.attrs = dict(glob_attrs)
+
+    # Back to the units of vdf
+    vdf_new = vdf_convert(vdf_new, units)
+    vdf_bkg = vdf_convert(vdf_bkg, units)
 
     return vdf_new, vdf_bkg, photoe_scle

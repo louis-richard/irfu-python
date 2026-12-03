@@ -13,8 +13,8 @@ from pyrfu.mms._internal.psd_units import (
 )
 
 # The units of the distributions, in one place.
-# Phase-space densities: factor to s^3/m^6
-_PSD = {"s^3/cm^6": 1e12, "s^3/m^6": 1.0, "s^3/km^6": 1e-18}
+# Phase-space densities: factor to s^3/m^6 ("cm^-6 s^3" in the HPCA files)
+_PSD = {"s^3/cm^6": 1e12, "cm^-6 s^3": 1e12, "s^3/m^6": 1.0, "s^3/km^6": 1e-18}
 
 # Differential energy fluxes (all the same quantity; "1/(cm^2 s sr)" is the
 # name def2psd accepts)
@@ -142,7 +142,8 @@ def vdf_convert(vdf, units: str):
         "s^3/km^6"), a differential energy flux ("keV/(cm^2 s sr keV)" or
         "eV/(cm^2 s sr eV)") or a differential particle flux
         ("1/(cm^2 s sr keV)", "1/(cm^2 s sr eV)"). The input units are taken
-        from ``UNITS`` and are one of these (case-insensitive).
+        from ``UNITS`` and are one of these (case-insensitive), or
+        "cm^-6 s^3" (s^3/cm^6, as in the HPCA files).
 
     Returns
     -------
@@ -152,7 +153,8 @@ def vdf_convert(vdf, units: str):
     Raises
     ------
     ValueError
-        If the input or new units, or the species, are not supported.
+        If `vdf` has no ``UNITS``, or if the input or new units, or the
+        species, are not supported.
 
     Notes
     -----

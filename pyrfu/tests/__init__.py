@@ -177,7 +177,7 @@ def generate_vdf(
     shape: Sequence[int],
     energy01: Optional[bool] = None,
     species: Optional[str] = None,
-    units: Optional[str] = None,
+    units: str = "s^3/cm^6",
 ) -> Dataset:
     r"""Generate skymap for testings
 
@@ -194,7 +194,7 @@ def generate_vdf(
     species : str, Optional
         Species of the vdf.
     units : str, Optional
-        Units of the vdf.
+        Units of the vdf. Default is "s^3/cm^6", as FPI.
 
     Returns
     -------

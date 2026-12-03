@@ -12,6 +12,7 @@ import xarray as xr
 # Local imports
 from pyrfu._core.deprecation import deprecated_kwarg
 from pyrfu._core.kinematics import _energy_to_speed
+from pyrfu._core.units import _check_units
 from pyrfu.mms._internal.psd_units import _factor, _is_relativistic, _mass_ratio
 from pyrfu.mms._internal.vdf_bins import _charge, _check_time_attrs, _mass
 from pyrfu.mms.vdf_convert import vdf_convert
@@ -344,6 +345,7 @@ def reduce(
     if sc_pot is None:
         sc_pot = ts_scalar(vdf_time.data, np.zeros(n_t))
 
+    _check_units(sc_pot, "V", "sc_pot")
     sc_pot = resample(sc_pot, vdf_time).data
 
     # Potential energy (eV) of the particles at the spacecraft, q V: the

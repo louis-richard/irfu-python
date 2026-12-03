@@ -7,7 +7,7 @@ import numpy as np
 # Local imports
 from ..pyrf.ts_skymap import ts_skymap
 from .get_hpca_dist import get_hpca_dist
-from .vdf_convert import vdf_convert
+from .vdf_convert import _DPF, vdf_convert
 
 
 def _circular_mean(angles, axis):
@@ -46,7 +46,9 @@ def hpca_skymap(
     Parameters
     ----------
     inp : xarray.DataArray
-        HPCA ion spec; [nt, npo16, ner63], e.g. ``dpfoplus_hpca_brst_l2``.
+        HPCA ion spec; [nt, npo16, ner63], e.g. ``dpfoplus_hpca_brst_l2``: a
+        differential particle flux per unit energy per charge (``UNITS``
+        1/(cm^2 s sr eV) in the files).
     azimuth : xarray.DataArray
         Azimuthal angles per energy; [nT, naz16, npo16, ner63], as for
         :func:`pyrfu.mms.get_hpca_dist`.
@@ -70,6 +72,11 @@ def hpca_skymap(
         of the look directions, with their widths (``delta_phi_*``,
         ``delta_theta_*``), the ``species`` (e.g. "oxygen+") and ``charge``.
         NaN for the half-spins not complete in `inp`.
+
+    Raises
+    ------
+    ValueError
+        If `inp` is not a differential particle flux (``UNITS``).
 
     See Also
     --------
@@ -96,6 +103,12 @@ def hpca_skymap(
     moments differ from those of SPEDAS by this alone.
 
     """
+
+    # A flux per unit E/q, made a flux per unit kinetic energy below
+    units = inp.attrs.get("UNITS")
+
+    if str(units).lower() not in _DPF:
+        raise ValueError(f"inp must be a differential particle flux, not {units}")
 
     dist = get_hpca_dist(inp, azimuth, elevation, source, data_path)
 

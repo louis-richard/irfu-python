@@ -6,6 +6,7 @@ import numpy as np
 
 # Local imports
 from pyrfu.mms._internal.epd import _half_spins, _hpca_elevations
+from pyrfu.mms._internal.psd_units import _data_and_units
 
 mass_and_charge = {
     "hydrogen+": [1.04535e-2, 1],
@@ -18,10 +19,10 @@ mass_and_charge = {
 
 def _units_name(inp):
     r"""Units name of the SPEDAS structure from the UNITS of inp, as IDL SPEDAS
-    from the variable name: "df_cm" for a phase-space density (cm^-6 s^3) and
-    without UNITS, "flux" for a flux (1/(cm^2 s sr eV))."""
+    from the variable name: "df_cm" for a phase-space density (cm^-6 s^3),
+    "flux" for a flux (1/(cm^2 s sr eV)). Raises ValueError without UNITS."""
 
-    units = str(inp.attrs.get("UNITS", "s^3"))
+    units = str(_data_and_units(inp)[1])
 
     if "sr" in units:
         return "flux"

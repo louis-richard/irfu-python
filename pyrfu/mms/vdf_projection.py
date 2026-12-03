@@ -13,6 +13,7 @@ from xarray import Dataset
 # Local imports
 from pyrfu._core.kinematics import _energy_to_speed
 from pyrfu.mms._internal.psd_units import (
+    _data_and_units,
     _is_relativistic,
     _output,
     _relativistic_factor,
@@ -462,7 +463,7 @@ def vdf_projection(
     # The relativistic phase-space density, projected with the relativistic
     # speeds: that of the FPI, HPCA and EIS files times 2 gamma^5 / (gamma + 1)
     data = vdf.data.data
-    units = str(vdf.data.attrs.get("UNITS", ""))
+    units = str(_data_and_units(vdf)[1])
 
     if not _is_relativistic(vdf) and units.lower() in _PSD:
         vdf = _output(vdf, data * _relativistic_factor(vdf, data), units)

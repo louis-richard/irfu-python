@@ -2549,6 +2549,14 @@ class EisSkymapTestCase(unittest.TestCase):
         out.energy.attrs = {"UNITS": "keV"}
         return out
 
+    def test_eis_skymap_energy_units(self):
+        # The energies are assumed in keV (made eV): others warn
+        ang_ang = self._ang_ang([0.0])
+        ang_ang.energy.attrs["UNITS"] = "eV"
+
+        with self.assertWarnsRegex(UserWarning, "energy is assumed in keV"):
+            mms.eis_skymap(ang_ang, to_psd=False)
+
     def test_eis_skymap_units(self):
         # Energies and widths in eV; a single time
         result = mms.eis_skymap(self._ang_ang([0.0]), to_psd=False)
@@ -4280,7 +4288,7 @@ class GetHpcaDistTestCase(unittest.TestCase):
             100.0 * sample + 10 * anode + energy,
             coords=[t_vdf, np.arange(self.N_PO), [1.0, 2.0]],
             dims=["time", "rcomp", "ccomp"],
-            attrs={"FIELDNAM": "Hydrogen+ Phase Space Density"},
+            attrs={"FIELDNAM": "Hydrogen+ Phase Space Density", "UNITS": "cm^-6 s^3"},
         )
 
         # Half-spin centres (1.5 samples after the first one) or starts
@@ -4412,6 +4420,17 @@ class HpcaSkymapTestCase(unittest.TestCase):
         )
 
         return vdf, aze
+
+    def test_hpca_skymap_units(self):
+        # A flux per unit E/q (divided by the charge): a phase-space density
+        # (the "cm^-6 s^3" of the files) or no UNITS raise ValueError
+        vdf, aze = self._inputs()
+
+        for units in ["cm^-6 s^3", None]:
+            vdf.attrs["UNITS"] = units
+
+            with self.assertRaisesRegex(ValueError, "differential particle flux"):
+                mms.hpca_skymap(vdf, aze, elevation=self.ELEVATION, to_psd=False)
 
     def test_hpca_skymap_bins(self):
         # Look directions (opposite to the particles), 8 azimuths and 2 polar
@@ -4843,6 +4862,15 @@ class EdiAmbPadTestCase(unittest.TestCase):
         np.testing.assert_array_equal(
             mms.pad_palim(pad, [0.0, 50.0]).data.data[0, 0], [10, 20, 30, 40]
         )
+
+    def test_edi_amb_pad_no_units(self):
+        # Fluxes without UNITS: no UNITS (not None)
+        amb = _edi_amb()
+
+        for name in amb.data_vars:
+            amb[name].attrs.pop("UNITS", None)
+
+        self.assertNotIn("UNITS", mms.edi_amb_pad(amb).data.attrs)
 
     def test_edi_amb_pad_missing(self):
         # Without the four channels, their errors or the energy: ValueError
@@ -5414,7 +5442,7 @@ class PsdMomentsTestCase(unittest.TestCase):
             energy0=energy0,
             energy1=energy1,
             esteptable=step_table,
-            attrs={"FIELDNAM": "MMS1 FPI/DIS brstSkyMap dist"},
+            attrs={"FIELDNAM": "MMS1 FPI/DIS brstSkyMap dist", "UNITS": "s^3/cm^6"},
             glob_attrs={
                 "species": "ions",
                 "delta_energy_plus": energy * (np.sqrt(ratio) - 1),
@@ -5507,25 +5535,52 @@ class PsdMomentsTestCase(unittest.TestCase):
             self.assertTrue(np.all(np.isfinite(moment.data[0])))
             self.assertTrue(np.all(np.isnan(moment.data[1])))
 
-    @data(("s^3/cm^6", 1.0), ("s^3/m^6", 1e12), ("S^3/KM^6", 1e30), (None, 1.0))
+    @data(("s^3/cm^6", 1.0), ("s^3/m^6", 1e12), ("S^3/KM^6", 1e30))
     @unpack
     def test_psd_moments_units(self, units, scale):
-        # The same Maxwellian in other units, or without UNITS (s^3/cm^6, as
-        # FPI), gives the same moments
+        # The same Maxwellian in other units gives the same moments
         vdf, sc_pot = self._drifting_maxwellian(1.0, 1000.0, [200.0, 150.0, -250.0])
         expected = mms.psd_moments(vdf, sc_pot)
 
         vdf.data.data *= scale
-        vdf.data.attrs.pop("UNITS", None)
-
-        if units is not None:
-            vdf.data.attrs["UNITS"] = units
+        vdf.data.attrs["UNITS"] = units
 
         for result, reference in zip(mms.psd_moments(vdf, sc_pot), expected):
             atol = 1e-10 * np.max(np.abs(reference.data))
             np.testing.assert_allclose(
                 result.data, reference.data, rtol=1e-10, atol=atol
             )
+
+    def test_psd_moments_no_units(self):
+        # Without UNITS: ValueError (it was taken in s^3/cm^6)
+        vdf, sc_pot = self._drifting_maxwellian(1.0, 1000.0, [0.0, 0.0, 0.0])
+        del vdf.data.attrs["UNITS"]
+
+        with self.assertRaisesRegex(ValueError, "no UNITS"):
+            mms.psd_moments(vdf, sc_pot)
+
+    def test_psd_moments_sc_pot_units(self):
+        # The potential is assumed in V: other units warn, in psd_moments,
+        # psd_moments_err (and psd_anisotropy), reduce and the routines of
+        # the bins (vdf_velocity, vdf_flux, ...)
+        vdf, sc_pot = self._drifting_maxwellian(1.0, 1000.0, [0.0, 0.0, 0.0])
+        sc_pot.attrs["UNITS"] = "mV"
+        calls = [
+            (mms.psd_moments, (vdf, sc_pot), {}),
+            (mms.psd_moments_err, (vdf, vdf, sc_pot), {}),
+            (mms.reduce, (vdf, np.eye(3), "1d", "pol"), {"sc_pot": sc_pot}),
+            (mms.vdf_velocity, (vdf,), {"sc_pot": sc_pot}),
+        ]
+
+        for func, args, kwargs in calls:
+            with self.assertWarnsRegex(UserWarning, "sc_pot is assumed in V"):
+                func(*args, **kwargs)
+
+        sc_pot.attrs["UNITS"] = "V"
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            mms.psd_moments(vdf, sc_pot)
 
     @data("keV/(cm^2 s sr keV)", "1/(cm^2 s sr eV)")
     def test_psd_moments_units_flux(self, units):
@@ -5726,7 +5781,7 @@ class PsdMomentsTestCase(unittest.TestCase):
             energy0=energy0,
             energy1=energy1,
             esteptable=step_table.astype(np.uint8),
-            attrs={"FIELDNAM": f"MMS1 FPI/DES {rate}SkyMap dist"},
+            attrs={"FIELDNAM": f"MMS1 FPI/DES {rate}SkyMap dist", "UNITS": "s^3/cm^6"},
             glob_attrs={
                 "species": "electrons",
                 "delta_energy_plus": energy * (np.sqrt(ratio) - 1),
@@ -11989,6 +12044,30 @@ class RemoveEdistBackgroundTestCase(unittest.TestCase):
             self.assertEqual(get_data.call_args.kwargs["source"], "aws")
             self.assertEqual(load_model.call_args.args[1], "aws")
 
+    def test_remove_edist_background_units(self):
+        # The model is a phase-space density (s^3/cm^6): a distribution in
+        # other units gives the same result, in its units; without UNITS,
+        # ValueError
+        vdf, n_e, startdelphi, model = self._inputs()
+        vdf = vdf.assign(energy=(vdf.energy + 1.0) * 10.0)
+        (psd_new, psd_bkg, _), _ = self._run(vdf, n_e, startdelphi, model)
+
+        flux = mms.vdf_convert(vdf, "keV/(cm^2 s sr keV)")
+        (flux_new, flux_bkg, _), _ = self._run(flux, n_e, startdelphi, model)
+
+        for result, expected in [(flux_new, psd_new), (flux_bkg, psd_bkg)]:
+            self.assertEqual(result.data.attrs["UNITS"], "keV/(cm^2 s sr keV)")
+            np.testing.assert_allclose(
+                mms.vdf_convert(result, "s^3/cm^6").data.data,
+                expected.data.data,
+                rtol=1e-5,
+            )
+
+        del vdf.data.attrs["UNITS"]
+
+        with self.assertRaisesRegex(ValueError, "no UNITS"):
+            self._run(vdf, n_e, startdelphi, model)
+
     def test_remove_edist_background_n_art(self):
         # n_art = 0 removes no photoelectrons
         vdf, n_e, startdelphi, model = self._inputs()
@@ -12038,7 +12117,9 @@ class RemoveIdistBackgroundTestCase(unittest.TestCase):
         vdf = generate_vdf(64.0, 10, [32, 32, 16], species="ions")
         vdf.data.data[...] = 1e-23
         vdf_in = vdf.data.data.copy()
-        def_bg = pyrf.ts_scalar(vdf.time.data, np.full(10, 1e3))
+        def_bg = pyrf.ts_scalar(
+            vdf.time.data, np.full(10, 1e3), {"UNITS": "keV/(cm^2 s sr keV)"}
+        )
 
         result = mms.remove_idist_background(vdf, def_bg)
 
@@ -12053,6 +12134,23 @@ class RemoveIdistBackgroundTestCase(unittest.TestCase):
         self.assertTrue(np.any(expected > 0) and np.any(expected == 0))
         np.testing.assert_allclose(result.data.data, expected, rtol=1e-5, atol=1e-30)
         np.testing.assert_array_equal(vdf.data.data, vdf_in)
+
+    def test_remove_idist_background_no_units(self):
+        # The distribution and the background without UNITS: ValueError (the
+        # distribution was taken in s^3/cm^6, the background in
+        # keV/(cm^2 s sr keV))
+        vdf = generate_vdf(64.0, 4, [32, 32, 16], species="ions")
+        def_bg = pyrf.ts_scalar(
+            vdf.time.data, np.full(4, 1e3), {"UNITS": "keV/(cm^2 s sr keV)"}
+        )
+
+        for inp in [vdf.data, def_bg]:
+            units = inp.attrs.pop("UNITS")
+
+            with self.assertRaisesRegex(ValueError, "no UNITS"):
+                mms.remove_idist_background(vdf, def_bg)
+
+            inp.attrs["UNITS"] = units
 
     def test_remove_idist_background_units(self):
         # The same background in any units of vdf, in the convention of
@@ -13023,6 +13121,28 @@ class VdfOmniTestCase(unittest.TestCase):
 
 @ddt
 class VdfConvertTestCase(unittest.TestCase):
+    def test_vdf_convert_no_units(self):
+        # Without UNITS (or None): ValueError, not KeyError; the phase-space
+        # density of the HPCA files, "cm^-6 s^3", is s^3/cm^6
+        vdf = generate_vdf(64.0, 4, (32, 32, 16), False, "ions", "s^3/cm^6")
+        hpca = vdf.copy()
+        hpca["data"] = vdf.data.copy()
+        hpca.data.attrs["UNITS"] = "cm^-6 s^3"
+        np.testing.assert_array_equal(
+            mms.vdf_convert(hpca, "s^3/m^6").data.data,
+            mms.vdf_convert(vdf, "s^3/m^6").data.data,
+        )
+
+        vdf.data.attrs["UNITS"] = None
+
+        with self.assertRaisesRegex(ValueError, "no UNITS"):
+            mms.vdf_convert(vdf, "s^3/m^6")
+
+        del vdf.data.attrs["UNITS"]
+
+        with self.assertRaisesRegex(ValueError, "no UNITS"):
+            mms.vdf_convert(vdf, "s^3/m^6")
+
     def test_vdf_convert_round_trips(self):
         vdf = generate_vdf(64.0, 4, (32, 32, 16), False, "ions", "s^3/cm^6")
         vdf = vdf.assign(energy=(vdf.energy + 1.0) * 10.0)
@@ -14292,6 +14412,16 @@ class VdfShiftTestCase(unittest.TestCase):
         np.testing.assert_allclose(
             result.data.data[:, 1:-1], vdf.data.data[:, 1:-1], rtol=1e-9
         )
+
+    def test_vdf_shift_v_frame_units(self):
+        # The frame velocity is assumed in km/s: other units warn
+        vdf, _ = self._vdf([0.0, 0.0, 0.0])
+        v_frame = pyrf.ts_vec_xyz(
+            vdf.time.data, np.zeros((len(vdf.time), 3)), {"UNITS": "m/s"}
+        )
+
+        with self.assertWarnsRegex(UserWarning, "v_frame is assumed in km/s"):
+            mms.vdf_shift(vdf, v_frame, n_mc=2, random_state=0)
 
     def test_vdf_shift_sc_pot(self):
         # With the spacecraft potential (no sc_pot option), the grid in the

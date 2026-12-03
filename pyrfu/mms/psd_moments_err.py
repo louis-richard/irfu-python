@@ -12,6 +12,7 @@ import xarray as xr
 from scipy import constants
 
 # Local imports
+from pyrfu._core.units import _check_units
 from pyrfu.mms._internal.vdf_bins import _charge, _charge_sign, _mass
 from pyrfu.mms.psd_moments import (
     _angular_kernels,
@@ -248,6 +249,7 @@ def _sc_pot_energy(vdf, sc_pot):
     # Potential energy (eV) removed from the energies of the channels, at the
     # times of vdf: the electrons lose e V and the ions of charge q gain q V,
     # as psd_moments.
+    _check_units(sc_pot, "V", "sc_pot")
     sc_pot = resample(sc_pot, vdf.time).data
 
     if _charge_sign(vdf) < 0.0:

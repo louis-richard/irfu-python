@@ -5,7 +5,8 @@
 import numpy as np
 
 # Local imports
-from pyrfu.mms._internal.vdf_bins import _check_same_bins, _like, _units, _values
+from pyrfu._core.units import _units
+from pyrfu.mms._internal.vdf_bins import _check_same_bins, _like, _values
 
 
 def vdf_error(vdf, counts):

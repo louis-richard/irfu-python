@@ -5,6 +5,7 @@
 import numpy as np
 
 # Local imports
+from pyrfu.mms._internal.psd_units import _data_and_units
 from pyrfu.mms._internal.vdf_bins import _charge_sign
 
 from .vdf_convert import _DEF, vdf_convert
@@ -19,11 +20,11 @@ def remove_idist_background(vdf, def_bg):
     ----------
     vdf : xarray.Dataset
         Ion velocity distribution function, in any units of `vdf_convert`
-        (``UNITS``, s^3/cm^6 if missing).
+        (``UNITS``).
     def_bg : xarray.DataArray
         Omni-directional ion differential energy flux of the background, at
         the times of `vdf` (e.g. ``defbgi_fpi_brst_l2``), in
-        keV/(cm^2 s sr keV) (``UNITS``, the default) or eV/(cm^2 s sr eV).
+        keV/(cm^2 s sr keV) or eV/(cm^2 s sr eV) (``UNITS``).
 
     Returns
     -------
@@ -35,7 +36,8 @@ def remove_idist_background(vdf, def_bg):
     ValueError
         If `vdf` is an electron distribution (see `remove_edist_background`),
         `def_bg` is not at the times of `vdf` or is not a differential energy
-        flux, or the units of `vdf` are not supported.
+        flux, or the units of `vdf` or `def_bg` (``UNITS``) are missing or
+        not supported.
 
     Notes
     -----
@@ -70,12 +72,12 @@ def remove_idist_background(vdf, def_bg):
     if not np.array_equal(def_bg.time.data, vdf.time.data):
         raise ValueError("def_bg must be at the times of vdf")
 
-    bg_units = str(def_bg.attrs.get("UNITS", "keV/(cm^2 s sr keV)"))
+    bg_units = str(_data_and_units(def_bg)[1])
 
     if bg_units.lower() not in _DEF:
         raise ValueError(f"def_bg must be a differential energy flux, not {bg_units}")
 
-    units = str(vdf.data.attrs.get("UNITS", "s^3/cm^6"))
+    units = str(_data_and_units(vdf)[1])
 
     # The background flux in all the directions, in the units of vdf
     shape = (-1,) + (1,) * (vdf.data.ndim - 1)

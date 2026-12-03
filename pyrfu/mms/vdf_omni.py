@@ -8,6 +8,7 @@ import xarray as xr
 # Local imports
 from pyrfu._core.kinematics import _energy_to_speed
 from pyrfu.mms._internal.psd_units import (
+    _data_and_units,
     _factor,
     _is_relativistic,
     _mass_ratio,
@@ -67,7 +68,7 @@ def _omni_frame(vdf, v_frame, energy, n_mc, random_state, sc_pot):
     # A non-relativistic phase-space density (FPI, HPCA, EIS) as the
     # relativistic one at the energies of its bins, back at the new energies
     convert = not _is_relativistic(vdf) and (
-        str(vdf.data.attrs.get("UNITS", "")).lower() in _PSD
+        str(_data_and_units(vdf)[1]).lower() in _PSD
     )
 
     if convert:

@@ -12,6 +12,7 @@ from scipy import constants
 
 # Local imports
 from pyrfu._core.kinematics import _energy_to_speed
+from pyrfu._core.units import _check_units
 from pyrfu.mms._internal.vdf_bins import (
     _bin_pitch_angles,
     _charge,
@@ -251,14 +252,9 @@ _N_SUB = 8
 def _psd_si(vdf):
     r"""Relativistic phase-space density in s^3/m^6, as a new C-contiguous
     float64 array (get_dist returns a transposed view; the NaN are set to 0
-    in place), from the units of `vdf` (``UNITS``, s^3/cm^6 if
-    missing; differential fluxes as irfu-matlab PDist.convertto): that of the
-    FPI, HPCA and EIS files times 2 gamma^5 / (gamma + 1)."""
-
-    if "UNITS" not in vdf.data.attrs:
-        vdf = vdf.copy()
-        vdf["data"] = vdf.data.copy()
-        vdf.data.attrs["UNITS"] = "s^3/cm^6"
+    in place), from the units of `vdf` (``UNITS``; differential fluxes as
+    irfu-matlab PDist.convertto): that of the FPI, HPCA and EIS files times
+    2 gamma^5 / (gamma + 1)."""
 
     return np.array(_relativistic_psd(vdf), dtype=np.float64, order="C")
 
@@ -551,16 +547,16 @@ def psd_moments(
         optional attributes `delta_phi_minus`/`delta_phi_plus` (time, phi) and
         `delta_theta_minus`/`delta_theta_plus` (theta), in degrees, or else
         from the spacing of the phi and theta grids. The data are in the
-        units of their ``UNITS`` attribute (s^3/cm^6, as FPI, if missing): a
-        phase-space density or a differential energy or particle flux, see
+        units of their ``UNITS`` attribute (required): a phase-space
+        density or a differential energy or particle flux, see
         `vdf_convert`. The ``species`` attribute gives the mass (e.g. "ions",
         "electrons", "oxygen+", "helium++") and the optional ``charge``
         attribute the charge of the ions (by default that of the species, 2
         for the alphas, e.g. the HPCA He++ skymaps, and O++, 1 for the other
         ions).
     sc_pot : xarray.DataArray
-        Time series of the spacecraft potential. The ions gain q V and the
-        electrons lose e V (the energies at infinity, see Notes).
+        Time series of the spacecraft potential (V). The ions gain q V and
+        the electrons lose e V (the energies at infinity, see Notes).
 
     Returns
     -------
@@ -652,7 +648,8 @@ def psd_moments(
         both energy_range and en_channels are given, if angle_integration
         is not "midpoint" or "exact", or if pitch_angle_range is given without
         b_xyz, is not [min, max] within [0, 180], pitch_angle_weight is not
-        "centre" or "fraction", the units of `vdf` are not supported,
+        "centre" or "fraction", the units of `vdf` (``UNITS``) are missing or
+        not supported,
         en_channels as a time series is not of channel indices, or
         partial_moments is not a binary array of the shape of vdf.data (at
         the times of vdf for a DataArray).
@@ -758,7 +755,9 @@ def psd_moments(
     # species: the relativistic phase-space density in SI units (s^3/m^6)
     vdf_data = _psd_si(vdf)
 
-    # resample sc_pot to same resolution as particle distributions
+    # The potential in V (eV per elementary charge below), resampled to the
+    # times of the distributions
+    _check_units(sc_pot, "V", "sc_pot")
     sc_pot = resample(sc_pot, vdf.time).data
 
     if no_sc_pot:
