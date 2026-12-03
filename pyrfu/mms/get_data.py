@@ -271,7 +271,9 @@ def _list_files_sources(
         file_names = [file.get("url") for file in list_files_sdc(tint, mms_id, var)]
         sdc_session, headers, _ = _login_lasp()
     elif source == "aws":
-        file_names = [file.get("s3_obj") for file in list_files_aws(tint, mms_id, var)]
+        # Objects of the summaries of the listing, which have no download_fileobj
+        files = list_files_aws(tint, mms_id, var)
+        file_names = [file["s3_obj"].Object() for file in files]
         sdc_session = None
         headers = {}
     else:

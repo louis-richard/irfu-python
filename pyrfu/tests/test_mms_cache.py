@@ -465,7 +465,8 @@ class GetDataCacheTestCase(_CacheTestCase):
         # As without cache: listed and read each time, nothing written
         self.settings["enabled"] = False
         list_files, _ = self._aws()
-        s3_obj = list_files.return_value[0]["s3_obj"]
+        # The S3 object of the summary of the listing
+        s3_obj = list_files.return_value[0]["s3_obj"].Object.return_value
         s3_obj.download_fileobj.side_effect = lambda buf: buf.write(b"cdf")
 
         for _ in range(2):

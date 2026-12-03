@@ -9041,6 +9041,21 @@ class GetDataDownloadTestCase(unittest.TestCase):
 
         self.assertEqual(result, (["url_0", "url_1"], session, {"a": "b"}))
 
+    def test_list_files_sources_aws(self):
+        # Without the cache: the S3 objects of the summaries of the listing,
+        # which can be downloaded (a summary has no download_fileobj)
+        resource = list_files_aws_module._s3_resource()
+        files = [{"s3_obj": resource.ObjectSummary("bucket", "mms1/file.cdf")}]
+        with mock.patch.object(self.module, "list_files_aws", return_value=files):
+            result = self.module._list_files_sources("aws", TEST_TINT, "1", {})
+
+        (s3_object,), sdc_session, headers = result
+        self.assertTrue(hasattr(s3_object, "download_fileobj"))
+        self.assertEqual(
+            (s3_object.bucket_name, s3_object.key), ("bucket", "mms1/file.cdf")
+        )
+        self.assertEqual((sdc_session, headers), (None, {}))
+
     def test_list_files_sources_local(self):
         with mock.patch.object(
             self.module, "list_files", return_value=["file.cdf"]
