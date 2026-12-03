@@ -5543,6 +5543,34 @@ class PsdMomentsTestCase(unittest.TestCase):
         )
         return vdf, pyrf.ts_scalar(time, np.zeros(n_t))
 
+    def test_psd_moments_model_two_tables(self):
+        # A model at the energies at infinity E + q V (make_model_vdf), with
+        # 0 V, gives the moments of the same values at the measured energies
+        # with V: the edges of the channels follow their energies, also with
+        # two energy tables (energy0 and energy1 stay the measured ones); to
+        # 1e-6, the relativistic factor 2 gamma^5 / (gamma + 1) of the
+        # density being taken at the energies of each (gamma - 1 ~ 1e-7)
+        energy1 = 10.0 * (3e4 / 10.0) ** ((np.arange(32) + 0.5) / 31)
+        vdf, _ = self._drifting_maxwellian(1.0, 100.0, [0.0, 0.0, 0.0], 4, energy1)
+        time = vdf.time.data
+        sc_pot = pyrf.ts_scalar(time, np.full(4, 10.0), {"UNITS": "V"})
+        t_xyz = np.tile(100 * np.eye(3), (4, 1, 1))
+        model = mms.make_model_vdf(
+            vdf,
+            pyrf.ts_vec_xyz(time, np.tile([0.0, 0.0, 10.0], (4, 1)), {"UNITS": "nT"}),
+            sc_pot,
+            pyrf.ts_scalar(time, np.ones(4), {"UNITS": "cm^-3"}),
+            pyrf.ts_vec_xyz(time, np.zeros((4, 3)), {"UNITS": "km/s"}),
+            pyrf.ts_tensor_xyz(time, t_xyz, {"UNITS": "eV"}),
+        )
+        measured = model.assign(energy=vdf.energy)
+
+        result = mms.psd_moments(model, sc_pot * 0)
+        expected = mms.psd_moments(measured, sc_pot)
+
+        for res, exp in zip(result, expected):
+            np.testing.assert_allclose(res.data, exp.data, rtol=1e-6, atol=1e-12)
+
     def test_psd_moments_drifting_maxwellian(self):
         v_kms = [200.0, 150.0, -250.0]
         vdf, sc_pot = self._drifting_maxwellian(1.0, 1000.0, v_kms)

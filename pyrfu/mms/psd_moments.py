@@ -125,11 +125,12 @@ def _exact_kernels(
     return np.ascontiguousarray(np.stack(kernels, axis=1), dtype=np.float64)
 
 
-def _energy_edges(vdf, energy, energy0, energy1, step_table, flag_same_e):
+def _energy_edges(vdf, energy, flag_same_e):
     # Upper and lower energy edges of the channels (time, energy), as in
     # irfu-matlab mms.psd_moments: the delta_energy_plus/minus attributes
     # when there is one table, the linear midpoints between the channels of
-    # each table otherwise (extrapolated linearly at both ends).
+    # each time otherwise (extrapolated linearly at both ends), so that the
+    # edges follow the energies of a model at E + q V (make_model_vdf)
     energy_plus = vdf.attrs.get("delta_energy_plus")
     energy_minus = vdf.attrs.get("delta_energy_minus")
 
@@ -138,28 +139,17 @@ def _energy_edges(vdf, energy, energy0, energy1, step_table, flag_same_e):
         energy_lower = np.broadcast_to(energy - energy_minus, energy.shape)
         return energy_upper, energy_lower
 
-    def _midpoints(table):
-        table = np.asarray(table, dtype=np.float64)
-        table_all = np.concatenate(
-            [
-                2 * table[..., :1] - table[..., 1:2],
-                table,
-                2 * table[..., -1:] - table[..., -2:-1],
-            ],
-            axis=-1,
-        )
-        diff_table = np.diff(table_all, axis=-1)
-        return table + diff_table[..., 1:] / 2, table - diff_table[..., :-1] / 2
-
-    if flag_same_e:
-        return _midpoints(energy)
-
-    energy0_upper, energy0_lower = _midpoints(energy0)
-    energy1_upper, energy1_lower = _midpoints(energy1)
-    is_table1 = np.asarray(step_table)[:, np.newaxis] == 1
-    energy_upper = np.where(is_table1, energy1_upper, energy0_upper)
-    energy_lower = np.where(is_table1, energy1_lower, energy0_lower)
-    return energy_upper, energy_lower
+    table = np.asarray(energy, dtype=np.float64)
+    table_all = np.concatenate(
+        [
+            2 * table[..., :1] - table[..., 1:2],
+            table,
+            2 * table[..., -1:] - table[..., -2:-1],
+        ],
+        axis=-1,
+    )
+    diff_table = np.diff(table_all, axis=-1)
+    return table + diff_table[..., 1:] / 2, table - diff_table[..., :-1] / 2
 
 
 def _first_channel_mask(vdf, n_e, first_channel):
@@ -486,16 +476,8 @@ def _channel_weights(vdf, sc_pot, selection, p_mass):
     (the electrons lose e V, the ions of charge q gain q V)."""
 
     energy = vdf.energy.data
-    energy0 = vdf.attrs["energy0"]
-    energy1 = vdf.attrs["energy1"]
-    energy_upper, energy_lower = _energy_edges(
-        vdf,
-        energy,
-        energy0,
-        energy1,
-        vdf.attrs["esteptable"],
-        np.all(energy1 - energy0 == 0),
-    )
+    flag_same_e = np.all(vdf.attrs["energy1"] - vdf.attrs["energy0"] == 0)
+    energy_upper, energy_lower = _energy_edges(vdf, energy, flag_same_e)
 
     # Speed widths of the channels from their edges, corrected for the
     # potential energy (as irfu-matlab mms.psd_moments)
@@ -672,7 +654,9 @@ def psd_moments(
     The speed widths of the energy channels follow irfu-matlab
     `mms.psd_moments`: the channel edges are E + delta_energy_plus and
     E - delta_energy_minus (attributes) when there is one energy table, and
-    the midpoints between the channels of each table otherwise. The
+    the midpoints between the channels of each time otherwise (those of its
+    table for measured data, those at E + q V for a model of
+    :func:`pyrfu.mms.make_model_vdf`). The
     spacecraft potential is subtracted from the edges (the uncorrected edges
     underestimate the density of cold electrons, by 10-30 % for 10-20 eV and
     10 V). The phase-space density is not corrected
