@@ -3703,6 +3703,22 @@ class DistAppendTestCase(unittest.TestCase):
         inp1.attrs.pop("errorflags")
         self.assertNotIn("errorflags", pyrf.dist_append(inp0, inp1).attrs)
 
+    def test_dist_append_phi_widths(self):
+        # The azimuthal widths and the coverage (time, phi) of HPCA, FEEPS
+        # and vdf_shift skymaps joined as the other per-time attributes
+        inp0 = generate_vdf(64.0, 5, [32, 32, 16])
+        inp1 = generate_vdf(64.0, 3, [32, 32, 16])
+
+        for i, inp in enumerate([inp0, inp1]):
+            for key in ["delta_phi_minus", "delta_phi_plus", "coverage"]:
+                inp.attrs[key] = np.full((len(inp.time), 32), i + 1.0)
+
+        result = pyrf.dist_append(inp0, inp1)
+
+        for key in ["delta_phi_minus", "delta_phi_plus", "coverage"]:
+            expected = np.vstack([np.ones((5, 32)), np.full((3, 32), 2.0)])
+            np.testing.assert_array_equal(result.attrs[key], expected)
+
     def test_dist_append_missing_widths(self):
         # Energy widths missing or None as get_dist gives for files without
         # them, half widths in inp0 only: left out

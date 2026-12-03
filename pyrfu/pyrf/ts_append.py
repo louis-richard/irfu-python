@@ -10,25 +10,8 @@ import xarray as xr
 from xarray import DataArray, Dataset
 
 # Local imports
-from pyrfu._core.time_attrs import _is_time_attr
+from pyrfu._core.time_attrs import _append_attrs
 from pyrfu._core.units import _check_same_units
-
-
-def _append_attrs(attrs0: dict, attrs1: dict, n_0: int, n_1: int) -> dict:
-    # The time-dependent attributes of both inputs (the rule of time_clip) are
-    # appended, those missing in the second input left out (as dist_append);
-    # the others are those of the first input
-    out = {}
-
-    for k, attr in attrs0.items():
-        other = attrs1.get(k)
-
-        if not _is_time_attr(k, attr, n_0):
-            out[k] = attr
-        elif isinstance(other, np.ndarray) and other.shape == (n_1, *attr.shape[1:]):
-            out[k] = np.concatenate([attr, other])
-
-    return out
 
 
 def _n_times(inp: DataArray | Dataset) -> int:
