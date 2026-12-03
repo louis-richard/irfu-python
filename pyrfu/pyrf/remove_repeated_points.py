@@ -5,6 +5,9 @@
 import numpy as np
 import xarray as xr
 
+# Local imports
+from pyrfu._core.time_attrs import _isel_time
+
 
 def _no_repeat(time):
     # Points separated in time by less than 100 ns from the next one are
@@ -27,7 +30,9 @@ def remove_repeated_points(inp):
     Important when using defatt products. Must have a time variable.
 
     Points separated in time by less than 100 ns are treated as repeats, and
-    the later one is kept, as in mms_removerepeatpnts.m.
+    the later one is kept, as in mms_removerepeatpnts.m. The per-time
+    attributes of a Dataset (e.g. the energy table and widths of a
+    distribution) are selected with the times.
 
     Parameters
     ----------
@@ -46,7 +51,7 @@ def remove_repeated_points(inp):
     """
 
     if isinstance(inp, (xr.DataArray, xr.Dataset)):
-        new_data = inp.isel(time=_no_repeat(inp.time.data))
+        new_data = _isel_time(inp, _no_repeat(inp.time.data))
 
     elif isinstance(inp, dict) and ("time" in inp):
         no_repeat = _no_repeat(inp["time"])

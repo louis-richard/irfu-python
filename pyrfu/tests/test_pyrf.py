@@ -8465,6 +8465,23 @@ class RemoveRepeatedPointsTestCase(unittest.TestCase):
         np.testing.assert_array_equal(result.z_ra.data, [0.0, 2.0, 4.0, 5.0, 6.0])
         np.testing.assert_array_equal(result.time.data, time[[0, 2, 4, 5, 6]])
 
+    def test_remove_repeated_points_skymap(self):
+        # The per-time attributes of a distribution follow its times: the
+        # energy table and widths of each kept distribution
+        vdf = generate_vdf(64.0, 7, [32, 32, 16])
+        vdf = vdf.assign_coords(time=_repeated_times())
+        vdf.attrs["esteptable"] = np.array([0, 1, 0, 1, 0, 1, 0], dtype=np.uint8)
+        vdf.attrs["delta_energy_plus"] = np.arange(7.0)[:, None] * np.ones(32)
+
+        result = pyrf.remove_repeated_points(vdf)
+
+        keep = [0, 2, 4, 5, 6]
+        np.testing.assert_array_equal(result.attrs["esteptable"], [0, 0, 0, 1, 0])
+        np.testing.assert_array_equal(
+            result.attrs["delta_energy_plus"], vdf.attrs["delta_energy_plus"][keep]
+        )
+        self.assertEqual(len(vdf.attrs["esteptable"]), 7)
+
     def test_remove_repeated_points_dict(self):
         time = _repeated_times()
         inp = {"time": time, "data": np.arange(14.0).reshape(7, 2)}
