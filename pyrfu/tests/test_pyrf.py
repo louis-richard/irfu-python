@@ -11943,6 +11943,30 @@ class WavepolarizeMeansTestCase(unittest.TestCase):
         self.assertTrue(np.all(ellipticities[0] > 0.5))
         self.assertTrue(np.all(ellipticities[1] < -0.5))
 
+    def test_wavepolarize_means_min_psd(self):
+        # White noise of 0.01 nT per component at 8192 Hz: b_psd (trace) of
+        # 3 * 2 sigma^2 / fs = 7.3e-8 nT^2/Hz. The default removes nothing;
+        # min_psd = 1e-7 nT^2/Hz sets the polarization to NaN exactly where
+        # b_psd is below it, b_psd being kept
+        time = generate_timeline(8192.0, 8192)
+        rng = np.random.default_rng(0)
+        b_wave = pyrf.ts_vec_xyz(time, rng.normal(0.0, 0.01, (8192, 3)))
+        b_bgd = pyrf.ts_vec_xyz(time, np.tile([0.0, 0.0, 50.0], (8192, 1)))
+        default = pyrf.wavepolarize_means(b_wave, b_bgd)
+        b_psd = default[0].data
+        np.testing.assert_allclose(np.nanmean(b_psd), 7.3e-8, rtol=0.05)
+
+        for out in default[1:]:
+            np.testing.assert_array_equal(np.isnan(out.data), np.isnan(b_psd))
+
+        cut = pyrf.wavepolarize_means(b_wave, b_bgd, 1e-7)
+        weak = b_psd < 1e-7
+        self.assertTrue(0.5 < np.mean(weak[~np.isnan(b_psd)]) < 1.0)
+        np.testing.assert_array_equal(cut[0].data, b_psd)
+
+        for out in cut[1:]:
+            np.testing.assert_array_equal(np.isnan(out.data), np.isnan(b_psd) | weak)
+
     def test_wavepolarize_means_linear(self):
         _, _, b_wave, b_bgd = _polarized_wave(4096, 0.0, 1e-3)
         _, _, d_pol, _, helic = pyrf.wavepolarize_means(b_wave, b_bgd)
