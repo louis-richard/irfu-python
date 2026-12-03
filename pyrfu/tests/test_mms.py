@@ -13016,6 +13016,23 @@ class VdfToE64TestCase(unittest.TestCase):
         tint = list(pyrf.datetime642iso8601(sub.time.data[[2, 5]]))
         self.assertEqual(mms.vdf_projection(sub, tint)[2].shape, (32, 30))
 
+    def test_vdf_to_e64_flags(self):
+        # The compression indicator and the quality flags of each pair of
+        # samples combined (lossy if one is, bitwise or), the odd last sample
+        # left out, so that the moments accept the output
+        vdf = generate_vdf(64.0, 5, [32, 32, 16], energy01=True, species="ions")
+        vdf.attrs["compressionloss"] = np.array([0, 1, 0, 0, 1], dtype=np.uint8)
+        vdf.attrs["errorflags"] = np.array([1, 0, 0, 2, 4], dtype=np.uint32)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # zero energy channel
+            result = mms.vdf_to_e64(vdf)
+
+        np.testing.assert_array_equal(result.attrs["compressionloss"], [1, 0])
+        np.testing.assert_array_equal(result.attrs["errorflags"], [1, 2])
+        sc_pot = pyrf.ts_scalar(result.time.data, np.zeros(2), attrs={"UNITS": "V"})
+        self.assertEqual(mms.psd_moments(result, sc_pot)[0].shape, (2,))
+
     def test_vdf_to_e64_one_table(self):
         # energy0 equal to energy1: returned unchanged (a copy), as irfu-matlab
         # PDist.e64

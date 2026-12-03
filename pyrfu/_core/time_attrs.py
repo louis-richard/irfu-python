@@ -75,3 +75,22 @@ def _isel_time(inp, index):
         out.attrs = attrs
 
     return out
+
+
+def _combine_flags(attrs, bounds, n_t):
+    r"""Compression indicator and quality flags of the windows [i_l, i_r) of
+    `bounds` of a distribution of `n_t` times: lossy if one of its
+    distributions is (``compressionloss``), the flags of all of them
+    (``errorflags``, bitwise or); those with one value per time only."""
+    out = {}
+
+    for key, combine in [
+        ("compressionloss", np.max),
+        ("errorflags", np.bitwise_or.reduce),
+    ]:
+        attr = attrs.get(key)
+
+        if _is_time_attr(key, attr, n_t):
+            out[key] = np.array([combine(attr[i_l:i_r]) for i_l, i_r in bounds])
+
+    return out

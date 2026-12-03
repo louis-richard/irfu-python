@@ -11,6 +11,7 @@ from xarray import Dataset
 
 # Local imports
 from pyrfu._core.time import _seconds, _timedelta
+from pyrfu._core.time_attrs import _combine_flags
 from pyrfu.pyrf.ts_skymap import ts_skymap
 
 
@@ -80,21 +81,8 @@ def _average_windows(vdf, bounds, centres, time_avg, method, counts):
                 [np.nanmean(widths[i_l:i_r], axis=0) for i_l, i_r in bounds]
             )
 
-    # Compression indicator (per time): lossy if one of the distributions is
-    loss = vdf.attrs.get("compressionloss")
-
-    if isinstance(loss, np.ndarray) and loss.ndim == 1 and len(loss) == n_vdf:
-        vdf_avg.attrs["compressionloss"] = np.array(
-            [np.max(loss[i_l:i_r]) for i_l, i_r in bounds]
-        )
-
-    # Quality flags (per time): those of each distribution of the window
-    flags = vdf.attrs.get("errorflags")
-
-    if isinstance(flags, np.ndarray) and flags.ndim == 1 and len(flags) == n_vdf:
-        vdf_avg.attrs["errorflags"] = np.array(
-            [np.bitwise_or.reduce(flags[i_l:i_r]) for i_l, i_r in bounds]
-        )
+    # Compression indicator and quality flags of each window
+    vdf_avg.attrs.update(_combine_flags(vdf.attrs, bounds, n_vdf))
 
     # Half widths of the accumulations: from the start of the first sample of
     # each window to the end of the last

@@ -9,6 +9,7 @@ import numpy as np
 
 # Local imports
 from pyrfu._core.time import _seconds, _timedelta
+from pyrfu._core.time_attrs import _combine_flags
 
 from ..pyrf.ts_skymap import ts_skymap
 from .psd_rebin import psd_rebin
@@ -69,14 +70,23 @@ def vdf_to_e64(vdf_e32):
     # the caller's)
     glob_attrs = dict(vdf_e32.attrs)
 
+    # First samples of the pairs, as psd_rebin (the last of an odd number
+    # left out)
+    first = np.arange(0, len(vdf_e32.time) - 1, 2)
+
+    # Compression indicator and quality flags of each pair of samples
+    pairs = [(i, i + 2) for i in first]
+    glob_attrs.update(_combine_flags(vdf_e32.attrs, pairs, len(vdf_e32.time)))
+
     # Half widths of the accumulations: from the start of the first sample of
     # each pair to the end of the second (twice those of the samples for
     # regular sampling, as irfu-matlab PDist.e64)
     if "delta_time_minus" in glob_attrs and "delta_time_plus" in glob_attrs:
         time = vdf_e32.time.data
-        idx = np.arange(0, len(time) - 1, 2)
-        t_start = time[idx] - _timedelta(vdf_e32.attrs["delta_time_minus"][idx])
-        t_stop = time[idx + 1] + _timedelta(vdf_e32.attrs["delta_time_plus"][idx + 1])
+        t_start = time[first] - _timedelta(vdf_e32.attrs["delta_time_minus"][first])
+        t_stop = time[first + 1] + _timedelta(
+            vdf_e32.attrs["delta_time_plus"][first + 1]
+        )
         glob_attrs["delta_time_minus"] = _seconds(time_r, t_start)
         glob_attrs["delta_time_plus"] = _seconds(t_stop, time_r)
 
