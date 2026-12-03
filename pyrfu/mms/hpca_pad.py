@@ -91,13 +91,12 @@ def hpca_pad(
 
     Notes
     -----
-    The azimuths of `aze` are those of the look directions of the anodes, and the
-    elevations the polar angles of the particle velocities: the particles move at
-    azimuth + 180 deg and polar angle elevation. With this convention, the
-    flux-weighted direction of the H+ distributions matches the direction of the
-    official HPCA bulk velocity (to 3 deg in the spin plane on 2017-07-06, MMS1,
-    22:36-22:47 UT), and the pitch angle asymmetry that of FPI. B is resampled to
-    the time of each energy step.
+    The azimuths of `aze` and the elevations are the directions of the particle
+    velocities, as in :func:`pyrfu.mms.hpca_skymap` and IDL SPEDAS
+    ``mms_get_hpca_dist``. With this convention, the flux-weighted direction of
+    the H+ distributions matches the direction of the HPCA bulk velocity in the
+    spin plane (MMS1, to 1.5 deg on 2017-07-06 22:36-22:46 UT and 7.4 deg on
+    2019-09-14 07:54-08:11 UT). B is resampled to the time of each energy step.
 
     Each half-spin of `aze` is matched with its samples of `vdf` by time, as in
     :func:`pyrfu.mms.get_hpca_dist`. The PAD covers the samples from the first
@@ -155,15 +154,14 @@ def hpca_pad(
     tt_ = vdf.time.data
 
     # 3.3. particle velocity directions [nt, npo, ner]: each sample has the
-    # azimuths of its step in its half-spin (NaN without). The azimuths are
-    # those of the look directions (velocity at azimuth + 180 deg), the
-    # elevations the polar angles of the velocities.
+    # azimuths of its step in its half-spin (NaN without). The azimuths and
+    # the elevations are those of the particle velocities.
     phi = np.deg2rad(aze_data)
     theta = np.deg2rad(elevation)[None, :, None]
     v_dir = np.stack(
         [
-            -np.sin(theta) * np.cos(phi),
-            -np.sin(theta) * np.sin(phi),
+            np.sin(theta) * np.cos(phi),
+            np.sin(theta) * np.sin(phi),
             np.cos(theta) * np.ones_like(phi),
         ],
         axis=-1,

@@ -4140,15 +4140,14 @@ class HpcaPadTestCase(unittest.TestCase):
         return mms.hpca_pad(*args, elevation=np.full(self.N_PO, 90.0), **kwargs)
 
     @data(True, False)
-    def test_hpca_pad_look_direction_and_pairing(self, centred):
-        # Looking along -x (azimuth 180) with B along +x: particles along B,
-        # pitch angle 0; looking along +x (azimuth 0): 180. The look direction
-        # alternates with the azimuth step in half-spin 0 and is +x in half-spin
-        # 1, so each sample must get the azimuths of its own half-spin and step.
-        # (360, not 0: a half-spin with zero azimuths has none, as IDL SPEDAS.)
-        aze_deg = np.zeros((2, self.N_AZ))
-        aze_deg[0, ::2] = 180.0
-        aze_deg[1] = 360.0
+    def test_hpca_pad_particle_direction_and_pairing(self, centred):
+        # Particles along +x (azimuth 360) with B along +x: pitch angle 0;
+        # along -x (azimuth 180): 180. The direction alternates with the
+        # azimuth step in half-spin 0 and is -x in half-spin 1, so each sample
+        # must get the azimuths of its own half-spin and step. (360, not 0: a
+        # half-spin with zero azimuths has none, as IDL SPEDAS.)
+        aze_deg = np.full((2, self.N_AZ), 180.0)
+        aze_deg[0, ::2] = 360.0
         vdf, saz, aze, b_xyz = self._inputs(aze_deg, centred=centred)
         vdf.attrs["UNITS"] = "cm^-6 s^3"
         pad = self._pad(vdf, saz, aze, b_xyz)
@@ -4193,10 +4192,34 @@ class HpcaPadTestCase(unittest.TestCase):
         np.testing.assert_array_equal(pad.data[~is_par, -1], 1.0)
         self.assertTrue(np.all(np.isnan(pad.data[~is_par, :-1])))
 
+    def test_hpca_pad_as_hpca_skymap(self):
+        # One bin with particles (azimuth 63.75 deg, polar angle 56.25 deg,
+        # pitch angle 68.5 deg with B along +x): the same pitch angle bin with
+        # hpca_pad and with get_pitch_angle_dist of hpca_skymap, the angles of
+        # the files being the particle directions in both. Two fans 180 deg
+        # apart with the same 8 polar angles (the second in reverse order)
+        polar = np.arange(11.25, 180.0, 22.5)
+        polar = np.hstack([polar, polar[::-1]])
+        vdf, saz, aze, b_xyz = self._inputs(
+            30.0 + 11.25 * np.tile(np.arange(self.N_AZ), (2, 1))
+        )
+        aze.data[:, :, 8:] = (aze.data[:, :, 8:] + 180.0) % 360.0
+        vdf.data[...] = 0.0
+        vdf.data[3, 2] = 1.0
+        vdf.attrs.update({"FIELDNAM": "Hydrogen+ Flux", "UNITS": "1/(cm^2 s sr eV)"})
+
+        pad = mms.hpca_pad(vdf, saz, aze, b_xyz, elevation=polar)
+        np.testing.assert_array_equal(np.flatnonzero(pad.data[3] > 0), [4])
+
+        skymap = mms.hpca_skymap(vdf, aze, elevation=polar, to_psd=False)
+        pad_skymap = mms.get_pitch_angle_dist(skymap, b_xyz, verbose=False)
+        pad_skymap = np.nansum(pad_skymap.data.data[0], axis=0)
+        np.testing.assert_array_equal(np.flatnonzero(pad_skymap > 0), [4])
+
     def test_hpca_pad_b_coverage(self):
         # No pitch angle (NaN) after the end of B, as feeps_pitch_angles;
         # before as with B to the end
-        aze_deg = np.full((2, self.N_AZ), 180.0)
+        aze_deg = np.full((2, self.N_AZ), 360.0)
         vdf, saz, aze, b_xyz = self._inputs(aze_deg)
         expected = self._pad(vdf, saz, aze, b_xyz)
 
@@ -4212,8 +4235,8 @@ class HpcaPadTestCase(unittest.TestCase):
     @data((0.0, 1.0, 0), (180.0, 1.0, -1), (0.0, -1.0, -1))
     @unpack
     def test_hpca_pad_polar_angle(self, polar, b_z, pa_bin):
-        # The elevations are the polar angles of the particle velocities (not
-        # flipped as the azimuths): polar 0 with B along +z is pitch angle 0
+        # The elevations are the polar angles of the particle velocities, as
+        # the azimuths their azimuths: polar 0 with B along +z is pitch angle 0
         def b_dir(t_s):
             return np.stack([0 * t_s, 0 * t_s, b_z + 0 * t_s], axis=1)
 
@@ -4223,13 +4246,13 @@ class HpcaPadTestCase(unittest.TestCase):
         np.testing.assert_array_equal(pad.data[:, pa_bin], 1.0)
 
     def test_hpca_pad_b_time(self):
-        # B along +x in half-spin 0 and -x in half-spin 1, looking along -x:
+        # B along +x in half-spin 0 and -x in half-spin 1, particles along +x:
         # pitch angle 0 then 180
         def b_dir(t_s):
             sign = np.where(t_s < 16 * self.D_T, 1.0, -1.0)
             return np.stack([sign, np.zeros_like(t_s), np.zeros_like(t_s)], axis=1)
 
-        aze_deg = np.full((2, self.N_AZ), 180.0)
+        aze_deg = np.full((2, self.N_AZ), 360.0)
         pad = self._pad(*self._inputs(aze_deg, b_dir=b_dir))
 
         np.testing.assert_array_equal(pad.data[1:15, 0], 1.0)
@@ -4238,14 +4261,14 @@ class HpcaPadTestCase(unittest.TestCase):
 
     def test_hpca_pad_energy_range(self):
         # Both ends of elim are included
-        vdf, saz, aze, b_xyz = self._inputs(np.full((2, self.N_AZ), 180.0))
+        vdf, saz, aze, b_xyz = self._inputs(np.full((2, self.N_AZ), 360.0))
         vdf.data[...] = vdf.ccomp.data  # value = energy
         pad = self._pad(vdf, saz, aze, b_xyz, elim=[2.0, 3.0])
 
         np.testing.assert_allclose(pad.data[:, 0], 2.5)
 
     def test_hpca_pad_mismatch(self):
-        vdf, saz, aze, b_xyz = self._inputs(np.full((2, self.N_AZ), 180.0))
+        vdf, saz, aze, b_xyz = self._inputs(np.full((2, self.N_AZ), 360.0))
 
         # aze shifted by 3 samples: not the start nor the centre of a half-spin
         aze_shifted = aze.assign_coords(
@@ -4272,14 +4295,14 @@ class HpcaPadTestCase(unittest.TestCase):
 
     @data(True, False)
     def test_hpca_pad_half_spins_by_time(self, centred):
-        # Looking along -x with B along +x: pitch angle 0 (bin 0). Each
+        # Particles along +x with B along +x: pitch angle 0 (bin 0). Each
         # half-spin is matched with its samples by time, as get_hpca_dist:
         # - half-spin 1 without azimuths (zeros): NaN, as IDL SPEDAS;
         # - aze record 1 missing: half-spin 1 NaN, half-spin 2 with its own
         #   record;
         # - a gap in vdf (3 samples of half-spin 1): half-spin 1 NaN
-        aze_deg = np.full((3, self.N_AZ), 180.0)
-        aze_deg[2] = 360.0  # half-spin 2 looks along +x: bin 11
+        aze_deg = np.full((3, self.N_AZ), 360.0)
+        aze_deg[2] = 180.0  # half-spin 2 particles along -x: bin 11
         vdf, saz, aze, b_xyz = self._inputs(aze_deg, n_spins=3, centred=centred)
 
         zeros = aze.copy()
@@ -4305,7 +4328,7 @@ class HpcaPadTestCase(unittest.TestCase):
         # mms?_hpca_centroid_elevation_angle read from the dataset of vdf (by
         # _hpca_elevations, in mms._internal.epd)
         module = importlib.import_module("pyrfu.mms._internal.epd")
-        vdf, saz, aze, b_xyz = self._inputs(np.full((2, self.N_AZ), 180.0))
+        vdf, saz, aze, b_xyz = self._inputs(np.full((2, self.N_AZ), 360.0))
         vdf.attrs["GLOBAL"] = {"Logical_source": "mms1_hpca_brst_l2_ion"}
         elevation = xr.DataArray(np.full((1, self.N_PO), 90.0), dims=["x", "y"])
 
