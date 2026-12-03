@@ -8922,10 +8922,11 @@ class GetDataDownloadTestCase(unittest.TestCase):
         self.assertTrue(all(0 < t_ < np.inf for t_ in np.atleast_1d(timeout)))
 
     @data(
-        [],  # no file
-        ["url"],  # download error
+        ([], FileNotFoundError, "No files found"),  # no file
+        (["url"], requests.ConnectionError, "connection reset"),  # download error
     )
-    def test_get_data_keeps_sdc_session(self, file_names):
+    @unpack
+    def test_get_data_keeps_sdc_session(self, file_names, error, message):
         session = mock.Mock()
         session.get.side_effect = requests.ConnectionError("connection reset")
         sources = (file_names, session, {})
@@ -8934,7 +8935,7 @@ class GetDataDownloadTestCase(unittest.TestCase):
         with mock.patch.object(
             self.module, "_list_files_sources", return_value=sources
         ):
-            with self.assertRaises((FileNotFoundError, requests.ConnectionError)):
+            with self.assertRaisesRegex(error, message):
                 with (
                     self.assertLogs("pyrfu", level="ERROR")
                     if file_names
@@ -11541,18 +11542,74 @@ class ReduceTestCase(unittest.TestCase):
         self.assertIsInstance(result, xr.DataArray)
 
     @data(
-        ("ions", "s^3/m^6", np.array([1, 0, 0]), "1d", "pol", {}),
-        ("ions", "s^3/m^6", np.eye(2), "1d", "pol", {}),
-        ("I AM GROOT", "s^3/m^6", np.eye(3), "1d", "pol", {}),
-        ("ions", "bazinga", np.eye(3), "1d", "pol", {}),
-        ("ions", "s^3/m^6", np.eye(3), "3d", "pol", {}),
-        ("ions", "s^3/m^6", np.eye(3), "1d", "pol", {"lower_e_lim": generate_data(42)}),
+        (
+            "ions",
+            "s^3/m^6",
+            np.array([1, 0, 0]),
+            "1d",
+            "pol",
+            {},
+            TypeError,
+            "Invalid type for xyz",
+        ),
+        (
+            "ions",
+            "s^3/m^6",
+            np.eye(2),
+            "1d",
+            "pol",
+            {},
+            ValueError,
+            "transformation matrix",
+        ),
+        (
+            "I AM GROOT",
+            "s^3/m^6",
+            np.eye(3),
+            "1d",
+            "pol",
+            {},
+            ValueError,
+            "Invalid species",
+        ),
+        (
+            "ions",
+            "bazinga",
+            np.eye(3),
+            "1d",
+            "pol",
+            {},
+            ValueError,
+            "Units not supported",
+        ),
+        (
+            "ions",
+            "s^3/m^6",
+            np.eye(3),
+            "3d",
+            "pol",
+            {},
+            NotImplementedError,
+            "not ready yet",
+        ),
+        (
+            "ions",
+            "s^3/m^6",
+            np.eye(3),
+            "1d",
+            "pol",
+            {"lower_e_lim": generate_data(42)},
+            TypeError,
+            "Invalid lower_e_lim",
+        ),
     )
     @unpack
-    def test_reduce_input(self, species, units, xyz, dim, base, options):
+    def test_reduce_input(
+        self, species, units, xyz, dim, base, options, error, message
+    ):
         vdf = generate_vdf(64.0, 42, [32, 32, 16], energy01=True, species=species)
         vdf.data.attrs["UNITS"] = units
-        with self.assertRaises((TypeError, ValueError, NotImplementedError)):
+        with self.assertRaisesRegex(error, message):
             mms.reduce(vdf, xyz, dim, base, **options)
 
     def test_reduce_polar_2d(self):

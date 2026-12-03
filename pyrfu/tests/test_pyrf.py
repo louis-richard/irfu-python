@@ -2910,19 +2910,33 @@ class CotransTestCase(unittest.TestCase):
             np.testing.assert_array_equal(b_xyz.data, data)
 
     @data(
-        (0.0, "gse>gsm", True),
-        (generate_data(100), "gse>gsm", True),
-        (generate_ts(64.0, 100, tensor_order=1), "gsm", True),
-        (generate_ts(64.0, 100, tensor_order=2), "gse>gsm", True),
+        (0.0, "gse>gsm", True, TypeError, "must be a xarray.DataArray"),
+        (generate_data(100), "gse>gsm", True, TypeError, "must be a xarray.DataArray"),
+        (
+            generate_ts(64.0, 100, tensor_order=1),
+            "gsm",
+            True,
+            ValueError,
+            "Transformation gsm is unknown",
+        ),
+        (
+            generate_ts(64.0, 100, tensor_order=2),
+            "gse>gsm",
+            True,
+            ValueError,
+            "scalar or vector",
+        ),
         (
             generate_ts(64.0, 100, tensor_order=1, attrs={"COORDINATE_SYSTEM": "gse"}),
             "gsm>sm",
             True,
+            ValueError,
+            "differ",
         ),
     )
     @unpack
-    def test_cotrans_input(self, inp, flag, hapgood):
-        with self.assertRaises((TypeError, IndexError, ValueError)):
+    def test_cotrans_input(self, inp, flag, hapgood, error, message):
+        with self.assertRaisesRegex(error, message):
             pyrf.cotrans(inp, flag, hapgood)
 
     @idata(itertools.product(["gei", "geo", "gse", "gsm", "mag", "sm"], repeat=2))
@@ -3543,31 +3557,41 @@ class DecParPerpTestCase(unittest.TestCase):
             generate_data(100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             False,
+            TypeError,
+            "must be xarray.DataArray",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
             generate_data(100, tensor_order=1),
             False,
+            TypeError,
+            "must be xarray.DataArray",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             0,
+            TypeError,
+            "flag_spin_plane must be a bool",
         ),
         (
             generate_ts(64.0, 100, tensor_order=0),
             generate_ts(64.0, 100, tensor_order=1),
             False,
+            ValueError,
+            "inp must be a vector",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=0),
             False,
+            ValueError,
+            "b_bgd must be a vector",
         ),
     )
     @unpack
-    def test_dec_par_perp_input(self, inp, b_bgd, flag_spin_plane):
-        with self.assertRaises((TypeError, ValueError)):
+    def test_dec_par_perp_input(self, inp, b_bgd, flag_spin_plane, error, message):
+        with self.assertRaisesRegex(error, message):
             pyrf.dec_par_perp(inp, b_bgd, flag_spin_plane)
 
     def test_dec_par_perp_components(self):
@@ -3938,22 +3962,27 @@ class EVxBTestCase(unittest.TestCase):
             generate_data(100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             "vxb",
+            TypeError,
+            "v_xyz must be",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
             generate_data(100, tensor_order=1),
             "vxb",
+            TypeError,
+            "b_xyz must be",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             "bazinga",
+            ValueError,
+            "flag must be",
         ),
     )
     @unpack
-    def test_e_vxb_input(self, v_xyz, b_xyz, flag):
-        # TypeError and ValueError (AssertionError)
-        with self.assertRaises((TypeError, ValueError)):
+    def test_e_vxb_input(self, v_xyz, b_xyz, flag, error, message):
+        with self.assertRaisesRegex(error, message):
             pyrf.e_vxb(v_xyz, b_xyz, flag)
 
     @data(
@@ -4303,6 +4332,8 @@ class EbspTestCase(unittest.TestCase):
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             [1e0, 1e1],
+            TypeError,
+            "delta_b must be",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
@@ -4311,6 +4342,8 @@ class EbspTestCase(unittest.TestCase):
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             [1e0, 1e1],
+            TypeError,
+            "full_b must be",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
@@ -4319,6 +4352,8 @@ class EbspTestCase(unittest.TestCase):
             None,
             generate_ts(64.0, 100, tensor_order=1),
             [1e0, 1e1],
+            TypeError,
+            "b0 must be",
         ),
         (
             generate_ts(64.0, 100, tensor_order=0),
@@ -4327,6 +4362,8 @@ class EbspTestCase(unittest.TestCase):
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             [1e0, 1e1],
+            ValueError,
+            "e_xyz must be a time series of vectors",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
@@ -4335,6 +4372,8 @@ class EbspTestCase(unittest.TestCase):
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             [1e1, 1e0],
+            ValueError,
+            "FREQ_INT must be",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1)[:, :2],
@@ -4343,11 +4382,28 @@ class EbspTestCase(unittest.TestCase):
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             [1e0, 1e1],
+            TypeError,
+            "all 3 components",
+        ),
+        (
+            generate_data(100, tensor_order=1),
+            generate_ts(64.0, 100, tensor_order=1),
+            generate_ts(64.0, 100, tensor_order=1),
+            generate_ts(64.0, 100, tensor_order=1),
+            generate_ts(64.0, 100, tensor_order=1),
+            [1e0, 1e1],
+            TypeError,
+            "e_xyz must be a DataArray",
         ),
     )
     @unpack
-    def test_ebsp_input_fail(self, e_xyz, db_xyz, b_xyz, b_bgd, xyz, freq_int):
-        with self.assertRaises((TypeError, IndexError, ValueError)):
+    def test_ebsp_input_fail(
+        self, e_xyz, db_xyz, b_xyz, b_bgd, xyz, freq_int, error, message
+    ):
+        # One error per case: the inputs (e_xyz a time series of vectors, if
+        # given), the frequency interval, E with two components without
+        # de_dot_b0
+        with self.assertRaisesRegex(error, message):
             pyrf.ebsp(e_xyz, db_xyz, b_xyz, b_bgd, xyz, freq_int)
 
     @data(
@@ -4507,10 +4563,15 @@ class EbspTestCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pc12 or pc35"):
             pyrf.ebsp(*inputs, "PC13")
 
-    @data(random.random(), np.random.random(3), "bazinga", [1, 100])
-    def test_ebsp_freq_int_fail(self, value):
-        # TypeError and ValueError (AssertionError)
-        with self.assertRaises((TypeError, ValueError)):
+    @data(
+        (random.random(), TypeError, "string or array_like"),
+        (np.random.random(3), ValueError, "two elements"),
+        ("bazinga", ValueError, "pc12 or pc35"),
+        ([1, 100], ValueError, "Nyquist"),
+    )
+    @unpack
+    def test_ebsp_freq_int_fail(self, value, error, message):
+        with self.assertRaisesRegex(error, message):
             pyrf.ebsp(
                 generate_ts(64.0, 10000, tensor_order=1),
                 generate_ts(64.0, 10000, tensor_order=1),
@@ -5666,7 +5727,7 @@ class IntSphDistTestCase(unittest.TestCase):
         speed_grid = np.linspace(-1, 1, 101)
         phi_grid = np.arange(-180.0, 180.0, 42)
 
-        with self.assertRaises((RuntimeError, NotImplementedError)):
+        with self.assertRaisesRegex(NotImplementedError, "not ready yet"):
             pyrf.int_sph_dist(vdf, speed, phi, theta, speed_grid, phi_grid, **value)
 
     @data(
@@ -10596,11 +10657,10 @@ class FourScFramesTestCase(unittest.TestCase):
 
         tint = [str(r_mms[0].time.data[2]), str(r_mms[0].time.data[5])]
 
+        # The units checked first, before the interval (4 samples) is refused
         with self.assertWarnsRegex(UserWarning, "r_mms is assumed in km"):
-            try:
+            with self.assertRaisesRegex(ValueError, "at least 5 samples"):
                 pyrf.c_4_v_xcorr(tint, b_mms, r_m, max_lag=0.0)
-            except ValueError:
-                pass
 
 
 class FkPowerSpectrumAmpereTestCase(unittest.TestCase):
@@ -13059,22 +13119,40 @@ class SpinEpochTestCase(unittest.TestCase):
         np.testing.assert_allclose(result.data, expected.data)
 
     @data(
-        ([1.0, 2.0], None, {}),  # not a time series
-        (None, [1.0, 2.0], {}),
-        (generate_ts(8.0, 50, tensor_order=2), None, {}),  # a tensor
-        (None, generate_ts(8.0, 50, tensor_order=1), {}),  # a vector phase
-        (None, None, {"n_spins": 0}),
-        (None, None, {"n_spins": 2.5}),
-        (None, None, {"nan_phase": True}),
+        (
+            [1.0, 2.0],
+            None,
+            {},
+            TypeError,
+            "must be xarray.DataArray",
+        ),  # not a time series
+        (None, [1.0, 2.0], {}, TypeError, "must be xarray.DataArray"),
+        (
+            generate_ts(8.0, 50, tensor_order=2),
+            None,
+            {},
+            ValueError,
+            "scalar or vector",
+        ),  # a tensor
+        (
+            None,
+            generate_ts(8.0, 50, tensor_order=1),
+            {},
+            ValueError,
+            "phase must be a scalar",
+        ),  # a vector phase
+        (None, None, {"n_spins": 0}, ValueError, "n_spins"),
+        (None, None, {"n_spins": 2.5}, ValueError, "n_spins"),
+        (None, None, {"nan_phase": True}, ValueError, "finite values"),
     )
     @unpack
-    def test_spin_epoch_input(self, inp, phase, options):
+    def test_spin_epoch_input(self, inp, phase, options, error, message):
         default_inp, default_phase, _, _ = self._signal(n_spin=3)
         inp = default_inp if inp is None else inp
         phase = default_phase.copy() if phase is None else phase
         if options.pop("nan_phase", False):
             phase.data[3] = np.nan
-        with self.assertRaises((TypeError, ValueError)):
+        with self.assertRaisesRegex(error, message):
             pyrf.spin_epoch(inp, phase, **options)
 
     def test_moving_nanmedian(self):

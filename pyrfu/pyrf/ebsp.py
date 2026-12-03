@@ -433,13 +433,13 @@ def ebsp(
     Raises
     ------
     TypeError
-        If delta_b, full_b, b0 or xyz is not a DataArray, or freq_int not a
-        str or array_like.
+        If e_xyz (when given), delta_b, full_b, b0 or xyz is not a DataArray,
+        or freq_int not a str or array_like.
     ValueError
-        If freq_int has not two elements or is not "pc12" or "pc35", or if
-        no_resample is set with E and delta_b at different sampling
-        frequencies, or if the fields and the position are in different
-        coordinate systems (``COORDINATE_SYSTEM``).
+        If e_xyz is not a time series of vectors, if freq_int has not two
+        elements or is not "pc12" or "pc35", if no_resample is set with E and
+        delta_b at different sampling frequencies, or if the fields and the
+        position are in different coordinate systems (``COORDINATE_SYSTEM``).
 
     Other Parameters
     ----------------
@@ -542,6 +542,14 @@ def ebsp(
     for name, inp in [("delta_b", db_xyz), ("full_b", b_xyz), ("b0", b_bgd)]:
         if not isinstance(inp, xr.DataArray):
             raise TypeError(f"{name} must be a DataArray")
+
+    # E, if given, as a time series of vectors (2 components with de_dot_b0)
+    if e_xyz is not None:
+        if not isinstance(e_xyz, xr.DataArray):
+            raise TypeError("e_xyz must be a DataArray")
+
+        if e_xyz.ndim != 2:
+            raise ValueError("e_xyz must be a time series of vectors")
 
     if not isinstance(freq_int, (list, np.ndarray, str)):
         raise TypeError("freq_int must be a string or array_like")
