@@ -10416,11 +10416,13 @@ class GetTsRecordVaryingTableTestCase(unittest.TestCase):
         self.assertEqual(os.path.basename(future[0].filename), "test_mms.py")
 
     @staticmethod
-    def _cdf_edi_amb(t_start, names, n_records=4, energy=None):
+    def _cdf_edi_amb(t_start, names, n_records=4, energy=None, units=None):
         # In-memory EDI ambient file with the given (name, time base) data
         # variables of 4 records (a time base per name), their errors (support
-        # data), a variable without VAR_TYPE, and optionally the energy of the
-        # GDUs on a time base of its own (epoch_timetag, 2 records)
+        # data), a variable without VAR_TYPE, optionally the UNITS of the data
+        # variables ({name: units}) and the energy of the GDUs on a time base
+        # of its own (epoch_timetag, 2 records)
+        units = units or {}
         cdf = pycdfpp.CDF()
         t_0 = np.datetime64(t_start, "ns")
         for base in sorted({base for _, base in names}):
@@ -10438,6 +10440,8 @@ class GetTsRecordVaryingTableTestCase(unittest.TestCase):
                 cdf.add_variable(full, values=scale * (np.arange(n_records) + i))
                 cdf[full].add_attribute("DEPEND_0", base)
                 cdf[full].add_attribute("VAR_TYPE", var_type)
+            if name in units:
+                cdf[f"mms1_edi_{name}_srvy_l2"].add_attribute("UNITS", units[name])
         cdf.add_variable("mms1_edi_label", values=np.ones(n_records))
         if energy is not None:
             time = t_0 + np.arange(2) * np.timedelta64(500, "ms")
@@ -10490,6 +10494,18 @@ class GetTsRecordVaryingTableTestCase(unittest.TestCase):
         other = self._cdf_edi_amb("2019-09-14T07:54:20", [("flux1_180", "Epoch")])
         with self.assertRaisesRegex(ValueError, "variables change between files"):
             self._get_data_local("flux-amb_edi_srvy_l2", [content, other], tint)
+
+    def test_get_data_edi_q0_trajectories(self):
+        # The q0 trajectories of GDU2 are in degrees, as those of GDU1,
+        # although their UNITS say rad: read as deg
+        tint = ["2019-09-14T07:54:00", "2019-09-14T07:55:00"]
+        names = [("traj_gse_gdu1", "Epoch_gdu1"), ("traj_gse_gdu2", "Epoch_gdu2")]
+        units = {"traj_gse_gdu1": "deg", "traj_gse_gdu2": "rad"}
+        content = self._cdf_edi_amb("2019-09-14T07:54:00", names, units=units)
+        result = self._get_data_local("counts-q0_edi_srvy_l2", [content], tint)
+
+        for gdu in [1, 2]:
+            self.assertEqual(result[f"traj_gse_gdu{gdu:d}"].attrs["UNITS"], "deg")
 
     def test_get_ts_append_empty_file(self):
         # As get_data: a file without records, before or after a file with
@@ -12794,6 +12810,14 @@ class VdfReduceDeprecationTestCase(unittest.TestCase):
             mms.vdf_frame_transformation(self.vdf, v_gse)
 
         self.assertEqual(context.filename, __file__)
+
+    def test_vdf_frame_transformation_units(self):
+        # The bulk velocity in m/s (the speeds of the skymap): the km/s of the
+        # MMS moments warn
+        v_gse = generate_ts(64.0, 42, tensor_order=1, attrs={"UNITS": "km/s"})
+
+        with self.assertWarnsRegex(UserWarning, "v_gse is assumed in m/s"):
+            mms.vdf_frame_transformation(self.vdf, v_gse)
 
     def test_vdf_reduce_options(self):
         # Velocity range, z direction and 2d (deprecated function); ValueError

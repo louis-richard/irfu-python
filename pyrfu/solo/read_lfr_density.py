@@ -12,6 +12,8 @@ import pycdfpp
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.units import _attrs, _units
+
 from ..pyrf import read_cdf, time_clip, ts_append, ts_scalar
 from ._list_files import _list_files
 
@@ -45,8 +47,8 @@ def read_lfr_density(
     Returns
     -------
     DataArray
-        Time series of the density, from the latest version of each daily
-        file, sorted in time.
+        Time series of the density, in the units of the files (cm^-3), from
+        the latest version of each daily file, sorted in time.
 
     Raises
     ------
@@ -84,7 +86,8 @@ def read_lfr_density(
         # Get density data and contruct time series.
         density = data_l3["density"].data
         density[density == -1e31] = np.nan
-        out = ts_append(out, ts_scalar(time, density))
+        attrs = _attrs({}, _units(data_l3["density"]))
+        out = ts_append(out, ts_scalar(time, density, attrs))
 
     # Sort in time (a time series: there are files)
     out = cast(DataArray, out)

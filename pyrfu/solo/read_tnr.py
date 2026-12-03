@@ -13,6 +13,8 @@ import xarray as xr
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.units import _attrs, _units
+
 from ..pyrf import read_cdf, time_clip
 from ._list_files import _list_files
 
@@ -56,7 +58,8 @@ def read_tnr(
     Returns
     -------
     DataArray
-        Spectrum of the measured signals, below 100 kHz (frequencies in kHz).
+        Spectrum of the measured signals, below 100 kHz (frequencies in kHz),
+        in the units of the files (V^2/Hz, nT/sqrt(Hz) for sensor 7).
 
     Raises
     ------
@@ -101,6 +104,7 @@ def read_tnr(
         epoch_ = data_l2["epoch"].data
         auto1_ = data_l2["auto1"].data
         auto2_ = data_l2["auto2"].data
+        units = _units(data_l2["auto1"])
         sweep_ = data_l2["sweep_num"].data
         bande_ = data_l2["tnr_band"].data
         confg_ = data_l2["sensor_config"].data
@@ -108,6 +112,7 @@ def read_tnr(
         if sensor == 7:
             auto1_ = data_l2["magnetic_spectral_power1"].data
             auto2_ = data_l2["magnetic_spectral_power2"].data
+            units = _units(data_l2["magnetic_spectral_power1"])
 
         puntical = np.where(data_l2["front_end"].data == 1)[0]
 
@@ -195,6 +200,7 @@ def read_tnr(
                 v_[:, f_100],
                 coords=[time, freq_tnr[f_100]],
                 dims=["time", "frequency"],
+                attrs=_attrs({}, units),
             )
         )
 
@@ -206,5 +212,6 @@ def read_tnr(
 
     # Time clip
     out = time_clip(out, tint)
+    out.frequency.attrs["UNITS"] = "kHz"
 
     return out

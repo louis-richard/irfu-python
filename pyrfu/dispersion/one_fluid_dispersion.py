@@ -83,8 +83,10 @@ def one_fluid_dispersion(b_0, theta, ions, electrons, n_k: int = 100, k_vec=None
     Returns
     -------
     wc_1 : xarray.DataArray
-        Largest root (fast/whistler branch), angular frequency in rad/s as a
-        function of the wavenumber k in m^-1.
+        Largest root (fast/whistler branch), angular frequency in rad/s
+        (UNITS) as a function of the wavenumber k in m^-1 (UNITS "1/m"); the
+        attributes give the characteristic frequencies (rad/s) and speeds
+        (m/s).
 
     wc_2 : xarray.DataArray
         Intermediate root (Alfven/ion cyclotron branch).
@@ -152,10 +154,12 @@ def one_fluid_dispersion(b_0, theta, ions, electrons, n_k: int = 100, k_vec=None
         "v_e": v_e,
         "v_a": v_a,
         "c_s": c_s,
+        "UNITS": "rad/s",
     }
 
-    wc_1 = xr.DataArray(wc_1, coords=[k_vec], dims=["k"], attrs=attrs)
-    wc_2 = xr.DataArray(wc_2, coords=[k_vec], dims=["k"], attrs=attrs)
-    wc_3 = xr.DataArray(wc_3, coords=[k_vec], dims=["k"], attrs=attrs)
+    k_vec = xr.DataArray(k_vec, dims="k", attrs={"UNITS": "1/m"})
+    wc_1 = xr.DataArray(wc_1, coords={"k": k_vec}, dims=["k"], attrs=attrs)
+    wc_2 = xr.DataArray(wc_2, coords={"k": k_vec}, dims=["k"], attrs=attrs)
+    wc_3 = xr.DataArray(wc_3, coords={"k": k_vec}, dims=["k"], attrs=attrs)
 
     return wc_1, wc_2, wc_3

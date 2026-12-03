@@ -132,6 +132,11 @@ def _read_variables(file_content, cdf_name, tint: list | None = None):
     for name in names:
         data = get_ts(file_content, name, tint)
 
+        # The q0 trajectories of GDU2 are in degrees, as those of GDU1,
+        # although their UNITS say rad
+        if "_traj_" in name and data.attrs.get("UNITS") == "rad":
+            data.attrs["UNITS"] = "deg"
+
         if len(data_bases) > 1 or bases[name] not in data_bases:
             base = bases[name].split("_", 1)[-1].lower()
             data = data.rename({data.dims[0]: f"time_{base}"})
@@ -752,8 +757,8 @@ def get_data(
     (CMAD pp. 344-357). In the files with several time bases (amb-alt: 0 and
     180 degrees, 90 degrees; q0: each GDU) the time dimension of each variable
     is named after its base, e.g. ``time_0_180`` and ``time_90``. The q0
-    trajectories of GDU2 are in degrees, as those of GDU1, although their UNITS
-    say rad.
+    trajectories of GDU2 are in degrees, as those of GDU1: their UNITS "rad"
+    in the files are replaced by "deg".
 
     The MEC variables of a field model are in the files of each model (T89
     with Kp, T89 quiet, TS04 dynamic): their keys end with the model, e.g.
