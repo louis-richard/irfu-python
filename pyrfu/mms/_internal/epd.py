@@ -184,7 +184,7 @@ def _check_flux(*inps):
     if len(units) > 1:
         raise ValueError(f"the inputs have different units: {units}")
 
-    if units and "cm^2" not in units[0]:
+    if units and units[0].lower() != "1/(cm^2 s sr kev)":
         raise ValueError(
             f"the data must be a flux, 1/(cm^2 s sr keV), not {units[0]!r}"
         )

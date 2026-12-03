@@ -7,6 +7,8 @@ import xarray as xr
 from scipy import constants, optimize
 
 # Local imports
+from pyrfu._core.units import _check_units
+
 from ..pyrf.resample import resample
 from ..pyrf.trace import trace
 from ..pyrf.ts_scalar import ts_scalar
@@ -37,11 +39,11 @@ def scpot2ne(sc_pot, n_e, t_e, i_aspoc: xr.DataArray | None = None):
     Parameters
     ----------
     sc_pot : xarray.DataArray
-        Time series of the spacecraft potential.
+        Time series of the spacecraft potential (V).
     n_e : xarray.DataArray
-        Time series of the electron number density.
+        Time series of the electron number density (cm^-3).
     t_e : xarray.DataArray
-        Time series of the electron temperature. Function accepts scalar
+        Time series of the electron temperature (eV). Function accepts scalar
         temperature or tensor (scalar temperature is used in either case),
         resampled to the times of `n_e` for the fit.
     i_aspoc : xarray.DataArray, Optional
@@ -83,6 +85,15 @@ def scpot2ne(sc_pot, n_e, t_e, i_aspoc: xr.DataArray | None = None):
     precision moves its result, e.g. the photoelectron current by 50 %.
 
     """
+
+    # The inputs in the units of the factors below
+    for inp, units, name in [
+        (sc_pot, "V", "sc_pot"),
+        (n_e, "cm^-3", "n_e"),
+        (t_e, "eV", "t_e"),
+        (i_aspoc, "uA", "i_aspoc"),
+    ]:
+        _check_units(inp, units, name)
 
     if i_aspoc is not None:
         i_aspoc_data = resample(i_aspoc, n_e).data.astype(np.float64)

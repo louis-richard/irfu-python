@@ -455,6 +455,33 @@ class CalcEpsilonTestCase(unittest.TestCase):
         self.assertFalse(np.allclose(eps.data, expected, rtol=1e-6, atol=0.0))
         np.testing.assert_allclose(eps.data, expected, rtol=1e-3)
 
+    def test_calc_epsilon_units(self):
+        # The moments and the potential in the units of the factors of
+        # make_model_kappa and calculate_epsilon: others warn
+        vdf, n_s = self._maxwellian()
+        time = vdf.time.data
+        v_xyz = pyrf.ts_vec_xyz(time, np.tile([200.0, 0.0, 0.0], (4, 1)))
+        t_s = pyrf.ts_scalar(time, np.full(4, 1000.0))
+        sc_pot = pyrf.ts_scalar(time, np.full(4, 8.0))
+        model = mms.make_model_kappa(vdf, n_s, v_xyz, t_s, 30.0, sc_pot=sc_pot)
+
+        for inp, name, units in [
+            (n_s, "n_s", "m^-3"),
+            (sc_pot, "sc_pot", "mV"),
+            (v_xyz, "v_xyz_s", "m/s"),
+            (t_s, "t_s", "K"),
+        ]:
+            inp.attrs["UNITS"] = units
+
+            with self.assertWarnsRegex(UserWarning, f"{name} is assumed"):
+                mms.make_model_kappa(vdf, n_s, v_xyz, t_s, 30.0, sc_pot=sc_pot)
+
+            if name in ["n_s", "sc_pot"]:
+                with self.assertWarnsRegex(UserWarning, f"{name} is assumed"):
+                    mms.calculate_epsilon(vdf, model, n_s, sc_pot)
+
+            del inp.attrs["UNITS"]
+
     def test_calc_epsilon_corrected_grid(self):
         # The energies of vdf are corrected for sc_pot (E + q V), then checked
         # against those of the model: a model of make_model_kappa with the
@@ -2188,10 +2215,11 @@ class EisMomentsTestCase(unittest.TestCase):
             mms.eis_moments(flux)
 
     def test_eis_moments_units(self):
-        # Fluxes only
+        # Differential particle fluxes per keV only (not counts, count rates,
+        # energy fluxes or fluxes per eV), with the energies in keV
         flux = self._maxwellian_flux(constants.proton_mass)
 
-        for units in ["1/s", " "]:
+        for units in ["1/s", " ", "keV/(cm^2 s sr keV)", "1/(cm^2 s sr eV)"]:
             flux.attrs["UNITS"] = units
 
             with self.subTest(units=units), self.assertRaisesRegex(ValueError, "flux"):
@@ -2199,6 +2227,11 @@ class EisMomentsTestCase(unittest.TestCase):
 
         flux.attrs["UNITS"] = "1/(cm^2 s sr keV)"
         np.testing.assert_allclose(mms.eis_moments(flux)[0].data, 1.0, rtol=1e-4)
+
+        flux.energy.attrs["UNITS"] = "eV"
+
+        with self.assertWarnsRegex(UserWarning, "energy is assumed in keV"):
+            mms.eis_moments(flux)
 
     def test_eis_moments_channel_sum(self):
         # Sums over the channels and their widths (Simpson's rule between the
@@ -3442,6 +3475,19 @@ class LoadBrstSegmentsTestCase(unittest.TestCase):
 
 @ddt
 class MakeModelVDFTestCase(unittest.TestCase):
+    def test_make_model_vdf_units(self):
+        # The moments and the potential in the units of the factors: others
+        # warn (the field gives only the directions)
+        vdf = generate_vdf(64.0, 100, (32, 16, 16), species="ions")
+        names = [(1, "sc_pot", "mV"), (2, "n_s", "m^-3"), (3, "v_xyz", "m/s")]
+
+        for i, name, units in names + [(4, "t_xyz", "K")]:
+            inps = [generate_ts(64.0, 100, tensor_order=k) for k in [1, 0, 0, 1, 2]]
+            inps[i].attrs["UNITS"] = units
+
+            with self.assertWarnsRegex(UserWarning, f"{name} is assumed"):
+                mms.make_model_vdf(vdf, *inps)
+
     @data(
         (generate_vdf(64.0, 100, (32, 16, 16), species="ions"), False),
         (generate_vdf(64.0, 100, (32, 16, 16), species="electrons"), False),
@@ -4981,6 +5027,15 @@ class ProbeFieldsTestCase(unittest.TestCase):
         self.assertEqual(out.e_probe.attrs["UNITS"], "mV/m")
         self.assertEqual((out.l_spin, out.l_axial), (120.0, 29.2))
         self.assertAlmostEqual(out.d_diag, 60.0 * np.sqrt(2))
+
+    def test_probe_fields_units(self):
+        # The probe potentials are assumed in V: others warn
+        pot = np.random.default_rng(1).normal(size=(20, 6))
+        v6 = self._v6(generate_timeline(8192.0, 20), pot)
+        v6.attrs["UNITS"] = "mV"
+
+        with self.assertWarnsRegex(UserWarning, "v6 is assumed in V"):
+            mms.probe_fields(v6, timing=None)
 
     def test_probe_fields_boom_shortening(self):
         # Effective lengths 96 m and 14.5 m (Pedersen et al. 1998)
@@ -12261,6 +12316,26 @@ class RemoveImomsBackgroundTestCase(unittest.TestCase):
         )
         self.assertEqual(p_i.attrs["UNITS"], "nPa")
 
+    def test_remove_imoms_background_units(self):
+        # The corrected density keeps the attributes of n_i, also when xarray
+        # arithmetic drops them (keep_attrs False, as xarray 2024.10); moments
+        # in other units warn
+        time, measured, _, (n_bg, p_bg) = self._measured()
+        measured[0].attrs["UNITS"] = "cm^-3"
+        backgrounds = [
+            pyrf.ts_scalar(time, np.full(len(time), value)) for value in [n_bg, p_bg]
+        ]
+
+        with xr.set_options(keep_attrs=False):
+            n_i = mms.remove_imoms_background(*measured, *backgrounds)[0]
+
+        self.assertEqual(n_i.attrs["UNITS"], "cm^-3")
+
+        measured[0].attrs["UNITS"] = "m^-3"
+
+        with self.assertWarnsRegex(UserWarning, "n_i is assumed in cm"):
+            mms.remove_imoms_background(*measured, *backgrounds)
+
     def test_remove_imoms_background_time_alignment(self):
         # Background moments on another time line are resampled first
         time, measured, expected, (n_bg, p_bg) = self._measured(10)
@@ -12596,6 +12671,19 @@ class SpectrToDatasetTestCase(unittest.TestCase):
 
 @ddt
 class Scpot2NeTestCase(unittest.TestCase):
+    def test_scpot2ne_units(self):
+        # The inputs in the units of the factors: others warn
+        inps = [generate_ts(64.0, 100, tensor_order=k) for k in [0, 0, 2, 0]]
+        names = [("sc_pot", "mV"), ("n_e", "m^-3"), ("t_e", "K"), ("i_aspoc", "A")]
+
+        for inp, (name, units) in zip(inps, names):
+            inp.attrs["UNITS"] = units
+
+            with self.assertWarnsRegex(UserWarning, f"{name} is assumed"):
+                mms.scpot2ne(*inps)
+
+            del inp.attrs["UNITS"]
+
     @data(None, generate_ts(64.0, 100, tensor_order=0))
     def test_scpot2ne_output(self, i_aspoc):
         result = mms.scpot2ne(
@@ -16761,6 +16849,20 @@ class WhistlerB2ETestCase(unittest.TestCase):
     f_ce = constants.e * 1e-9 * b_mag / constants.m_e / (2 * np.pi)
     f_pe = np.sqrt(1e6 * n_e * constants.e**2 / (constants.m_e * constants.epsilon_0))
     f_pe /= 2 * np.pi
+
+    def test_whistler_b2e_dataarray(self):
+        # A spectrum as a DataArray gives a DataArray, in (mV/m)^2/Hz
+        freq = np.array([0.1, 0.3, 0.5]) * self.f_ce
+        b2 = xr.DataArray(
+            [1.0, 2.0, 3.0], coords=[freq], dims=["f"], attrs={"UNITS": "nT^2/Hz"}
+        )
+        result = mms.whistler_b2e(b2, freq, 0.0, self.b_mag, self.n_e)
+
+        self.assertIsInstance(result, xr.DataArray)
+        self.assertEqual(result.attrs["UNITS"], "(mV/m)^2/Hz")
+        np.testing.assert_array_equal(
+            result.data, mms.whistler_b2e(b2.data, freq, 0.0, self.b_mag, self.n_e)
+        )
 
     def test_whistler_b2e_parallel(self):
         # theta_k = 0: n^2 = R and E^2 = (c^2 / R) B^2, with 1e-12 from nT^2 to

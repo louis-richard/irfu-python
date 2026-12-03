@@ -7,6 +7,7 @@ from scipy import constants
 
 # Local imports
 from pyrfu._core.kinematics import _energy_to_speed
+from pyrfu._core.units import _check_units
 from pyrfu.mms._internal.psd_units import _attrs, _is_relativistic
 from pyrfu.mms._internal.vdf_bins import _charge, _mass
 
@@ -129,6 +130,15 @@ def make_model_vdf(
     # Mass and charge of the species (ValueError for an unknown one)
     p_mass = _mass(vdf)
     charge = _charge(vdf)
+
+    # The moments and the potential in the units of the factors below
+    for inp, units, name in [
+        (n_s, "cm^-3", "n_s"),
+        (v_xyz, "km/s", "v_xyz"),
+        (t_xyz, "eV", "t_xyz"),
+        (sc_pot, "V", "sc_pot"),
+    ]:
+        _check_units(inp, units, name)
 
     # The moments are used by position: at the times of the VDF, as
     # calculate_epsilon

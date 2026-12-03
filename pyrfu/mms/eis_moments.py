@@ -12,6 +12,7 @@ from scipy import constants
 # Local imports
 from pyrfu._core.deprecation import deprecated_kwarg
 from pyrfu._core.species import _MASS_RATIOS
+from pyrfu._core.units import _check_units
 from pyrfu.mms._internal.epd import _check_flux
 
 from ..pyrf.resample import resample
@@ -145,7 +146,16 @@ def eis_moments(
     # masses
     mass = constants.proton_mass * _MASS_RATIOS[species]
 
+    # The flux, the energies and the backgrounds in the units of the factors
+    # below
     _check_flux(inp)
+
+    for arg, units, name in [
+        (inp.energy, "keV", "energy"),
+        (n_bg, "cm^-3", "n_bg"),
+        (p_bg, "nPa", "p_bg"),
+    ]:
+        _check_units(arg, units, name)
 
     if not {"delta_energy_minus", "delta_energy_plus"} <= set(inp.attrs):
         raise ValueError(

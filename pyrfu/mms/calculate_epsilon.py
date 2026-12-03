@@ -7,6 +7,7 @@ from xarray import DataArray, Dataset
 
 # Local imports
 from pyrfu._core.kinematics import _energy_to_speed
+from pyrfu._core.units import _check_units
 from pyrfu.mms._internal.psd_units import _is_relativistic, _relativistic_factor
 from pyrfu.mms._internal.vdf_bins import _charge, _mass
 from pyrfu.pyrf.resample import resample
@@ -131,6 +132,10 @@ def calculate_epsilon(
     >>> eps = mms.calculate_epsilon(vdf, model_vdf, n_s, sc_pot, **options)
 
     """
+
+    # The density in cm^-3 and the potential in V (the factors below)
+    _check_units(n_s, "cm^-3", "n_s")
+    _check_units(sc_pot, "V", "sc_pot")
 
     # Resample sc_pot
     sc_pot = resample(sc_pot, n_s)

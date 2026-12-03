@@ -7,6 +7,7 @@ from scipy import constants
 
 # Local imports
 from pyrfu._core.frames import _check_frames, _frame_attrs
+from pyrfu._core.units import _check_units
 
 from ..pyrf.resample import resample
 from ..pyrf.ts_tensor_xyz import ts_tensor_xyz
@@ -61,6 +62,16 @@ def remove_imoms_background(n_i, v_gse_i, p_gse_i, n_bg_i, p_bg_i):
     # The velocity and the pressure tensor in one coordinate system (checked)
     frame = _check_frames({"v_gse_i": v_gse_i, "p_gse_i": p_gse_i})
 
+    # The moments and the backgrounds in the units of the factors below
+    for inp, units, name in [
+        (n_i, "cm^-3", "n_i"),
+        (v_gse_i, "km/s", "v_gse_i"),
+        (p_gse_i, "nPa", "p_gse_i"),
+        (n_bg_i, "cm^-3", "n_bg_i"),
+        (p_bg_i, "nPa", "p_bg_i"),
+    ]:
+        _check_units(inp, units, name)
+
     m_p = constants.proton_mass
 
     # m_p * n * v_i * v_j with n in cm^-3 and v in km/s, in nPa
@@ -75,7 +86,7 @@ def remove_imoms_background(n_i, v_gse_i, p_gse_i, n_bg_i, p_bg_i):
         p_bg_i = resample(p_bg_i, n_i)
 
     # Correct the ion number density
-    n_i_new = n_i - n_bg_i.data
+    n_i_new = n_i.copy(data=n_i.data - n_bg_i.data)
 
     # Mask the non-positive values of the corrected ion number density
     mask = n_i_new.data <= 0.0

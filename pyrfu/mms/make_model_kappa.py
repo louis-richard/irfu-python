@@ -7,6 +7,7 @@ from scipy import constants, special
 
 # Local imports
 from pyrfu._core.kinematics import _energy_to_speed
+from pyrfu._core.units import _check_units
 from pyrfu.mms._internal.psd_units import _attrs, _is_relativistic
 from pyrfu.mms._internal.vdf_bins import _charge, _mass
 
@@ -76,6 +77,15 @@ def make_model_kappa(vdf, n_s, v_xyz_s, t_s, kappa: float = 7.0, sc_pot=None):
     q_e = constants.elementary_charge
     # Mass of the species (ValueError for an unknown one)
     mass = _mass(vdf)
+
+    # The moments and the potential in the units of the factors below
+    for inp, units, name in [
+        (n_s, "cm^-3", "n_s"),
+        (v_xyz_s, "km/s", "v_xyz_s"),
+        (t_s, "eV", "t_s"),
+        (sc_pot, "V", "sc_pot"),
+    ]:
+        _check_units(inp, units, name)
 
     # Moments at the times of the distribution, in SI units
     n_s = 1e6 * resample(n_s, vdf.time).data
