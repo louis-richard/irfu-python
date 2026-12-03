@@ -755,6 +755,187 @@ def _assert_warnings(test, patterns, call):
     return result
 
 
+class C4VGuiTestCase(unittest.TestCase):
+    # Tetrahedron of ~100 km, boundary moving at V_XYZ (km/s), B at 128 Hz
+    R_XYZ = np.array(
+        [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [50.0, 86.6, 0.0], [50.0, 28.9, 81.6]]
+    )
+    V_XYZ = np.array([-300.0, 150.0, 100.0])
+    T_0 = np.datetime64("2019-01-01T00:00:00", "ns")
+
+    def _crossing_times(self):
+        # Crossing times: the boundary through the first spacecraft at 4 s
+        slowness = self.V_XYZ / np.dot(self.V_XYZ, self.V_XYZ)
+        t_s = 4.0 + (self.R_XYZ - self.R_XYZ[0]) @ slowness
+        out = self.T_0 + np.round(t_s * 1e9).astype("timedelta64[ns]")
+        return out
+
+    def _gui(self, **kwargs):
+        times = self._crossing_times()
+        t_s = np.arange(1024) / 128.0
+        time = self.T_0 + np.round(t_s * 1e9).astype("timedelta64[ns]")
+        b_mms, r_mms = [], []
+
+        for i in range(4):
+            t_c = (times[i] - self.T_0) / np.timedelta64(1, "s")
+            b_z = 20 * np.tanh((t_s - t_c) / 0.3)
+            b_data = np.stack([5 + 0 * t_s, -3 + 0 * t_s, b_z], axis=1)
+            b_mms.append(pyrf.ts_vec_xyz(time, b_data, attrs={"UNITS": "nT"}))
+            r_mms.append(pyrf.ts_vec_xyz(time[[0, -1]], np.tile(self.R_XYZ[i], (2, 1))))
+
+        gui = pyrf.c_4_v_gui(b_mms, r_mms, **kwargs)
+        self.addCleanup(plt.close, gui.fig)
+        return gui, times
+
+    def test_c_4_v_gui_select(self):
+        # The velocity of the crossing times, the shifted signals
+        gui, times = self._gui(component=2)
+        self.assertIsNone(gui.v)
+
+        gui.select([str(t) for t in times])
+
+        np.testing.assert_allclose(gui.v, self.V_XYZ, rtol=1e-6)
+        np.testing.assert_allclose(gui.speed, np.linalg.norm(self.V_XYZ), rtol=1e-6)
+        np.testing.assert_allclose(gui.normal, self.V_XYZ / gui.speed, rtol=1e-6)
+        np.testing.assert_allclose(gui.dt, (times - times[0]) / np.timedelta64(1, "s"))
+        self.assertEqual(len(gui.fig.axes[1].lines), 4)
+        self.assertIn("|V|", gui.fig.axes[2].texts[0].get_text())
+        self.assertEqual(gui.fig.axes[0].get_ylabel(), "[nT]")
+
+    def test_c_4_v_gui_clicks(self):
+        # Clicks set the times of MMS1 to MMS4 in turn, then MMS1 again
+        gui, times = self._gui(component=[0.0, 0.0, 2.0])
+        canvas = gui.fig.canvas
+
+        def click(time, axis=gui.fig.axes[0]):
+            x_pix, y_pix = axis.transData.transform((dates.date2num(time), 0.0))
+            event = MouseEvent("button_press_event", canvas, x_pix, y_pix, button=1)
+            canvas.callbacks.process("button_press_event", event)
+
+        for i in range(3):
+            click(times[i])
+            self.assertEqual(gui.index, i + 1)
+            self.assertIsNone(gui.v)
+
+        click(times[2], axis=gui.fig.axes[1])
+        self.assertEqual(gui.index, 3)
+
+        click(times[3])
+        self.assertEqual(gui.index, 0)
+        np.testing.assert_allclose(gui.v, self.V_XYZ, rtol=1e-2)
+
+        click(times[0] + np.timedelta64(50, "ms"))
+        self.assertEqual(gui.index, 1)
+        self.assertGreater(
+            abs(gui.dt[1] - (times[1] - times[0]) / np.timedelta64(1, "s")), 0.04
+        )
+
+    def test_c_4_v_gui_refine(self):
+        # From delays off by up to 30 ms, the cross-correlation on the visible
+        # interval gives the delays back, with errors
+        gui, times = self._gui(component=2)
+        gui.refine()
+        self.assertIn("set the four", gui.fig.axes[2].texts[0].get_text())
+
+        offsets = np.array([0, 30, -20, 10], dtype="timedelta64[ms]")
+        gui.select(list(times + offsets))
+        gui.fig.axes[0].set_xlim(
+            dates.date2num(times[[0, 0]] + np.array([-2, 2], dtype="timedelta64[s]"))
+        )
+        gui.refine()
+
+        dt_true = (times - times[0]) / np.timedelta64(1, "s")
+        np.testing.assert_allclose(gui.dt, dt_true, atol=2e-3)
+        np.testing.assert_allclose(gui.v, self.V_XYZ, rtol=2e-2)
+        self.assertIsNotNone(gui.d_speed)
+        self.assertEqual(gui.d_theta.shape, (2,))
+        self.assertIn("errors", gui.fig.axes[2].texts[0].get_text())
+
+        # An interval the signals do not cover: the error is shown
+        gui.fig.axes[0].set_xlim(
+            dates.date2num(times[[0, 0]] + np.array([-60, 60], dtype="timedelta64[s]"))
+        )
+        gui.refine()
+        self.assertIn("Refine:", gui.fig.axes[2].texts[0].get_text())
+
+    def test_c_4_v_gui_reset(self):
+        # A click on Reset clears the times and the results
+        gui, times = self._gui(component=2)
+        gui.select(list(times))
+        canvas = gui.fig.canvas
+        x_pix, y_pix = gui.resetbutton.ax.transAxes.transform((0.5, 0.5))
+
+        for name in ["button_press_event", "button_release_event"]:
+            event = MouseEvent(name, canvas, x_pix, y_pix, button=1)
+            canvas.callbacks.process(name, event)
+
+        self.assertListEqual(gui.times, [None] * 4)
+        self.assertIsNone(gui.v)
+        self.assertFalse(gui.fig.axes[1].lines)
+
+    def test_c_4_v_gui_scalar(self):
+        # Scalar signals (without units) give the same velocity
+        gui, times = self._gui(component=2)
+        s_mms = [s.copy(data=s.data) for s in gui.s_mms]
+
+        for s_sc in s_mms:
+            s_sc.attrs = {}
+
+        gui_s = pyrf.c_4_v_gui(s_mms, gui.r_mms)
+        self.addCleanup(plt.close, gui_s.fig)
+        gui_s.select(list(times))
+        np.testing.assert_allclose(gui_s.v, self.V_XYZ, rtol=1e-6)
+        self.assertEqual(gui_s.fig.axes[0].get_ylabel(), "")
+
+    def test_c_4_v_gui_zoom(self):
+        # No time set while zooming or panning with the toolbar
+        gui, times = self._gui(component=2)
+        canvas = gui.fig.canvas
+        canvas.toolbar = mock.Mock(mode="zoom rect")
+        x_pix, y_pix = gui.fig.axes[0].transData.transform(
+            (dates.date2num(times[0]), 0.0)
+        )
+        event = MouseEvent("button_press_event", canvas, x_pix, y_pix, button=1)
+        canvas.callbacks.process("button_press_event", event)
+        self.assertIsNone(gui.times[0])
+
+    def test_c_4_v_gui_refine_edge(self):
+        # A delay at the edge of the search window: the times are kept
+        gui, times = self._gui(component=2)
+        gui.select(list(times))
+        module = sys.modules["pyrfu.pyrf.c_4_v_gui"]
+        result = {"tau": np.array([0.0, np.nan, 0.1, 0.2])}
+
+        with mock.patch.object(module, "c_4_v_xcorr", return_value=result):
+            gui.refine()
+
+        self.assertIn("edge", gui.fig.axes[2].texts[0].get_text())
+        self.assertListEqual(gui.times, list(times))
+
+    def test_c_4_v_gui_input(self):
+        gui, times = self._gui(component=2)
+        b_mms = gui.s_mms
+
+        for args, kwargs in [
+            ((b_mms[:3], gui.r_mms), {}),
+            ((b_mms, gui.r_mms), {"frame": "gse"}),
+        ]:
+            with self.assertRaises(ValueError):
+                pyrf.c_4_v_gui(*args, **kwargs)
+
+        b_xyz = [generate_ts(64.0, 100, tensor_order=1) for _ in range(4)]
+
+        for component in [3, [1.0, 0.0], [0.0, 0.0, 0.0]]:
+            with self.assertRaises(ValueError):
+                pyrf.c_4_v_gui(b_xyz, gui.r_mms, component=component)
+
+        with self.assertRaises(TypeError):
+            pyrf.c_4_v_gui([b.data for b in b_xyz], gui.r_mms)
+
+        with self.assertRaises(ValueError):
+            gui.select(list(times[:3]))
+
+
 class C4VXcorrTestCase(unittest.TestCase):
     # Tetrahedron of ~10 km and velocity of the structure
     R_XYZ = np.array(

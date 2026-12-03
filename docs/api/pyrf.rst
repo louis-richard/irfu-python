@@ -183,6 +183,7 @@ Multi-spacecraft methods
    c_4_drifts_fluid
    jz
    c_4_v
+   c_4_v_gui
    c_4_v_xcorr
    mdd
    st_diff

@@ -15,6 +15,7 @@ from .c_4_j import c_4_j
 from .c_4_k import c_4_k
 from .c_4_r import c_4_r
 from .c_4_v import c_4_v
+from .c_4_v_gui import c_4_v_gui
 from .c_4_v_xcorr import c_4_v_xcorr
 from .calc_ag import calc_ag
 from .calc_agyro import calc_agyro
@@ -149,6 +150,7 @@ __all__ = [
     "c_4_k",
     "c_4_r",
     "c_4_v",
+    "c_4_v_gui",
     "c_4_v_xcorr",
     "calc_ag",
     "calc_agyro",
