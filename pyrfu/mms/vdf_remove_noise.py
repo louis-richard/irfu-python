@@ -7,6 +7,7 @@ import xarray as xr
 from scipy import ndimage
 
 # Local imports
+from pyrfu._core.units import _COUNTS, _check_units
 from pyrfu.mms._internal.vdf_bins import _check_same_bins, _is_skymap
 
 
@@ -83,6 +84,7 @@ def vdf_remove_noise(vdf, counts, n_pts, n_thresh: float):
         raise ValueError("vdf must be a skymap")
 
     _check_same_bins(vdf, counts, "counts")
+    _check_units(counts, _COUNTS, "counts")
 
     n_pts = np.asarray(n_pts)
 

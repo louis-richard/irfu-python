@@ -6,6 +6,9 @@ import numpy as np
 from xarray import Dataset
 
 # Local imports
+from pyrfu._core.units import _COUNTS, _check_units
+from pyrfu.mms._internal.vdf_bins import _check_same_bins
+
 from ..pyrf.average_vdf import _average_windows
 
 
@@ -90,10 +93,8 @@ def vdf_movmean(vdf, n_pts: int, counts: Dataset | None = None):
         if not isinstance(counts, Dataset):
             raise TypeError("counts must be a xarray.Dataset")
 
-        if counts.data.shape != vdf.data.shape or not np.array_equal(
-            counts.time.data, vdf.time.data
-        ):
-            raise ValueError("counts must have the times and the shape of vdf")
+        _check_same_bins(vdf, counts, "counts")
+        _check_units(counts, _COUNTS, "counts")
 
     # Windows centred on each distribution, shrinking at the ends
     half = n_pts // 2

@@ -8,6 +8,7 @@ from pyrfu.mms._internal.vdf_bins import _d3v, _is_skymap
 # Volume units matching the phase-space density units, factor from m^3/s^3
 _VOLUME_UNITS = {
     "s^3/cm^6": ("cm^3/s^3", 1e6),
+    "cm^-6 s^3": ("cm^3/s^3", 1e6),
     "s^3/km^6": ("km^3/s^3", 1e-9),
 }
 

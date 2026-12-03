@@ -33,7 +33,15 @@ from scipy import constants, interpolate, signal, stats
 
 from pyrfu._core.kinematics import _energy_to_speed, _speed_to_energy
 from pyrfu._core.time import _seconds
-from pyrfu._core.units import _attrs, _check_units, _power, _product, _ratio, _units
+from pyrfu._core.units import (
+    _attrs,
+    _check_same_units,
+    _check_units,
+    _power,
+    _product,
+    _ratio,
+    _units,
+)
 from pyrfu.pyrf.wave_detection import _group_peaks, _spectral_peaks
 
 # Local imports
@@ -1572,6 +1580,25 @@ class UnitsTestCase(unittest.TestCase):
             _check_units(inp, ["nT", "nt"], "B")
             inp.attrs = {}
             _check_units(inp, "km", "r")
+
+    def test_units_spellings(self):
+        # Compared without the spaces around them and the braces of the powers
+        # (" nT^{2}/Hz" of the DSP SCM spectra is nT^2/Hz); other units differ
+        time = generate_timeline(1.0, 3)
+        dsp, psd = (
+            pyrf.ts_scalar(time, np.ones(3), {"UNITS": units})
+            for units in [" nT^{2}/Hz", "nT^2/Hz"]
+        )
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _check_units(dsp, "nT^2/Hz", "b2")
+            _check_same_units([dsp, psd], "spectra")
+
+        psd.attrs["UNITS"] = "nT^3/Hz"
+
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            _check_same_units([dsp, psd], "spectra")
 
 
 class UnitsSpectraTestCase(unittest.TestCase):

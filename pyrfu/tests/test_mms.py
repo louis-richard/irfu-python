@@ -421,16 +421,21 @@ class CalcEpsilonTestCase(unittest.TestCase):
         self.assertGreater(np.max(np.abs(eps(1, 10.0) - eps(1, 5.0))), 1e-6)
 
     def test_calc_epsilon_units_and_channels(self):
-        # The same in any units of phase-space density (ValueError for
-        # others); fewer channels, less difference; a relativistic phase-space
-        # density as it is (FPI ones converted: 1e-4 for 1 keV protons)
+        # The same in any units of vdf_convert (ValueError for others), e.g.
+        # the HPCA spelling or a differential energy flux; fewer channels,
+        # less difference; a relativistic phase-space density as it is (FPI
+        # ones converted: 1e-4 for 1 keV protons)
         vdf, n_s = self._maxwellian()
         sc_pot = pyrf.ts_scalar(vdf.time.data, np.zeros(4))
         model = vdf.copy(deep=True)
         model.data.data[...] = 0.0
         expected = mms.calculate_epsilon(vdf, model, n_s, sc_pot).data
 
-        for units, scale in [("s^3/m^6", 1e12), ("s^3/km^6", 1e30)]:
+        vdf_def = mms.vdf_convert(vdf, "keV/(cm^2 s sr keV)")
+        eps = mms.calculate_epsilon(vdf_def, model, n_s, sc_pot)
+        np.testing.assert_allclose(eps.data, expected, rtol=1e-12)
+
+        for units, scale in [("s^3/m^6", 1e12), ("s^3/km^6", 1e30), ("cm^-6 s^3", 1)]:
             vdf_u = vdf.copy(deep=True)
             model_u = model.copy(deep=True)
             vdf_u.data.data[...] *= scale
@@ -439,8 +444,8 @@ class CalcEpsilonTestCase(unittest.TestCase):
             eps = mms.calculate_epsilon(vdf_u, model_u, n_s, sc_pot)
             np.testing.assert_allclose(eps.data, expected, rtol=1e-12)
 
-        model.data.attrs["UNITS"] = "keV/(cm^2 s sr keV)"
-        with self.assertRaisesRegex(ValueError, "units"):
+        model.data.attrs["UNITS"] = "counts"
+        with self.assertRaisesRegex(ValueError, "Units not supported"):
             mms.calculate_epsilon(vdf, model, n_s, sc_pot)
         model.data.attrs["UNITS"] = "s^3/cm^6"
 
@@ -2066,6 +2071,11 @@ class EisCombineProtonSpecTestCase(unittest.TestCase):
             result.attrs["GLOBAL"],
             {"Mission_group": "MMS", "Data_version": ["v4.6.100", "v4.6.101"]},
         )
+
+        # A telescope labelled as a flux and the others without UNITS
+        phx.t0.attrs["UNITS"] = "1/(cm^2 s sr keV)"
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            mms.eis_combine_proton_spec(phx, ext)
 
     def test_eis_combine_proton_spec_array_attrs(self):
         # Array attributes compared as arrays: kept when equal, both when not
@@ -8072,6 +8082,7 @@ class FeepsSkymapTestCase(unittest.TestCase):
 
         # One-count level of each bin: intensity skymap / counts skymap
         counts = mms.feeps_skymap(flux, to_psd=False, method="sum")
+        counts.data.attrs["UNITS"] = "counts"
         one = mms.vdf_one_count(mms.feeps_skymap(flux, to_psd=False), counts)
         np.testing.assert_allclose(one.data.data, 1.0 / n_samples)
 
@@ -12671,10 +12682,36 @@ class UnitsMomentsTestCase(unittest.TestCase):
         self.assertNotIn("new", spectr.attrs)
 
     def test_units_vdf_find_low_counts(self):
-        vdf = generate_vdf(64.0, 10, [32, 32, 16], False, "ions", "s^3/cm^6")
+        vdf = generate_vdf(64.0, 10, [32, 32, 16], False, "ions", "counts")
         mask = mms.vdf_find_low_counts(vdf, 5, output="mat")
 
         self.assertEqual(mask.attrs["UNITS"], "")
+
+    def test_units_counts(self):
+        # The counts of vdf_counts and FEEPS ("counts") or of the EIS files
+        # (" "): others warn, e.g. a phase-space density given as counts
+        vdf = _movmean_skymap()
+        counts = vdf.copy(deep=True)
+        calls = [
+            (mms.vdf_error, [vdf, counts]),
+            (mms.vdf_one_count, [vdf, counts]),
+            (mms.vdf_remove_noise, [vdf, counts, [1, 1, 1, 1], 1]),
+            (mms.vdf_movmean, [vdf, 3, counts]),
+            (mms.vdf_find_low_counts, [counts, 5]),
+        ]
+
+        for func, args in calls:
+            counts.data.attrs["UNITS"] = "s^3/cm^6"
+
+            with self.assertWarnsRegex(UserWarning, "counts is assumed in counts"):
+                func(*args)
+
+            for units in ["counts", " "]:
+                counts.data.attrs["UNITS"] = units
+
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error")
+                    func(*args)
 
 
 @ddt
@@ -13573,6 +13610,7 @@ class VdfMovmeanTestCase(unittest.TestCase):
         # a window without data NaN
         vdf = _movmean_skymap()
         counts = vdf.copy(deep=True)
+        counts.data.attrs["UNITS"] = "counts"
         counts.data.data[:] = 0.0
         counts.data.data[2, 0] = 1.0
         counts.data.data[2:4, 1] = 1.0
@@ -13609,6 +13647,7 @@ class VdfRemoveNoiseTestCase(unittest.TestCase):
         vdf = _movmean_skymap(n_t=6)
         vdf.data.data[:] = 1.0
         counts = vdf.copy(deep=True)
+        counts.data.attrs["UNITS"] = "counts"
         counts.data.data[:] = 0.0
         counts.data.data[0, 0, 1, 0] = 1.0
         counts.data.data[3, 1:3, 1, :] = 1.0
@@ -13632,6 +13671,7 @@ class VdfRemoveNoiseTestCase(unittest.TestCase):
         vdf.data.data[:] = 1.0
         vdf.data.data[2, 0, 0, 0] = np.nan
         counts = vdf.copy(deep=True)
+        counts.data.attrs["UNITS"] = "counts"
         counts.data.data[:] = np.nan
         out = mms.vdf_remove_noise(vdf, counts, [1, 1, 1, 1], 0.5).data.data
         self.assertTrue(np.isnan(out[2, 0, 0, 0]))
@@ -13639,16 +13679,19 @@ class VdfRemoveNoiseTestCase(unittest.TestCase):
 
     def test_vdf_remove_noise_errors(self):
         vdf = _movmean_skymap(n_t=6)
+        n_vdf = vdf.copy()
+        n_vdf["data"] = vdf.data.copy()
+        n_vdf.data.attrs["UNITS"] = "counts"
 
         with self.assertRaises(TypeError):
-            mms.vdf_remove_noise(vdf.data, vdf, [1, 1, 1, 1], 1)
+            mms.vdf_remove_noise(vdf.data, n_vdf, [1, 1, 1, 1], 1)
 
         for inp, counts, n_pts in [
             (_spectr_pad(), _spectr_pad(), [1, 1, 1, 1]),
-            (vdf, vdf.isel(time=slice(0, 5)), [1, 1, 1, 1]),
-            (vdf, vdf, [1, 2, 1, 1]),
-            (vdf, vdf, [1, 1, 1]),
-            (vdf, vdf, [1.0, 1.0, 1.0, 1.0]),
+            (vdf, n_vdf.isel(time=slice(0, 5)), [1, 1, 1, 1]),
+            (vdf, n_vdf, [1, 2, 1, 1]),
+            (vdf, n_vdf, [1, 1, 1]),
+            (vdf, n_vdf, [1.0, 1.0, 1.0, 1.0]),
         ]:
             with self.subTest(n_pts=n_pts):
                 with self.assertRaises(ValueError):
@@ -13981,6 +14024,7 @@ class VdfD3vTestCase(unittest.TestCase):
 
         for units, unit_volume, factor in [
             ("s^3/km^6", "km^3/s^3", 1e-9),
+            ("cm^-6 s^3", "cm^3/s^3", 1e6),
             ("s^3/m^6", "m^3/s^3", 1.0),
             ("1/(cm^2 s sr keV)", "m^3/s^3", 1.0),
         ]:

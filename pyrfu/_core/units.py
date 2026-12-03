@@ -11,6 +11,16 @@ from xarray import Dataset
 # a space, ratios with "/", powers with "^", a compound unit in parentheses when
 # combined ("(mV/m) s"), "" for dimensionless. The strings are composed, not
 # simplified. Without UNITS on an input, the output has none (None).
+#
+# The spellings of pyrfu, those of the MMS files: nT, mV/m, V, km/s, km, R_E,
+# cm^-3, nPa, eV, keV, A/m^2, nA/m^2, mW/m^2, uA, Hz, s, deg, rad, "" and the
+# counts (_COUNTS). Inputs are compared without the spaces around them and the
+# braces of the powers ("nT^{2}/Hz" of the DSP files is nT^2/Hz). The units of
+# the distributions (phase-space densities and fluxes, case-insensitive) are
+# those of pyrfu.mms.vdf_convert.
+
+# The counts: "counts" (vdf_counts, FEEPS), "" (EIS, " " in the files)
+_COUNTS = ["counts", ""]
 
 
 def _units(inp):
@@ -99,6 +109,11 @@ def _attrs(attrs, units):
     return attrs
 
 
+def _spelling(units):
+    r"""Units without the spaces around them and the braces of the powers."""
+    return units.strip().replace("{", "").replace("}", "")
+
+
 def _check_units(inp, expected, name):
     r"""Warning when inp has UNITS that are not those the computation assumes
     (expected, a str or a list of the accepted spellings); no check without
@@ -110,7 +125,7 @@ def _check_units(inp, expected, name):
     else:
         expected = list(expected)
 
-    if units is not None and units.strip() not in expected:
+    if units is not None and _spelling(units) not in expected:
         warnings.warn(
             f"{name} is assumed in {expected[0]}, not {units!r}: the result is in "
             "the units of the documentation",
@@ -122,7 +137,7 @@ def _check_units(inp, expected, name):
 def _check_same_units(inps, name):
     r"""ValueError unless the inputs (time series, or distributions with the
     units of their data) have the same UNITS, or none."""
-    units = sorted({str(_units(inp)) for inp in inps})
+    units = sorted({_spelling(str(_units(inp))) for inp in inps})
 
     if len(units) > 1:
         raise ValueError(f"The {name} have different UNITS: {units}")

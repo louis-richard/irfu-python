@@ -9,6 +9,8 @@ import numpy as np
 import xarray as xr
 
 # Local imports
+from pyrfu._core.units import _COUNTS, _check_units
+
 from ..pyrf.ts_scalar import ts_scalar
 
 
@@ -82,6 +84,8 @@ def vdf_find_low_counts(
 
     if output not in ["energy", "mat"]:
         raise ValueError(f"Invalid output {output}: energy or mat")
+
+    _check_units(vdf_counts, _COUNTS, "vdf_counts")
 
     data = vdf_counts.data.data
     summed = np.nansum(data.reshape(data.shape[:2] + (-1,)), axis=2)

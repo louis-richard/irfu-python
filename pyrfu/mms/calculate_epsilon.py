@@ -10,6 +10,7 @@ from pyrfu._core.kinematics import _energy_to_speed
 from pyrfu._core.units import _check_units
 from pyrfu.mms._internal.psd_units import _is_relativistic, _relativistic_factor
 from pyrfu.mms._internal.vdf_bins import _charge, _mass
+from pyrfu.mms.vdf_convert import vdf_convert
 from pyrfu.pyrf.resample import resample
 from pyrfu.pyrf.ts_scalar import ts_scalar
 
@@ -30,14 +31,8 @@ def _get_si_vdf(vdf: Dataset) -> np.ndarray:
         Particle distribution in SI units (s^3 m^-6).
     """
 
-    if vdf.data.attrs["UNITS"] == "s^3/km^6":
-        out = vdf.data.data.copy() * 1e-18
-    elif vdf.data.attrs["UNITS"] == "s^3/m^6":
-        out = vdf.data.data.copy()
-    elif vdf.data.attrs["UNITS"] == "s^3/cm^6":
-        out = vdf.data.data.copy() * 1e12
-    else:
-        raise ValueError("Invalid units for vdf.")
+    # Any units of vdf_convert (ValueError for the others)
+    out = vdf_convert(vdf, "s^3/m^6").data.data
 
     if not _is_relativistic(vdf):
         out = out * _relativistic_factor(vdf, out)
