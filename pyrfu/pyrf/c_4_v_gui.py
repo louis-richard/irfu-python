@@ -14,6 +14,8 @@ from matplotlib.widgets import Button
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frames
+
 from .c_4_v import c_4_v
 from .c_4_v_xcorr import c_4_v_xcorr
 from .datetime642iso8601 import datetime642iso8601
@@ -106,8 +108,9 @@ def c_4_v_gui(
     Raises
     ------
     ValueError
-        If b_mms or r_mms does not have four time series, or if component is
-        not 0, 1, 2 or a direction.
+        If b_mms or r_mms does not have four time series, if component is
+        not 0, 1, 2 or a direction, or if the time series of b_mms (or of
+        r_mms) are in different coordinate systems (``COORDINATE_SYSTEM``).
 
     See Also
     --------
@@ -149,6 +152,10 @@ class C4VGui:  # pylint: disable=too-many-instance-attributes
             raise ValueError(
                 f'frame must be "spacecraft" or "positions", not {frame!r}'
             )
+
+        # Before the signals drop the coordinate systems of the vectors
+        _check_frames({"b_mms": b_mms})
+        _check_frames({"r_mms": r_mms})
 
         self.s_mms = [_signal(b, component) for b in b_mms]
         self.r_mms = r_mms

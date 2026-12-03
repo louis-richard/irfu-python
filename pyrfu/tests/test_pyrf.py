@@ -932,6 +932,21 @@ class C4VGuiTestCase(unittest.TestCase):
         with self.assertRaises(TypeError):
             pyrf.c_4_v_gui([b.data for b in b_xyz], gui.r_mms)
 
+        # Fields or positions of the four spacecraft in different coordinate
+        # systems (the signals would compare components of different frames)
+        for i, b_sc in enumerate(b_xyz):
+            b_sc.attrs["COORDINATE_SYSTEM"] = ["gse", "gsm", "gse", "gse"][i]
+
+        with self.assertRaisesRegex(ValueError, "same coordinate system"):
+            pyrf.c_4_v_gui(b_xyz, gui.r_mms, component=2)
+
+        r_mms = [r.copy() for r in gui.r_mms]
+        r_mms[3].attrs["COORDINATE_SYSTEM"] = "gsm"
+        r_mms[0].attrs["COORDINATE_SYSTEM"] = "gse"
+
+        with self.assertRaisesRegex(ValueError, "same coordinate system"):
+            pyrf.c_4_v_gui(gui.s_mms, r_mms)
+
         with self.assertRaises(ValueError):
             gui.select(list(times[:3]))
 
