@@ -11,6 +11,7 @@ from xarray import DataArray, Dataset
 
 # Local imports
 from pyrfu._core.time_attrs import _is_time_attr
+from pyrfu._core.units import _check_same_units
 
 
 def _append_attrs(attrs0: dict, attrs1: dict, n_0: int, n_1: int) -> dict:
@@ -134,6 +135,11 @@ def ts_append(
         axis of each time: a DataArray if it is the same at all times, else a
         Dataset as `ts_spectr`.
 
+    Raises
+    ------
+    ValueError
+        If the inputs have different units (``UNITS``).
+
     Notes
     -----
     The time series must be in the correct time order. The other coordinates
@@ -146,6 +152,9 @@ def ts_append(
 
     # An input without time samples (e.g. from a file without records) is
     # skipped, so that the coordinates of the other one are kept
+    if inp0 is not None and inp1 is not None:
+        _check_same_units([inp0, inp1], "inputs")
+
     if inp0 is None or (inp1 is not None and _n_times(inp0) == 0):
         out = inp1
     elif inp1 is None or _n_times(inp1) == 0:

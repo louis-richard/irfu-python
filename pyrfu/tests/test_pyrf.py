@@ -3641,6 +3641,13 @@ class DistAppendTestCase(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "inp0"):
             pyrf.dist_append(vdf.data, vdf)
 
+        # Distributions in different units (labelled with the first ones)
+        vdf_m = vdf.copy(deep=True)
+        vdf_m.data.attrs["UNITS"] = "s^3/m^6"
+
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            pyrf.dist_append(vdf, vdf_m)
+
 
 @ddt
 class DynamicPressTestCase(unittest.TestCase):
@@ -10422,6 +10429,53 @@ class FourScFramesTestCase(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "same coordinate system"):
                     func()
 
+    def test_four_sc_units_mismatch(self):
+        # Positions in km and m, fields in nT and pT, errors not in the units
+        # of their quantities: refused (they were accepted and labelled from
+        # MMS1)
+        r_mms, b_mms, v_mms, p_mms = self._inputs()
+        r_m = [*r_mms[:3], (1e3 * r_mms[3]).assign_attrs(r_mms[3].attrs, UNITS="m")]
+        b_pt = [*b_mms[:2], (1e3 * b_mms[2]).assign_attrs(UNITS="pT"), b_mms[3]]
+        v_kms = [v.assign_attrs(UNITS="km/s") for v in v_mms]
+        p_npa = [p.assign_attrs(UNITS="nPa") for p in p_mms]
+        err_v = [v.assign_attrs(UNITS="m/s") for v in v_kms]
+        tint = [str(r_mms[0].time.data[0]), str(r_mms[0].time.data[-1])]
+
+        for name, func in [
+            ("c_4_k", lambda: pyrf.c_4_k(r_m)),
+            ("c_4_r", lambda: pyrf.c_4_r(r_m)),
+            ("c_4_grad", lambda: pyrf.c_4_grad(r_mms, b_pt)),
+            ("c_4_j", lambda: pyrf.c_4_j(r_m, b_mms)),
+            ("pvi_4sc", lambda: pyrf.pvi_4sc(b_pt)),
+            (
+                "pid_4sc_err",
+                lambda: pyrf.pid_4sc_err(r_mms, v_kms, p_npa, err_v, p_npa),
+            ),
+            ("c_4_v", lambda: pyrf.c_4_v(r_m, list(r_mms[0].time.data[:4]))),
+            ("c_4_v_xcorr", lambda: pyrf.c_4_v_xcorr(tint, b_pt, r_mms)),
+            ("c_4_v_xcorr r", lambda: pyrf.c_4_v_xcorr(tint, b_mms, r_m)),
+        ]:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "different UNITS"):
+                    func()
+
+    def test_four_sc_units_km(self):
+        # c_4_v and c_4_v_xcorr give km/s for positions in km
+        r_mms, b_mms, _, _ = self._inputs()
+        r_m = [(1e3 * r).assign_attrs(r.attrs, UNITS="m") for r in r_mms]
+        times = list(r_mms[0].time.data[:4])
+
+        with self.assertWarnsRegex(UserWarning, "r_xyz is assumed in km"):
+            pyrf.c_4_v(r_m, times)
+
+        tint = [str(r_mms[0].time.data[2]), str(r_mms[0].time.data[5])]
+
+        with self.assertWarnsRegex(UserWarning, "r_mms is assumed in km"):
+            try:
+                pyrf.c_4_v_xcorr(tint, b_mms, r_m, max_lag=0.0)
+            except ValueError:
+                pass
+
 
 class FkPowerSpectrumAmpereTestCase(unittest.TestCase):
     @staticmethod
@@ -10683,6 +10737,18 @@ class TEvalTestCase(unittest.TestCase):
 
 @ddt
 class TsAppendTestCase(unittest.TestCase):
+    def test_ts_append_units(self):
+        # Time series in different units (labelled with the first ones): an
+        # empty input or None is still accepted
+        time = generate_timeline(64.0, 6)
+        b_nt = pyrf.ts_scalar(time[:3], np.ones(3), attrs={"UNITS": "nT"})
+        b_t = pyrf.ts_scalar(time[3:], 1e-9 * np.ones(3), attrs={"UNITS": "T"})
+
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            pyrf.ts_append(b_nt, b_t)
+
+        self.assertIs(pyrf.ts_append(None, b_t), b_t)
+
     def test_ts_append_spectra(self):
         # Spectra with different energies: each time keeps its energies, as
         # pyrf.ts_spectr
@@ -10723,7 +10789,7 @@ class TsAppendTestCase(unittest.TestCase):
         np.testing.assert_allclose(result.energy.data, energy)
         self.assertEqual(result.shape, (9, 4))
 
-        same = pyrf.ts_spectr(time[:3], energy + 0.5, data[:3])
+        same = pyrf.ts_spectr(time[:3], energy + 0.5, data[:3], attrs=attrs)
         result = pyrf.ts_append(same, spec1)
         self.assertIsInstance(result, xr.DataArray)
         np.testing.assert_allclose(result.energy.data, energy + 0.5)

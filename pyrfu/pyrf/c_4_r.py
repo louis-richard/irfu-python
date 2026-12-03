@@ -6,7 +6,7 @@ import numpy as np
 
 # Local imports
 from pyrfu._core.frames import _check_frames, _frame_attrs
-from pyrfu._core.units import _attrs, _power, _units
+from pyrfu._core.units import _attrs, _check_same_units, _power, _units
 
 from .resample import resample
 from .ts_scalar import ts_scalar
@@ -50,7 +50,8 @@ def c_4_r(r_list):
     ------
     ValueError
         If `r_list` does not have 4 elements, or if the positions are in
-        different coordinate systems (``COORDINATE_SYSTEM``).
+        different coordinate systems (``COORDINATE_SYSTEM``) or units
+        (``UNITS``).
 
     Notes
     -----
@@ -98,6 +99,7 @@ def c_4_r(r_list):
 
     # The common coordinate system of the positions (checked)
     frame = _check_frames({"r_list": r_list})
+    _check_same_units(r_list, "positions")
 
     time = r_list[0].time.data
     r_data = np.stack(

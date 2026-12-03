@@ -11,6 +11,7 @@ from xarray import DataArray
 
 # Local imports
 from pyrfu._core.frames import _check_frames
+from pyrfu._core.units import _check_same_units, _units
 
 from ..pyrf.resample import resample
 
@@ -41,11 +42,12 @@ def mms4_displacement(
     Returns
     -------
     r_par : xarray.DataArray
-        Time series of the separations along B, in km, for the pairs
+        Time series of the separations along B, in the units of `r_mms`
+        (km if they have none), for the pairs
         12, 13, 14, 23, 24 and 34 (dimension ``pair``).
     r_perp : xarray.DataArray
         Time series of the magnitude of the separations perpendicular to
-        B, in km.
+        B, in the units of `r_mms`.
     theta_br : xarray.DataArray
         Time series of the angles between B and the separations, in
         degrees.
@@ -54,7 +56,8 @@ def mms4_displacement(
     ------
     ValueError
         If `b_mms` or `r_mms` does not have four time series, or if the
-        inputs are in different coordinate systems (``COORDINATE_SYSTEM``).
+        inputs are in different coordinate systems (``COORDINATE_SYSTEM``),
+        or if the fields, or the positions, have different units (``UNITS``).
 
     Notes
     -----
@@ -84,6 +87,14 @@ def mms4_displacement(
 
     # The fields and positions in one coordinate system (checked)
     _check_frames({"b_mms": b_mms, "r_mms": r_mms})
+    _check_same_units(b_mms, "fields")
+    _check_same_units(r_mms, "positions")
+
+    # The separations in the units of the positions (km if they have none)
+    r_units = _units(r_mms[0])
+
+    if r_units is None:
+        r_units = "km"
 
     b_ref = b_mms[0]
     b_xyz = [resample(b, b_ref).data[:, :3] for b in b_mms]
@@ -109,8 +120,8 @@ def mms4_displacement(
     coords = [b_ref.time.data, ["12", "13", "14", "23", "24", "34"]]
     dims = ["time", "pair"]
 
-    r_par = xr.DataArray(r_par, coords=coords, dims=dims, attrs={"UNITS": "km"})
-    r_perp = xr.DataArray(r_perp, coords=coords, dims=dims, attrs={"UNITS": "km"})
+    r_par = xr.DataArray(r_par, coords=coords, dims=dims, attrs={"UNITS": r_units})
+    r_perp = xr.DataArray(r_perp, coords=coords, dims=dims, attrs={"UNITS": r_units})
     theta_br = xr.DataArray(theta_br, coords=coords, dims=dims, attrs={"UNITS": "deg"})
 
     return r_par, r_perp, theta_br

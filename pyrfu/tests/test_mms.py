@@ -4692,6 +4692,41 @@ class Mms4DisplacementTestCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"e\[1\] \(GSM\)"):
             mms.fk_power_spectrum_4sc(e_mms, [r_mms[0]] * 4, b_mms, tint)
 
+    def test_mms4_displacement_units(self):
+        # The separations in the units of the positions (they were labelled
+        # km); positions or fields of the spacecraft in different units
+        # refused (as fk_power_spectrum_4sc)
+        time = generate_timeline(16.0, 32)
+        b_mms = [self._constant(time, [0.0, 0.0, 20.0]) for _ in range(4)]
+        r_m = [self._constant(time, 1e3 * np.asarray(o)) for o in self.offsets]
+
+        for r_xyz in r_m:
+            r_xyz.attrs["UNITS"] = "m"
+
+        r_par, r_perp, _ = mms.mms4_displacement(b_mms, r_m)
+        self.assertEqual(r_par.attrs["UNITS"], "m")
+        self.assertEqual(r_perp.attrs["UNITS"], "m")
+
+        r_mixed = [*r_m[:3], r_m[3].assign_attrs(UNITS="km")]
+        tint = [str(time[0]), str(time[-1])]
+
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            mms.mms4_displacement(b_mms, r_mixed)
+
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            mms.fk_power_spectrum_4sc(b_mms, r_mixed, b_mms, tint)
+
+        e_mms = [b_xyz.assign_attrs(UNITS="mV/m") for b_xyz in b_mms]
+        e_mms[1] = e_mms[1].assign_attrs(UNITS="V/m")
+
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            mms.fk_power_spectrum_4sc(e_mms, [r_mixed[3]] * 4, b_mms, tint)
+
+        b_pt = [*b_mms[:3], b_mms[3].assign_attrs(UNITS="pT")]
+
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            mms.mms4_displacement(b_pt, r_m)
+
     def test_mms4_displacement_resamples_to_mms1_field(self):
         # Positions at 1 Hz drifting along z at 2 km/s, B at 16 Hz: R is
         # interpolated to the B times of MMS1
@@ -8472,7 +8507,9 @@ class FkPowerSpectrum4scTestCase(unittest.TestCase):
 
         # The wave numbers assume positions in km
         r_m = [r.copy() for r in r_mms]
-        r_m[0].attrs["UNITS"] = "m"
+
+        for r_xyz in r_m:
+            r_xyz.attrs["UNITS"] = "m"
         with self.assertWarnsRegex(UserWarning, "r is assumed in km"):
             mms.fk_power_spectrum_4sc(e_mms, r_m, b_mms, tint, f_range=[3, 5])
 

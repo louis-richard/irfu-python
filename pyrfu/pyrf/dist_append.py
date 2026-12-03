@@ -6,6 +6,8 @@ import numpy as np
 import xarray as xr
 
 # Local imports
+from pyrfu._core.units import _check_same_units
+
 from .ts_skymap import ts_skymap
 
 
@@ -28,6 +30,8 @@ def dist_append(inp0, inp1):
     ------
     TypeError
         If inp1, or inp0 when given, is not a xarray.Dataset.
+    ValueError
+        If the distributions have different units (``UNITS``).
 
     Notes
     -----
@@ -50,6 +54,8 @@ def dist_append(inp0, inp1):
 
     if not isinstance(inp0, xr.Dataset):
         raise TypeError("inp0 must be a xarray.Dataset")
+
+    _check_same_units([inp0, inp1], "distributions")
 
     # A skymap without records has no data nor energy tables: keep the other
     # one
