@@ -1,6 +1,300 @@
 Changelog
 =========
 
+2.6.7 (2026-12-04)
+------------------
+
+This release adds tools for the analysis of boundary crossings: minimum
+variance analysis on nested segments, an interactive four-spacecraft timing,
+a rewritten minimum variance GUI, and the relativistic conversions between
+energy and speed. The routines now check the units of their inputs where
+their formulas assume them, and label the units of their outputs. It fixes
+the pitch angles of ``mms.hpca_pad``, the density of ``mms.scpot2ne`` with
+ASPOC on, the energy edges of ``mms.psd_moments`` with alternating energy
+tables, and the agyrotropy measures in the axes they did not handle.
+
+New features
+^^^^^^^^^^^^
+
+- ``pyrf.mva_nested``: minimum variance analysis on nested segments centred
+  on a current sheet, with the statistical errors of the normal and of B_n
+  (Sonnerup and Scheible 1998), to check the stationarity of the structure
+  (a plateau of the normal and of B_n over the segment widths).
+- ``pyrf.c_4_v_gui``: interactive four-spacecraft timing. Click the crossing
+  of each spacecraft; the velocity, normal and delays follow from
+  ``pyrf.c_4_v``. Refine fits the delays by cross-correlation
+  (``pyrf.c_4_v_xcorr``) and adds their errors (Vogt et al. 2011). The
+  signals are scalars, a component of the vectors, or their projection on a
+  direction common to the four spacecraft; the fields, and the positions,
+  must be in one coordinate system.
+- ``pyrf.mva_gui``: ``flag`` (keyword-only) for the constraints of
+  ``pyrf.mva`` (``"mvar"``, ``"<bn>=0"``, ``"td"``); the results as the
+  attributes ``tint``, ``lamb`` and ``lmn``; ``select(tint)`` selects an
+  interval from a script.
+- ``pyrf.energy_to_speed`` and ``pyrf.speed_to_energy``: relativistic
+  conversions between kinetic energy (eV) and speed (m/s) of a species,
+  without loss of precision at low energy, for arrays and time series.
+- ``pyrf.ts_spectr``: ``coords_attrs`` (keyword-only), the attributes of the
+  coordinates, e.g. the units of the energy or frequency axis.
+
+Fixes that change results
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- ``mms.hpca_pad``: the particle directions are the angles of the files, as
+  in ``mms.hpca_skymap``. The azimuths were turned by 180 deg, so the pitch
+  angles were 180 deg minus the right ones whenever B had a component in the
+  spin plane (since 2.5.10). Correlation with the pitch-angle distribution
+  of ``mms.hpca_skymap``: +0.22 before, +0.98 after (MMS1 H+ burst
+  2017-07-06 22:36-22:46).
+- ``mms.scpot2ne`` with ASPOC on: the density from the thermal electron
+  current, the photoelectron current minus the ASPOC current; it was
+  computed from the photoelectron current alone, i.e. 1 + I_ASPOC / I_e
+  times too large (also in irfu-matlab). n_SC / n_FPI median 1.117 before,
+  1.000 after in the magnetosheath, 1.664 and 1.000 in the magnetosphere
+  (MMS1 fast, 2019-02-26); unchanged with ASPOC off. NaN, with a warning,
+  where the ASPOC current reaches the photoelectron current.
+- ``mms.psd_moments``, ``mms.psd_moments_err`` and ``mms.psd_anisotropy``:
+  the energy edges of the channels from the ``delta_energy_minus/plus``
+  widths whenever they fit the energies, also with two alternating energy
+  tables, else the midpoints between the channels of each time, as
+  ``mms.vdf_d3v``. With alternating tables (irfu-matlab takes the midpoints
+  of the two tables), n -0.8 % (DIS) and -0.9 % (DES) on MMS1 burst
+  2015-10-16 13:06:59; with one table, unchanged (5e-8). A model of
+  ``mms.make_model_vdf`` or ``mms.make_model_kappa`` on two tables gave n
+  0.880 and T 1.068 times the moments it was made from (MMS1 DES burst
+  2015-10-30); now n 1.001 and T 1.000 (within 1.5 % at each time).
+- ``mms.reduce`` on a distribution without energy widths: the speed edges at
+  the midpoints between the channel energies, as ``mms.psd_moments``, not at
+  the geometric means of the speeds. Unchanged with the widths of the FPI
+  files.
+- ``mms.vdf_partial_density`` with ``component``: the particle flux of a bin
+  is the integral of f v^3 dv over the channel, as ``mms.vdf_flux``, and not
+  f v d3v with v at the channel energy (irfu-matlab ``PDist.dj``): +0.07 to
+  +0.7 % per channel on the FPI grids.
+- ``mms.calculate_epsilon``: each bin weighted by its solid angle from the
+  ``delta_phi`` and ``delta_theta`` widths, not by sin(theta) times the
+  median spacings: epsilon 0.16 % smaller on the FPI grid (irfu-matlab
+  weights the bins at their centres), and right on the uneven polar rings
+  of FEEPS (0.520 for 0.5 on an isotropic skymap). The energy edges as in
+  ``mms.psd_moments``.
+- ``pyrf.calc_dng``, ``pyrf.calc_sqrtq`` and ``pyrf.calc_agyro``: forms
+  that do not depend on the perpendicular axes of the field-aligned tensor
+  (``"pp"`` or ``"qq"`` of ``mms.rotate_tensor``). Unchanged in the axes
+  their docstrings assumed (``"pp"``, the default, for ``calc_dng`` and
+  ``calc_sqrtq``; ``"qq"`` for ``calc_agyro``); ``calc_agyro`` was 0 in the
+  default axes. On a tensor rotated about B by 0-70 deg, D_ng ranged from
+  0.157 to 0.380; it is 0.381 at all angles.
+- ``pyrf.plasma_calc`` and ``pyrf.iplasma_calc``: ``n_d``, the number of
+  electrons in the Debye sphere, is (4 pi / 3) n_e lambda_D^3 as documented,
+  2.09 times the former value (2 n_e lambda_D^3, also in irfu-matlab). The
+  Spitzer resistivity is unchanged.
+- ``pyrf.mva``: the samples with a NaN component are left out. The variance
+  matrix was built from the finite values of each pair of components (as
+  irfu-matlab ``irf_minvar``), which can give a negative eigenvalue and NaN
+  errors. Unchanged without NaN.
+- ``pyrf.remove_repeated_points``: the per-time attributes of a skymap
+  (``esteptable``, energy widths, ...) follow the kept times. After a
+  repeated time, ``mms.vdf_projection``, ``mms.calculate_epsilon``,
+  ``pyrf.average_vdf`` and others took the energy table of the neighbouring
+  distribution.
+- ``mms.remove_edist_background``: a distribution in other units than
+  s^3/cm^6 is converted to s^3/cm^6, corrected and converted back; the
+  photoelectron model (in s^3/cm^6) was subtracted from the data in their
+  own units. FPI phase-space densities unchanged.
+
+Changed behaviour
+^^^^^^^^^^^^^^^^^
+
+- ``ValueError`` when the inputs that are combined have different units
+  (``UNITS``; a series without it differs from a labelled one): the
+  positions, fields or signals of the four spacecraft in ``pyrf.c_4_k`` (and
+  ``c_4_grad``, ``c_4_j``, ``mdd``, ``pid_4sc``, ``st_diff``), ``c_4_r``,
+  ``pvi_4sc``, ``pid_4sc_err``, ``c_4_v_xcorr``, ``mms.mms4_displacement``
+  and ``mms.fk_power_spectrum_4sc``; the two inputs of ``pyrf.ts_append``
+  and ``pyrf.dist_append``; the full and background fields of
+  ``pyrf.ebsp`` (``full_b_db``); the inputs of ``mms.eis_moments``,
+  ``mms.eis_combine_proton_spec`` and ``mms.eis_proton_correction``.
+- ``UserWarning`` when an input is labelled with other units than the
+  formula assumes (inputs without ``UNITS`` not checked; the units of the
+  MMS files give no warning): positions in km (``pyrf.c_4_v``,
+  ``c_4_v_xcorr``, ``shock_normal``), B in nT (``wave_detection``,
+  ``match_phibe_dir``, ``dec_par_perp``), E in mV/m (``match_phibe_dir``,
+  ``c_4_drifts_fluid``, ``c_4_drifts_gc``), the phase of
+  ``pyrf.spin_epoch`` in deg, the speeds of ``pyrf.speed_to_energy`` in
+  m/s; the spacecraft potential in V (``mms.psd_moments``,
+  ``psd_moments_err``, ``psd_anisotropy``, ``reduce``, ``vdf_velocity``,
+  ``vdf_flux``, ``vdf_d3v``, ``vdf_partial_density``, ``vdf_rebin``,
+  ``vdf_shift``, ``vdf_omni``, ``calculate_epsilon``, ``scpot2ne``,
+  ``make_model_vdf``, ``make_model_kappa``), the frame velocity of
+  ``mms.vdf_shift`` and ``vdf_omni`` in km/s, the EIS energies in keV
+  (``mms.eis_skymap``, ``eis_moments``), and the densities, velocities,
+  temperatures, pressures and currents of ``mms.make_model_vdf``,
+  ``make_model_kappa``, ``calculate_epsilon``, ``remove_imoms_background``,
+  ``scpot2ne``, ``probe_fields`` (and ``fk_power_spectrum_e80``) and
+  ``eis_moments``; ``models.magnetopause_normal`` (``r_gsm`` in R_E,
+  ``b_z_imf`` in nT, ``p_sw`` in nPa); ``mms.vdf_frame_transformation``
+  (``v_gse`` in m/s).
+- ``mms.vdf_error``, ``vdf_one_count``, ``vdf_remove_noise``,
+  ``vdf_movmean`` and ``vdf_find_low_counts`` warn when the counts are not
+  labelled ``"counts"`` (as ``mms.vdf_counts`` gives) or blank (EIS): a
+  phase-space density or a count rate passed as counts gave wrong errors.
+- ``mms.psd_moments``, ``mms.vdf_convert`` (and the routines that use it:
+  ``mms.reduce``, ``vdf_flux``, ``vdf_shift``, ...), ``mms.vdf_projection``,
+  ``mms.vdf_omni``, ``mms.get_hpca_dist`` and
+  ``mms.remove_idist_background``: ``ValueError`` for a distribution without
+  ``UNITS``, which was taken as s^3/cm^6, raised a bare ``KeyError`` or
+  skipped the relativistic factor.
+- ``mms.hpca_skymap`` requires a differential particle flux; it divided any
+  input by the charge.
+- ``mms.eis_moments``, ``mms.eis_combine_proton_spec`` and
+  ``mms.eis_proton_correction`` require a flux in 1/(cm^2 s sr keV), the
+  units of the EIS files; any units containing "cm^2" were accepted, and an
+  energy flux or a flux per eV gave wrong moments.
+- ``mms.vdf_d3v``: the volume elements in cm^3/s^3 for the HPCA phase-space
+  density (``"cm^-6 s^3"``), as for FPI (m^3/s^3 before).
+- ``mms.whistler_b2e``: a DataArray input gives a DataArray in
+  (mV/m)^2/Hz, also for a single spectrum (a bare array before).
+- ``pyrf.calc_ag``, ``calc_agyro``, ``calc_dng`` and ``calc_sqrtq``:
+  ``ValueError`` for a pressure tensor labelled with another coordinate
+  system than field-aligned.
+- ``pyrf.filt``: ``ValueError`` for NaN or infinite values, as
+  ``pyrf.lowpass``; one NaN made the whole output NaN, silently, also
+  through ``pyrf.spin_epoch`` (``f_cut``), ``match_phibe_dir`` (``f``),
+  ``instantaneous_frequency`` (``f_range``) and ``jz`` (``n_av``).
+  irfu-matlab ``irf_filt`` fills them with zeros, which rings around each
+  gap.
+- ``pyrf.average_vdf`` and ``mms.vdf_movmean``: ``ValueError`` pointing to
+  ``mms.vdf_einterp`` for a window of distributions on different energies
+  (early-mission FPI burst data with alternating tables): channel i of one
+  table was averaged with channel i of the other (density +0.9 %, tail +4 to
+  +17 % on a Maxwellian). The energies of a window are those of its first
+  distribution, without the float32 drift of their mean.
+- ``pyrf.wavelet``: ``ValueError`` for a lowest frequency of 0 or less with
+  the logarithmic spacing (the output was all NaN).
+- ``pyrf.movmean``: ``ValueError`` for the default window on a single
+  sample (an empty output before).
+- ``mms.db_init``, ``maven.db_init`` and ``solo.db_init``:
+  ``PermissionError`` naming the user configuration directory when it
+  cannot be written, instead of writing the settings into the configuration
+  file of the installed pyrfu package.
+
+Other fixes
+^^^^^^^^^^^
+
+- ``mms.get_data`` and ``mms.list_files`` with ``source="aws"``: for EIS,
+  the reprocessed files (``v*.*.100`` and above) before the others whatever
+  their version, so that ``mms.get_eis_allt`` reads them; AWS holds both for
+  some files and the newer-numbered old file was refused. Where AWS has only
+  the old file, the error points to ``source="sdc"``.
+- ``mms.get_data`` and ``mms.load_ancillary``: ``ValueError`` when the SDC
+  returns a web page instead of the file, before the cache stores it; it
+  reached the CDF reader, or gave an empty ancillary table.
+- ``mms.copy_files`` and ``mms.copy_files_ancillary``: each file copied to a
+  temporary name and renamed once complete, so that an interrupted copy
+  leaves no truncated file; ``copy_files`` keeps the times of the source.
+- ``maven.download_data``: the year and month folders from the date of the
+  file name; the KP in-situ files went to ``kp/insitu/v26/``. A file name
+  without a date raises ``ValueError``.
+- ``mms.vdf_to_e64``: the compression and quality flags of each pair of
+  samples combined (as ``pyrf.average_vdf``), so that ``mms.psd_moments``,
+  ``mms.reduce`` and ``mms.vdf_d3v`` accept the output.
+- ``pyrf.dist_append``: every per-time attribute joined (the azimuthal
+  widths of HPCA and FEEPS, the FEEPS coverage, the frame velocity of
+  ``mms.vdf_shift``), so that ``mms.psd_moments`` and ``pyrf.time_clip``
+  accept the result.
+- ``pyrf.psd``: an input of 128 samples or fewer (with the default overlap)
+  is one periodogram of the whole input; scipy raised an error about the
+  overlap. From 129 to 255 samples, the same result without the scipy
+  warning.
+- ``pyrf.fk_power_spectrum_ampere`` and ``mms.fk_power_spectrum_4sc``: an
+  odd number of samples with an interval ending on the last one raised
+  ``KeyError``.
+- ``mms.calculate_epsilon`` accepts the HPCA phase-space density and the
+  fluxes (converted with ``mms.vdf_convert``), and ``mms.vdf_convert`` the
+  HPCA spelling ``"cm^-6 s^3"``.
+- ``pyrf.mva_gui``: the time axis no longer extends back to 1970; the
+  selection shaded; Reset clears the frame, hodograms and results;
+  selections of fewer than 4 samples ignored; L and M with their largest
+  component positive, so that N no longer flips sign arbitrarily; the axis
+  labels take the units of the input.
+- ``mms.get_pitch_angle_dist``: ``angles`` as a NumPy integer or a tuple of
+  edges, as ``mms.get_gyrophase_dist``.
+- ``mms.eis_pad``: an energy range inside one channel selects that channel
+  (it raised "No energy channel").
+- ``mms.feeps_pad``: an active eye missing from the dataset is left out
+  (``KeyError`` before), as in ``mms.feeps_omni``.
+- ``models.magnetopause_normal``: a position given as a DataArray (it raised
+  inside the minimisation).
+- Clear errors instead of unclear ones: ``pyrf.ts_append`` on a skymap
+  (``TypeError``, use ``pyrf.dist_append``), ``pyrf.struct_func`` with the
+  default scales on fewer than 4 samples, ``mms.psd_rebin`` and
+  ``mms.vdf_to_e64`` on a single distribution (``ValueError``), and
+  ``pyrf.ebsp`` with an electric field that is not a time series of vectors
+  (``TypeError`` or ``ValueError`` instead of ``IndexError``).
+- Units of the outputs: the energy and angle axes of ``mms.vdf_omni``,
+  ``vdf_spectr``, ``feeps_spin_avg``, ``feeps_avg_4sc``,
+  ``feeps_pad_spin_avg``, ``eis_spec_combine_sc``, ``eis_pad_spin_avg`` and
+  ``hpca_spin_sum`` keep the units of the input (``vdf_spectr`` set "deg" on
+  any angle axis); Hz on the frequency axes of ``pyrf.psd``, ``ebsp``,
+  ``wavepolarize_means`` and ``wave_detection``, s on the lag of
+  ``pyrf.autocorr``; ``""`` on the eigenvectors and dimensionless outputs
+  of ``pyrf.eig_ts``, ``mdd``, ``xyz_frame`` and ``mva_nested``; rad/s and
+  1/m in ``dispersion.one_fluid_dispersion``; the separations of
+  ``mms.mms4_displacement`` in the units of the positions (always "km"
+  before).
+- Units of the readers: ``solo.read_tnr`` (V^2/Hz or nT/sqrt(Hz), the
+  frequency in kHz) and ``solo.read_lfr_density`` (cm^-3) keep the units of
+  the files; ``mms.get_data`` labels the EDI q0 trajectories of GDU2 in deg
+  (the files say rad for values in degrees, as GDU1); ``mms.edi_amb_pad``,
+  ``vdf_error`` and ``vdf_one_count`` leave out ``UNITS`` instead of setting
+  it to None; ``mms.remove_imoms_background`` keeps the units with the
+  oldest supported xarray.
+- Units spellings compared without TeX braces and surrounding spaces, so
+  that the DSP spectra (``"nT^{2}/Hz"``) are recognised.
+
+Performance
+^^^^^^^^^^^
+
+- ``mms.get_data`` and the readers from AWS: each file downloaded in ranged
+  parts retried on their own, 2.4-3.5 times faster on FPI burst files, and a
+  stalled connection costs one part, not the file.
+- ``pyrf.match_phibe_v``: the correlation without the (time, n, v) array:
+  16384 samples on a 100 x 100 grid in 27 MB instead of 2.6 GB, the same
+  values.
+
+Documentation
+^^^^^^^^^^^^^
+
+- Example notebooks of ``pyrf.mva_gui`` (with ``pyrf.mva_nested``) and
+  ``pyrf.c_4_v_gui`` on the magnetopause crossing of MMS 2015-10-16.
+- ``mms.remove_edist_background``: the correction of the photoelectrons
+  produced inside DES, the meaning and units of ``n_art`` (cm^-3) and of the
+  third output, how the scaling factor changes over the mission, and when it
+  can be refined from the spectra.
+- ``mms.vdf_one_count``: the one-count level of a pitch-angle distribution,
+  with an example.
+- ``mms.psd_moments`` and ``mms.vdf_partial_density``: their two quadratures
+  and the gap between them (the sum of the partial densities is 0.988 of n
+  for DIS and 0.995 for DES on MMS3 burst 2017-07-11).
+- ``mms.scpot2ne``: the current balance with ASPOC, ``i_aspoc`` the total
+  ion current of the emitters (uA), and references.
+- ``mms.hpca_pad``: the check of the particle directions on two intervals.
+- ``pyrf.wavepolarize_means``: ``min_psd`` is compared with the trace of the
+  spectral matrix, in the units of ``b_wave`` squared per Hz; the default,
+  1e-25, is in practice no threshold.
+- The links to Analysis Methods for Multi-Spacecraft Data (ISSI SR-001)
+  point to the full book; the per-chapter links are dead.
+
+Development
+^^^^^^^^^^^
+
+- CI: the PyPI publish action pinned to the commit of its release.
+- pre-commit: pylint 4.1.5, as the CI.
+- Tests: each invalid input expects one exception and its message.
+- One list of the accepted units spellings and one SDC download shared by
+  the routines; the energy edges of the distribution routines from one
+  helper.
+
 2.6.6 (2026-12-02)
 ------------------
 
