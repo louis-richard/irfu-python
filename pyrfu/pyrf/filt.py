@@ -98,7 +98,16 @@ def filt(inp, f_min: float = 0.0, f_max: float = 0.0, order: int = -1):
     ValueError
         If f_min and f_max are both 0, if f_min is not below the Nyquist
         frequency, if f_max is at or above it with f_min = 0, if f_min is not
-        below f_max for a band pass, or if inp has more than 3 dimensions.
+        below f_max for a band pass, if inp has more than 3 dimensions, or
+        if inp has NaN or infinite values.
+
+    Notes
+    -----
+    NaN and infinite values are refused: the forward-backward filtering
+    spreads them to the whole output. irfu-matlab irf_filt sets them to 0
+    before filtering and back to NaN after, which makes the filter ring
+    around each of them (e.g. 9 s with a 1 Hz high-pass of order 5 at 32 Hz
+    on a signal with an offset).
 
     Examples
     --------
@@ -133,6 +142,12 @@ def filt(inp, f_min: float = 0.0, f_max: float = 0.0, order: int = -1):
 
     # Data of the input
     inp_data = inp.data.astype(np.float64)
+
+    if not np.all(np.isfinite(inp_data)):
+        raise ValueError(
+            "inp has NaN or infinite values, which spread to the whole output: "
+            "remove or interpolate them first"
+        )
 
     # Any real number, including numpy scalars (np.int64, np.float32)
     for name, value in [("f_min", f_min), ("f_max", f_max), ("order", order)]:

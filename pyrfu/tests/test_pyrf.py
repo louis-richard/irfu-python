@@ -5116,6 +5116,17 @@ class FiltTestCase(unittest.TestCase):
         # f_max at or above the Nyquist frequency: a high-pass
         xr.testing.assert_allclose(pyrf.filt(inp, 4.0, 40.0), pyrf.filt(inp, 4.0, 0.0))
 
+    def test_filt_not_finite(self):
+        # One NaN or infinity spreads to the whole output (forward-backward
+        # filtering): refused, as in lowpass
+        for value in [np.nan, np.inf]:
+            with self.subTest(value=value):
+                inp = generate_ts(32.0, 2000)
+                inp.data[1000] = value
+
+                with self.assertRaisesRegex(ValueError, "NaN or infinite"):
+                    pyrf.filt(inp, 1.0, 0.0, 5)
+
     def test_filt_tensor(self):
         # A tensor filtered component by component; 4 dimensions are refused
         inp = generate_ts(64.0, 1000, tensor_order=2)

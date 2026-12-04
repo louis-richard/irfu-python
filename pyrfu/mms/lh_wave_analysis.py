@@ -128,16 +128,17 @@ def lh_wave_analysis(
     e_xyz = resample(e_xyz, b_scm)
     n_e = resample(n_e, b_scm)
     b_xyz = resample(b_xyz, b_scm)
-    b_scm_fac = convert_fac(b_scm, b_xyz, [1, 0, 0])
-    b_scm_fac = filt(b_scm_fac, min_freq, max_freq, 5)
+    # Only the parallel component, finite also where r is along B
+    b_scm_par = convert_fac(b_scm, b_xyz, [1, 0, 0])[:, 2]
+    b_scm_par = filt(b_scm_par, min_freq, max_freq, 5)
     e_xyz = filt(e_xyz, min_freq, max_freq, 5)
 
     q_e = constants.elementary_charge
     mu0 = constants.mu_0
 
     b_mag = np.linalg.norm(b_xyz, axis=1)
-    phi_b = b_scm_fac.data[:, 2] * b_mag * 1e-18 / (n_e.data * q_e * mu0 * 1e6)
-    phi_b = ts_scalar(b_scm_fac.time.data, phi_b)
+    phi_b = b_scm_par.data * b_mag * 1e-18 / (n_e.data * q_e * mu0 * 1e6)
+    phi_b = ts_scalar(b_scm_par.time.data, phi_b)
 
     # short buffer so phi_E does not begin at zero.
     tint = extend_tint(tints, [-0.2, 0.2])
