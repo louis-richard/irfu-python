@@ -17,6 +17,8 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 # Local imports
+from pyrfu._core.user_config import check_file_name
+
 from ..pyrf.datetime642iso8601 import datetime642iso8601
 from ..pyrf.iso86012datetime64 import iso86012datetime64
 from ..pyrf.time_clip import _time_interval
@@ -168,7 +170,7 @@ def _files_in_interval(in_files, trange):
     regex = re.compile(file_name)
 
     for file in in_files:
-        matches = regex.match(file["file_name"])
+        matches = regex.fullmatch(check_file_name(file["file_name"]))
         if matches:
             file_times.append(
                 (

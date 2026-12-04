@@ -13,7 +13,7 @@ import numpy as np
 import requests
 
 # Local imports
-from pyrfu._core.user_config import local_data_dir
+from pyrfu._core.user_config import check_file_name, local_data_dir
 
 from ..mms.download_data import _download_file
 from ..mms.list_files_sdc import SDC_TIMEOUT
@@ -70,6 +70,8 @@ def _make_path(file, var, lasp_url, data_path: str | None = None):
 
     if not os.path.exists(data_path):
         raise FileNotFoundError(f"local data directory {data_path} doesn't exist")
+
+    check_file_name(file["file_name"])
 
     # The date field, a whole field of the name followed by _ or .
     date = re.search(r"_(\d{4})(\d{2})\d{2}(?:T\d{6})?(?=[_.])", file["file_name"])

@@ -10,6 +10,8 @@ from typing import Literal
 import numpy as np
 
 # Local imports
+from pyrfu._core.user_config import check_file_name
+
 from ..pyrf.iso86012datetime import iso86012datetime
 from ..pyrf.time_clip import _time_interval
 from .list_files_ancillary import _sc_name
@@ -39,6 +41,7 @@ def _construct_url_json_list(tint, mms_id, product, lasp_url):
 
 def _make_urls_ancillaries(lasp_url, files):
     for file in files:
+        check_file_name(file["file_name"])
         file["url"] = f"{lasp_url}download/ancillary?file={file['file_name']}"
 
     return files

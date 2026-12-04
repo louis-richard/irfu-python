@@ -236,6 +236,24 @@ class DownloadDataTestCase(unittest.TestCase):
                         out_path, os.path.join(root, inst, level, "2015", "01")
                     )
 
+            # A name with a separator or a drive (Windows) would be written
+            # outside the data folder: refused
+            for name in [
+                "../mvn_kp_insitu_20150101_v26_r01.tab",
+                r"..\mvn_kp_insitu_20150101_v26_r01.tab",
+                "C:mvn_kp_insitu_20150101_v26_r01.tab",
+            ]:
+                with (
+                    self.subTest(name=name),
+                    self.assertRaisesRegex(ValueError, "Invalid file name"),
+                ):
+                    module._make_path(
+                        {"file_name": name},
+                        {"inst": "kp", "level": "insitu"},
+                        "url/",
+                        root,
+                    )
+
             with self.assertRaisesRegex(ValueError, "No date"):
                 module._make_path(
                     {"file_name": "mvn_kp_insitu_v26_r01.tab"},

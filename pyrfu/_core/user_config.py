@@ -4,7 +4,9 @@
 # Built-in imports
 import contextlib
 import json
+import ntpath
 import os
+import posixpath
 import shutil
 import tempfile
 
@@ -60,6 +62,20 @@ def display_path(path: str) -> str:
         out = path
 
     return out
+
+
+def check_file_name(name: str) -> str:
+    r"""`name` if it is a bare file name, ValueError otherwise. The names
+    listed by a server are joined to a local folder: one with a separator
+    (/, or \ on Windows), a drive (C:) or "." and ".." would point outside
+    it, on any platform."""
+
+    is_bare = name == posixpath.basename(name) == ntpath.basename(name)
+
+    if not is_bare or name in ["", ".", ".."]:
+        raise ValueError(f"Invalid file name {name!r} from the server")
+
+    return name
 
 
 def atomic_write(path: str, content) -> None:

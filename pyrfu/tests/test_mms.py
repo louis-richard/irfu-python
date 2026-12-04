@@ -15986,7 +15986,8 @@ class ListFilesSdcTestCase(unittest.TestCase):
             f"mms2_fgm_brst_l2_20190914{t}_v5.215.0.cdf"
             for t in ["080023", "074523", "075523", "075223"]
         ]
-        files = [_sdc_science_file(n) for n in names + ["readme.txt"]]
+        others = ["readme.txt", f"{names[0]}.part"]
+        files = [_sdc_science_file(n) for n in names + others]
         result, _ = self._list(
             ["2019-09-14T07:54:00", "2019-09-14T08:11:00"],
             2,
@@ -16049,6 +16050,22 @@ class ListFilesSdcTestCase(unittest.TestCase):
             self.assertEqual(query["start_date"], "2019-09-14")
             self.assertEqual(query["end_date"], end_date)
 
+    def test_list_files_sdc_unsafe_names(self):
+        # A name from the SDC with a separator (/ or \) would be written
+        # outside the data folder: refused
+        for name in [
+            "mms2_fgm/../../../x_20190914075223_v5.215.0.cdf",
+            r"mms2_fgm\..\..\..\x_20190914075223_v5.215.0.cdf",
+        ]:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "Invalid file name"):
+                    self._list(
+                        ["2019-09-14T07:54:00", "2019-09-14T08:11:00"],
+                        2,
+                        "b_gse_fgm_brst_l2",
+                        [_sdc_science_file(name)],
+                    )
+
     def test_list_files_sdc_http_error(self):
         with self.assertRaises(requests.exceptions.HTTPError):
             self._list(
@@ -16091,6 +16108,28 @@ class ListFilesAncillarySdcTestCase(unittest.TestCase):
             result,
             [{"file_name": name, "url": f"{_SDC_URL}download/ancillary?file={name}"}],
         )
+
+    def test_list_files_ancillary_sdc_unsafe_names(self):
+        # A name with a separator, a drive (Windows) or ".." would be written
+        # outside the data folder: refused
+        module = importlib.import_module("pyrfu.mms.list_files_ancillary_sdc")
+        for name in [
+            "../MMS3_DEFEPH_2019257_2019258.V01",
+            r"..\MMS3_DEFEPH_2019257_2019258.V01",
+            "C:MMS3_DEFEPH_2019257_2019258.V01",
+            "..",
+        ]:
+            session = _FakeSdcSession([{"file_name": name}])
+            with (
+                self.subTest(name=name),
+                mock.patch.object(
+                    module, "_login_lasp", return_value=(session, {}, _SDC_URL)
+                ),
+                self.assertRaisesRegex(ValueError, "Invalid file name"),
+            ):
+                module.list_files_ancillary_sdc(
+                    ["2019-09-14T07:54:00", "2019-09-14T08:11:00"], 3, "defeph"
+                )
 
     def test_list_files_ancillary_sdc_tint_forms(self):
         # The forms of time_clip: the same query
