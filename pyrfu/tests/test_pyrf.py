@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
 import warnings
 from unittest import mock
@@ -7266,6 +7267,33 @@ class MatchPhibeTestCase(unittest.TestCase):
         self.assertListEqual(list(phi_b.shape), [2048, 3])
         self.assertListEqual(list(phi_e.shape), [2048, 3])
         np.testing.assert_array_equal(n_e, [5.0, 10.0, 20.0])
+
+    def test_match_phibe_v_separable(self):
+        # The sum over time of log10 |phi_e / phi_b| equal to the direct sum,
+        # with a peak memory far below the (time, n, v) array (4096 x 50 x 50
+        # floats, 82 MB); a zero of b_z gives +inf everywhere
+        rng = np.random.default_rng(0)
+        b_z = rng.normal(size=4096)
+        int_e_dt = 1e-3 * rng.normal(size=4096)
+        n_e = np.linspace(1.0, 50.0, 50)
+        v_ph = np.linspace(50.0, 2500.0, 50)
+
+        # (from the memory in use at the call, also when traced already)
+        tracemalloc.start()
+        tracemalloc.reset_peak()
+        before = tracemalloc.get_traced_memory()[0]
+        corr_mat, phi_b, phi_e = pyrf.match_phibe_v(20.0, b_z, int_e_dt, n_e, v_ph)
+        peak = tracemalloc.get_traced_memory()[1] - before
+        tracemalloc.stop()
+        self.assertLess(peak, 20e6)
+
+        for i, j in [(0, 0), (17, 33), (49, 49)]:
+            expected = np.sum(np.log10(np.abs(phi_e[:, j] / phi_b[:, i])))
+            np.testing.assert_allclose(corr_mat[i, j], expected, rtol=1e-12)
+
+        b_z[3] = 0.0
+        corr_mat, *_ = pyrf.match_phibe_v(20.0, b_z, int_e_dt, n_e, v_ph)
+        self.assertTrue(np.all(np.isposinf(corr_mat)))
 
     def test_match_phibe_dir_unfiltered(self):
         # f=None: the fields are taken as filtered (dE_k is E_k)
