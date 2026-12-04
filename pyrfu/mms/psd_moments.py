@@ -18,6 +18,7 @@ from pyrfu.mms._internal.vdf_bins import (
     _charge,
     _charge_sign,
     _check_time_attrs,
+    _energy_edges,
     _mass,
     _phi_edges,
     _theta_edges,
@@ -123,33 +124,6 @@ def _exact_kernels(
     ]
 
     return np.ascontiguousarray(np.stack(kernels, axis=1), dtype=np.float64)
-
-
-def _energy_edges(vdf, energy, flag_same_e):
-    # Upper and lower energy edges of the channels (time, energy), as in
-    # irfu-matlab mms.psd_moments: the delta_energy_plus/minus attributes
-    # when there is one table, the linear midpoints between the channels of
-    # each time otherwise (extrapolated linearly at both ends), so that the
-    # edges follow the energies of a model at E + q V (make_model_vdf)
-    energy_plus = vdf.attrs.get("delta_energy_plus")
-    energy_minus = vdf.attrs.get("delta_energy_minus")
-
-    if flag_same_e and energy_plus is not None and energy_minus is not None:
-        energy_upper = np.broadcast_to(energy + energy_plus, energy.shape)
-        energy_lower = np.broadcast_to(energy - energy_minus, energy.shape)
-        return energy_upper, energy_lower
-
-    table = np.asarray(energy, dtype=np.float64)
-    table_all = np.concatenate(
-        [
-            2 * table[..., :1] - table[..., 1:2],
-            table,
-            2 * table[..., -1:] - table[..., -2:-1],
-        ],
-        axis=-1,
-    )
-    diff_table = np.diff(table_all, axis=-1)
-    return table + diff_table[..., 1:] / 2, table - diff_table[..., :-1] / 2
 
 
 def _first_channel_mask(vdf, n_e, first_channel):
@@ -476,11 +450,10 @@ def _channel_weights(vdf, sc_pot, selection, p_mass):
     (the electrons lose e V, the ions of charge q gain q V)."""
 
     energy = vdf.energy.data
-    flag_same_e = np.all(vdf.attrs["energy1"] - vdf.attrs["energy0"] == 0)
-    energy_upper, energy_lower = _energy_edges(vdf, energy, flag_same_e)
+    energy_lower, energy_upper = _energy_edges(vdf)
 
-    # Speed widths of the channels from their edges, corrected for the
-    # potential energy (as irfu-matlab mms.psd_moments)
+    # Speed widths of the channels from their edges (those of vdf_d3v),
+    # corrected for the potential energy
     sc_pot = sc_pot[:, np.newaxis]
     v_upper, v_lower = [
         _energy_to_speed(np.clip(edge - sc_pot, 0.0, None), p_mass)
@@ -651,13 +624,18 @@ def psd_moments(
     moments of a time without data in the channels of the energy range are
     NaN, not 0 (see :ref:`api-mms-vdf-nan`).
 
-    The speed widths of the energy channels follow irfu-matlab
-    `mms.psd_moments`: the channel edges are E + delta_energy_plus and
-    E - delta_energy_minus (attributes) when there is one energy table, and
-    the midpoints between the channels of each time otherwise (those of its
-    table for measured data, those at E + q V for a model of
-    :func:`pyrfu.mms.make_model_vdf`). The
-    spacecraft potential is subtracted from the edges (the uncorrected edges
+    The energy channels are edged as in :func:`pyrfu.mms.vdf_d3v`: at
+    E - delta_energy_minus and E + delta_energy_plus (attributes), else at the
+    midpoints between the channels of each time (those at E + q V for a model
+    of :func:`pyrfu.mms.make_model_vdf`). With two alternating energy tables
+    (early-mission FPI burst data), irfu-matlab `mms.psd_moments` takes the
+    midpoints instead of the widths: its densities are about 1 % higher. Each
+    channel adds f v^k at its energy times its speed width (the midpoint
+    rule), whereas `vdf_d3v` integrates v^2 exactly over the speed shell: the
+    sum of :func:`pyrfu.mms.vdf_partial_density` differs from n by about
+    0.5 % (DES) to 1-2 % (DIS) on the FPI burst grids, and the midpoint rule
+    is the closer to the density of a Maxwellian. The spacecraft potential
+    is subtracted from the edges (the uncorrected edges
     underestimate the density of cold electrons, by 10-30 % for 10-20 eV and
     10 V). The phase-space density is not corrected
     for spacecraft photoelectrons, unlike the FPI moments: use

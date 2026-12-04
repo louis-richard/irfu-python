@@ -5783,20 +5783,21 @@ class PsdMomentsTestCase(unittest.TestCase):
             np.trace(t.data, axis1=1, axis2=2) / 3, 800.0, rtol=0.01
         )
 
-    def test_psd_moments_tables_differ_in_some_channels(self):
-        # Tables that differ in all but one channel use the alternating-table
-        # speed widths (which don't use delta_energy_*): zero delta_energy
-        # widths do not give n = 0
+    def test_psd_moments_alternating_widths(self):
+        # The speed widths from the delta_energy_* widths with alternating
+        # tables too (as vdf_d3v): each time has the moments of the same
+        # distribution on one table
         ratio = (3e4 / 10.0) ** (1 / 31)
         energy1 = 10.0 * ratio ** (np.arange(32) + 0.5)
-        energy1[0] = 10.0
-        vdf, sc_pot = self._drifting_maxwellian(
-            1.0, 1000.0, [200.0, 150.0, -250.0], n_t=4, energy1=energy1
+        v_kms = [200.0, 150.0, -250.0]
+        vdf_alt, sc_pot = self._drifting_maxwellian(
+            1.0, 1000.0, v_kms, n_t=2, energy1=energy1
         )
-        vdf.attrs["delta_energy_plus"] = np.zeros_like(vdf.attrs["delta_energy_plus"])
-        vdf.attrs["delta_energy_minus"] = np.zeros_like(vdf.attrs["delta_energy_minus"])
-        n, _, _, _, _, _ = mms.psd_moments(vdf, sc_pot)
-        np.testing.assert_allclose(n.data, 1.0, rtol=0.01)
+        vdf_one, _ = self._drifting_maxwellian(1.0, 1000.0, v_kms, n_t=2)
+
+        result = [res[0] for res in self._moments(vdf_alt, sc_pot)]
+        expected = [exp[0] for exp in self._moments(vdf_one, sc_pot)]
+        self._assert_moments_equal(result, expected)
 
     def test_psd_moments_non_contiguous(self):
         # get_dist returns the data as a transposed float32 view (not
@@ -5822,9 +5823,8 @@ class PsdMomentsTestCase(unittest.TestCase):
     def test_psd_moments_clipped_tables(self):
         # Fewer than 32 channels (vdf_elim output), also with alternating
         # tables and in fast mode. The clipped VDF gives the same moments as
-        # the same channels of the full one: to rounding with one table
-        # (delta_energy widths), to 1 % with alternating tables (the widths
-        # of the end channels are extrapolated linearly, as in irfu-matlab).
+        # the same channels of the full one, to rounding (the delta_energy
+        # widths, clipped with the channels).
         ratio = (3e4 / 10.0) ** (1 / 31)
         energy1 = 10.0 * ratio ** (np.arange(32) + 0.5)
         vdf_alt, sc_pot_alt = self._drifting_maxwellian(
@@ -5836,7 +5836,7 @@ class PsdMomentsTestCase(unittest.TestCase):
         vdf_fast.data.attrs["FIELDNAM"] = "MMS1 FPI/DIS fastSkyMap dist"
 
         for vdf, sc_pot, e_int, rtol in [
-            (vdf_alt, sc_pot_alt, [120.0, 7000.0], 1e-2),
+            (vdf_alt, sc_pot_alt, [120.0, 7000.0], 1e-10),
             (vdf_fast, sc_pot_fast, [120.0, 1500.0], 1e-10),
         ]:
             tables = np.vstack([vdf.attrs["energy0"], vdf.attrs["energy1"]])
@@ -11876,6 +11876,26 @@ class ReduceTestCase(unittest.TestCase):
         result = mms.reduce(vdf, np.eye(3), n_mc=2, verbose=False)
         np.testing.assert_array_equal(result.time.data, times)
 
+    def test_reduce_energy_edges(self):
+        # Without the delta_energy_* widths, the speed bins are edged at the
+        # energy edges of vdf_d3v (midpoints between the channels): the same
+        # as with these widths
+        vdf, _ = PsdMomentsTestCase._drifting_maxwellian(1.0, 1000.0, [200.0, 0, 0])
+        for key in ["delta_energy_minus", "delta_energy_plus"]:
+            del vdf.attrs[key]
+        lower, upper = sys.modules["pyrfu.mms._internal.vdf_bins"]._energy_edges(vdf)
+        widths = vdf.assign_attrs(
+            delta_energy_minus=vdf.energy.data - lower,
+            delta_energy_plus=upper - vdf.energy.data,
+        )
+
+        for dim, base in [("1d", "pol"), ("1d", "cart")]:
+            options = {"n_mc": 20, "seed": 3, "verbose": False}
+            result = mms.reduce(vdf, np.eye(3), dim, base, **options)
+            expected = mms.reduce(widths, np.eye(3), dim, base, **options)
+            np.testing.assert_allclose(result.data, expected.data, rtol=1e-10)
+            np.testing.assert_allclose(result.vx.data, expected.vx.data, rtol=1e-10)
+
     def test_reduce_seed(self):
         # The same seed gives the same result, bit for bit, with a different
         # draw at each time (the same distribution at the times gives
@@ -12130,19 +12150,19 @@ class ReduceTestCase(unittest.TestCase):
 
     def test_reduce_cart_without_energy_widths(self):
         # Without the energy widths, the default Cartesian grid extends to the
-        # upper edge of the inferred speed bins: the top channel speed
-        # extrapolated by half a channel in log space (relativistic speeds)
+        # upper energy edge of the top channel of vdf_d3v: half the spacing of
+        # the last two channels above it (relativistic speeds)
         vdf, _ = PsdMomentsTestCase._drifting_maxwellian(1.0, 1000.0, [0.0] * 3)
         vdf.data.attrs["UNITS"] = "s^3/cm^6"
         del vdf.attrs["delta_energy_minus"], vdf.attrs["delta_energy_plus"]
 
         result = mms.reduce(vdf, np.eye(3), "2d", "cart", n_mc=1)
 
-        gamma = 1 + constants.electron_volt * vdf.energy.data[0, -2:] / (
+        e_max = 1.5 * vdf.energy.data[0, -1] - 0.5 * vdf.energy.data[0, -2]
+        gamma = 1 + constants.electron_volt * e_max / (
             constants.proton_mass * constants.speed_of_light**2
         )
-        speed = constants.speed_of_light * np.sqrt(1 - 1 / gamma**2)
-        v_max = speed[1] * np.sqrt(speed[1] / speed[0])
+        v_max = constants.speed_of_light * np.sqrt(1 - 1 / gamma**2)
         np.testing.assert_allclose(result.vx.data[[0, -1]] * 1e3, [-v_max, v_max])
         np.testing.assert_allclose(result.vy.data[[0, -1]] * 1e3, [-v_max, v_max])
 
@@ -14378,6 +14398,23 @@ class VdfPartialDensityTestCase(unittest.TestCase):
         np.testing.assert_allclose(
             mms.vdf_partial_density(dpf).data.data, d_n.data.data, rtol=1e-12
         )
+
+    def test_vdf_partial_density_flux_bins(self):
+        # The particle flux of a bin is the integral of f v^3 dv over its
+        # channel (as vdf_flux) along the direction of the bin, also with a
+        # spacecraft potential
+        vdf, _ = PsdMomentsTestCase._drifting_maxwellian(1.0, 1000.0, [200.0, 0, 0])
+        vdf.data.attrs["UNITS"] = "s^3/cm^6"
+
+        for sc_pot in [None, 20.0]:
+            flux = mms.vdf_flux(vdf, sc_pot, per_sr=False).data.data
+            v_xyz = mms.vdf_velocity(vdf, sc_pot)
+            speed = np.sqrt(sum(v_xyz[f"v{c}"].data ** 2 for c in "xyz"))
+
+            for comp in "xyz":
+                d_j = mms.vdf_partial_density(vdf, comp, sc_pot).data.data
+                expected = flux * v_xyz[f"v{comp}"].data / speed
+                _assert_close_to_scale(d_j, expected, 1e-12)
 
     def test_vdf_partial_density_charge(self):
         # With a spacecraft potential, the sums are the psd_moments density for

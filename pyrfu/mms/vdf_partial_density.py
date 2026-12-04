@@ -6,10 +6,17 @@ from typing import Literal
 
 # Local imports
 from pyrfu.mms._internal.psd_units import _output
-from pyrfu.mms._internal.vdf_bins import _d3v, _is_skymap
+from pyrfu.mms._internal.vdf_bins import (
+    _band_solid_angles,
+    _broadcast_angles,
+    _broadcast_energy,
+    _d3v,
+    _is_skymap,
+    _speed_edges,
+)
 
 from .vdf_convert import _relativistic_psd
-from .vdf_velocity import vdf_velocity
+from .vdf_velocity import _directions
 
 
 def vdf_partial_density(
@@ -29,8 +36,9 @@ def vdf_partial_density(
         units of `vdf_convert`.
     component : {None, "x", "y", "z"}, Optional
         None for the partial density dn = f d3v (cm^-3), else the component of
-        the partial particle flux dj_i = f v_i d3v (cm^-2 s^-1). Default is
-        None.
+        the partial particle flux (cm^-2 s^-1): the integral of f v^3 dv over
+        the energy channel (as `vdf_flux`) times the solid angle of the bin
+        and the component of its direction. Default is None.
     sc_pot : xarray.DataArray or float or array_like, Optional
         Spacecraft potential (V), see `vdf_velocity`. Default is no
         correction.
@@ -45,14 +53,21 @@ def vdf_partial_density(
         the relativistic speeds and the relativistic phase-space density (that
         of the FPI, HPCA and EIS files times 2 gamma^5 / (gamma + 1)). Their
         sum over the energies and angles is the density (particle flux) of
-        `psd_moments` with the same energy and angular bins, to the
-        quadrature (within 1 % on the FPI grids).
+        the distribution, with the powers of v integrated over the speed
+        shell of each channel: `psd_moments` takes them at the channel
+        energy times the speed width, and its density differs by about
+        0.5 % (DES) to 1-2 % (DIS) on the FPI burst grids.
 
     Raises
     ------
     ValueError
         If `component` is not None, "x", "y" or "z", or is given for a
         pitch-angle distribution.
+
+    Notes
+    -----
+    irfu-matlab PDist.dj takes f v d3v, with v at the channel energy: its
+    fluxes of the bins are 0.07-0.7 % lower on the FPI burst grids.
 
     See Also
     --------
@@ -76,13 +91,18 @@ def vdf_partial_density(
 
     # Relativistic speeds and phase-space density
     f_si = _relativistic_psd(vdf)
-    d_n = f_si * _d3v(vdf, sc_pot)  # m^-3
 
     if component is None:
+        d_n = f_si * _d3v(vdf, sc_pot)  # m^-3
         return _output(vdf, d_n / 1e6, "cm^-3")
 
-    velocity = vdf_velocity(vdf, sc_pot, rotation)
-    d_j = d_n * velocity[f"v{component}"].data * 1e3  # m^-2 s^-1
+    # Integral of f v^3 dv over the channel (vdf_flux) through the solid angle
+    # of the bin, along its direction
+    v_lower, v_upper = _speed_edges(vdf, sc_pot)
+    d_v4 = _broadcast_energy((v_upper**4 - v_lower**4) / 4, f_si)
+    d_v4 = d_v4 * _broadcast_angles(_band_solid_angles(vdf), f_si)
+    direction = _directions(vdf, rotation)[..., "xyz".index(component)]
+    d_j = f_si * d_v4 * direction  # m^-2 s^-1
     out = _output(vdf, d_j / 1e4, "1/(cm^2 s)")
 
     return out
