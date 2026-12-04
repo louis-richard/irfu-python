@@ -181,6 +181,11 @@ Changed behaviour
 Other fixes
 ^^^^^^^^^^^
 
+- ``mms.get_data``, ``mms.download_data``, ``mms.load_ancillary`` and
+  ``mms.download_ancillary`` from the SDC, and ``maven.download_data``:
+  ``ValueError`` for a file name from the server that is not a bare file
+  name (with ``/`` or ``\``, a drive or ``..``); such a name was joined to
+  the data folder and the file written outside it.
 - ``mms.get_data`` and ``mms.list_files`` with ``source="aws"``: for EIS,
   the reprocessed files (``v*.*.100`` and above) before the others whatever
   their version, so that ``mms.get_eis_allt`` reads them; AWS holds both for
