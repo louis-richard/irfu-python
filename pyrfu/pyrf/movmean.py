@@ -78,7 +78,8 @@ def movmean(inp: DataArray, window_size: int | None = None) -> DataArray:
     # Checks if window_size is defined
     if window_size is None:
         window_size = 2
-    elif window_size < 2 or window_size > len(time):
+
+    if window_size < 2 or window_size > len(time):
         raise ValueError(
             "Window size must be at least 2 and at most the length of the data."
         )

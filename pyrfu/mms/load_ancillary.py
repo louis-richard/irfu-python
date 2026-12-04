@@ -104,6 +104,10 @@ def _sdc_content(url):
         logger.error("Error retrieving file from %s", url)
         raise
 
+    # A web page (an error page with status 200), not the text file
+    if response.content.lstrip()[:1] == b"<":
+        raise ValueError(f"The SDC returned a web page instead of the file {url}")
+
     return response.content
 
 

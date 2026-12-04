@@ -3022,6 +3022,21 @@ class EisPadTestCase(unittest.TestCase):
         np.testing.assert_allclose(result.data[:, 11, :], 0.0)
         self.assertTrue(np.all(np.isnan(result.data[:, 3, :])))
 
+    def test_eis_pad_range_in_channel(self):
+        # An energy range inside a channel (90-110 keV around 100 keV): that
+        # channel, as for a range across its lower edge
+        look = np.array(
+            [[0, 0, -1], [0, 0, -1], [0, 0, 1], [1, 0, 0], [1, 0, 0], [1, 0, 0]]
+        )
+        flux = np.zeros((6, 3, 2))
+        flux[0], flux[3] = 4.0, 6.0
+        eis = self._eis(flux, look, np.array([100.0, 200.0]), 10.0, 10.0)
+        result = mms.eis_pad(eis, [0, 0, 1], energy=[95.0, 105.0])
+        expected = mms.eis_pad(eis, [0, 0, 1], energy=[85.0, 105.0])
+
+        np.testing.assert_array_equal(result.energy.data, [100.0])
+        np.testing.assert_array_equal(result.data, expected.data)
+
     def test_eis_pad_parallel(self):
         # Telescopes looking along -B and +B are at 0 and 180 degrees, even
         # when the cosine rounds beyond 1
@@ -3954,6 +3969,18 @@ class GetGyrophaseDistTestCase(unittest.TestCase):
 
 
 class GetPitchAngleDistTestCase(unittest.TestCase):
+    def test_get_pitch_angle_dist_angles_types(self):
+        # A NumPy number of bins and a tuple of edges, as an int and a list
+        vdf = generate_vdf(64.0, 4, [32, 32, 16])
+        b_xyz = generate_ts(64.0, 4, tensor_order=1)
+
+        for angles, same in [(np.int64(12), 12), ((0.0, 90.0, 180.0), [0, 90, 180])]:
+            with self.subTest(angles=angles):
+                xr.testing.assert_identical(
+                    mms.get_pitch_angle_dist(vdf, b_xyz, angles=angles),
+                    mms.get_pitch_angle_dist(vdf, b_xyz, angles=same),
+                )
+
     def setUp(self):
         # f = (i_energy + 1) (i_theta + 1) on FPI-like angles with B along z:
         # the velocity (minus the look direction) has pitch angle 180 - theta
@@ -7187,6 +7214,18 @@ class FeepsPadTestCase(unittest.TestCase):
             result = mms.feeps_pad(feeps_alle, generate_ts(64.0, 100, tensor_order=1))
 
         self.assertTrue(np.isnan(result.data).all())
+
+    def test_feeps_pad_missing_eye(self):
+        # An active eye missing from the dataset is left out, as an eye
+        # without data
+        feeps_alle = _feeps_split("brst", "electron", 1)
+        b_xyz = generate_ts(64.0, 100, tensor_order=1)
+        without = feeps_alle.drop_vars("top-2")
+        feeps_alle["top-2"] = feeps_alle["top-2"] * np.nan
+
+        xr.testing.assert_identical(
+            mms.feeps_pad(without, b_xyz), mms.feeps_pad(feeps_alle, b_xyz)
+        )
 
     def test_feeps_pad_input_unchanged(self):
         feeps_alle = generate_feeps(64.0, 100, "brst", "electron", "l2", "flux", 1)
@@ -13093,6 +13132,13 @@ class VdfReduceDeprecationTestCase(unittest.TestCase):
 
 
 class VdfToE64TestCase(unittest.TestCase):
+    def test_vdf_to_e64_one_distribution(self):
+        # A pair of distributions (one of each table) is needed
+        vdf = generate_vdf(64.0, 1, [32, 32, 16], energy01=True)
+
+        with self.assertRaisesRegex(ValueError, "two distributions"):
+            mms.vdf_to_e64(vdf)
+
     def test_vdf_to_e64_energy_widths_per_channel(self):
         # Energy widths per channel (energy,), as average_vdf keeps them: the
         # outer edges as with the same widths at every time
@@ -16440,6 +16486,16 @@ class LoadAncillaryTestCase(unittest.TestCase):
             ),
         ]:
             self.assertListEqual(module._list_files_sdc(tint, 1, "defatt"), expected)
+
+    def test_load_ancillary_sdc_web_page(self):
+        # A web page instead of the file (an error page with status 200) is
+        # refused, not read as a file without rows
+        files, _ = self._defatt_files()
+        page = "\n<!DOCTYPE html>\n<html><body>Maintenance</body></html>\n"
+        self._sdc(files, [page] * 3)
+
+        with self.assertRaisesRegex(ValueError, "web page"):
+            mms.load_ancillary("defatt", self.tint, 1, False, source="sdc")
 
     def test_load_ancillary_sdc_file_from_the_day_before(self):
         # Early DEFATT files cover about 16:00 to 16:00 (MMS1 2015361_2015362:

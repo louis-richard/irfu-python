@@ -62,7 +62,8 @@ def psd_rebin(
         not a numpy.ndarray or if energy1 is not a numpy.ndarray or if esteptable is
         not a numpy.ndarray.
     ValueError
-        If energy0 or energy1 does not have one energy per channel of vdf.
+        If energy0 or energy1 does not have one energy per channel of vdf, or
+        vdf has fewer than two distributions.
 
     Notes
     -----
@@ -109,6 +110,10 @@ def psd_rebin(
         raise ValueError(
             f"energy0 and energy1 must have one energy per channel of vdf ({n_e})"
         )
+
+    # A pair of distributions (one of each table) at least
+    if len(vdf_time) < 2:
+        raise ValueError("vdf must have at least two distributions to rebin")
 
     # Sort energy levels
     energy_r: NDArray[np.float32] = np.sort(np.hstack([energy0, energy1]))

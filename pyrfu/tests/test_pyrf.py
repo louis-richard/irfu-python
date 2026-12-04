@@ -7951,6 +7951,12 @@ class StructFuncTestCase(unittest.TestCase):
         result = pyrf.struct_func(inp, scales, order)
         self.assertIsInstance(result, xr.DataArray)
 
+    def test_struct_func_short(self):
+        # The default scales (1 to len(inp) // 2 - 1) need 4 samples
+        for n_t in [2, 3]:
+            with self.assertRaisesRegex(ValueError, "4 samples"):
+                pyrf.struct_func(generate_ts(64.0, n_t, tensor_order=0), None, 2)
+
     def test_struct_func_values(self):
         # Ramps of slopes a: |x_i - x_(i+s)|^o = (s |a|)^o at every i; a
         # single scale, list or int, keeps the scales dimension
@@ -11120,6 +11126,13 @@ class TsAppendTestCase(unittest.TestCase):
 
         self.assertIs(pyrf.ts_append(None, b_t), b_t)
 
+    def test_ts_append_skymap(self):
+        # Skymaps refused, with the routine that appends them
+        vdf = generate_vdf(64.0, 4, [32, 32, 16])
+
+        with self.assertRaisesRegex(TypeError, "dist_append"):
+            pyrf.ts_append(vdf, vdf)
+
     def test_ts_append_spectra(self):
         # Spectra with different energies: each time keeps its energies, as
         # pyrf.ts_spectr
@@ -12319,6 +12332,18 @@ class WaverageTestCase(unittest.TestCase):
 
 @ddt
 class WaveletTestCase(unittest.TestCase):
+    def test_wavelet_f_min(self):
+        # Log-spaced frequencies from a positive f_min; f_min unused with a
+        # linear spacing
+        inp = generate_ts(64.0, 1024, tensor_order=0)
+
+        for f_min in [0.0, -1.0]:
+            with self.assertRaisesRegex(ValueError, "f_min"):
+                pyrf.wavelet(inp, f=[f_min, 10.0])
+
+        result = pyrf.wavelet(inp, f=[0.0, 10.0], linear=1.0)
+        self.assertTrue(np.isfinite(result.data).any())
+
     def test_wavelet_nan(self):
         # As irf_wavelet, the gap is set to 0 for the FFT and NaN in the output
         # (inf too)
@@ -12973,6 +12998,11 @@ class MovmeanTestCase(unittest.TestCase):
     def test_movmean_output(self, inp, window_size):
         result = pyrf.movmean(inp, window_size)
         self.assertIsInstance(result, xr.DataArray)
+
+    def test_movmean_one_sample(self):
+        # The default window (2 samples) is checked as a given one
+        with self.assertRaisesRegex(ValueError, "Window size"):
+            pyrf.movmean(generate_ts(64.0, 1, tensor_order=1))
 
     @data(2, 5, 10, 11)
     def test_movmean_values(self, window_size):

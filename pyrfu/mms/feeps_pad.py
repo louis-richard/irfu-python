@@ -68,6 +68,10 @@ def _dpa_dflux(inp_dataset, pitch_angles, pa_data_map, energy, d_type, mms_id, c
         for isen, sensor_num in enumerate(particle_idxs):
             var_name = f"{s_type}-{sensor_num + 1:d}"
 
+            # An eye missing from the dataset is left out
+            if var_name not in inp_dataset:
+                continue
+
             energies = inp_dataset[inp_dataset[var_name].dims[1]].data
 
             # assumes all energies are NaNs if the first is

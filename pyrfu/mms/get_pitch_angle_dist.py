@@ -127,7 +127,7 @@ def get_pitch_angle_dist(
     d_angles = np.median(np.diff(angles_v)) * np.ones(len(angles_v))
 
     if angles is not None:
-        if isinstance(angles, (int, float)):
+        if isinstance(angles, (int, float, np.integer, np.floating)):
             n_angles = int(angles)  # Make sure input is integer
             width = 180 / n_angles
             angles_v = np.linspace(width, 180, n_angles)
@@ -136,7 +136,7 @@ def get_pitch_angle_dist(
             if verbose:
                 logger.info("User defined number of pitch angles.")
 
-        elif isinstance(angles, (list, np.ndarray)):
+        elif isinstance(angles, (list, tuple, np.ndarray)):
             angles_v = np.asarray(angles, dtype=np.float64)
             d_angles = np.diff(angles_v)
             angles_v = angles_v[1:]
