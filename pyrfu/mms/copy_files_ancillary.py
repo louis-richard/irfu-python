@@ -3,10 +3,10 @@
 
 # Built-in imports
 import os
-import shutil
 from typing import Literal
 
 # Local imports
+from pyrfu._core.user_config import atomic_copy
 from pyrfu.mms.db_init import _read_config
 from pyrfu.mms.list_files_ancillary import list_files_ancillary
 
@@ -64,5 +64,6 @@ def copy_files_ancillary(
         # Create directories in target path
         os.makedirs(path, exist_ok=True)
 
-        # Copy file
-        shutil.copy2(file, target_file)
+        # Copy through a temporary file: never a partial file under the
+        # final name, which list_files_ancillary would take for data
+        atomic_copy(file, target_file)

@@ -9269,6 +9269,39 @@ class CopyFilesTestCase(unittest.TestCase):
         mms.copy_files_ancillary("defatt", self._TINT, 1, self.target, self.source)
         self._check(self._ANC)
 
+    def test_copy_files_interrupted(self):
+        # An interrupted copy leaves no file under the final name (list_files
+        # would take it for data) and no temporary file
+        def half_copy(src, dst, **_):
+            with open(src, "rb") as file_in, open(dst, "wb") as file_out:
+                file_out.write(file_in.read()[:3])
+            raise KeyboardInterrupt
+
+        var = {"inst": "fgm", "tmmode": "srvy", "lev": "l2", "dtype": ""}
+
+        for name, call in [
+            (
+                "copy_files",
+                lambda: mms.copy_files(var, self._TINT, 1, self.target, self.source),
+            ),
+            (
+                "copy_files_ancillary",
+                lambda: mms.copy_files_ancillary(
+                    "defatt", self._TINT, 1, self.target, self.source
+                ),
+            ),
+        ]:
+            with (
+                self.subTest(name=name),
+                mock.patch("shutil.copy", half_copy),
+                mock.patch("shutil.copy2", half_copy),
+            ):
+                with self.assertRaises(KeyboardInterrupt):
+                    call()
+
+                written = [f for _, _, files in os.walk(self.target) for f in files]
+                self.assertListEqual(written, [])
+
     def test_copy_files_ancillary_defq(self):
         # One file for the four spacecraft, in ancillary/mms/defq
         rel_path = "ancillary/mms/defq/MMS_DEFQ_2019257_2019258.V00"

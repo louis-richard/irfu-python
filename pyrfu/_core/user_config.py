@@ -84,6 +84,23 @@ def atomic_write(path: str, content) -> None:
         raise
 
 
+def atomic_copy(src: str, dst: str) -> None:
+    r"""Copies `src` to `dst` (with its times and permissions) through a
+    temporary file next to `dst`, so that an interrupted copy leaves no
+    partial file under the final name."""
+
+    handle, tmp_path = tempfile.mkstemp(dir=os.path.dirname(dst), suffix=".part")
+    os.close(handle)
+
+    try:
+        shutil.copy2(src, tmp_path)
+        os.replace(tmp_path, dst)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp_path)
+        raise
+
+
 def read_config(path: str) -> dict:
     r"""Content of the configuration file `path`."""
     with open(path, "r", encoding="utf-8") as file:
