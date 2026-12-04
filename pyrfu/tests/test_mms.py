@@ -8741,6 +8741,21 @@ class FkPowerSpectrum4scTestCase(unittest.TestCase):
 
             self.assertLessEqual(abs(result[name].data[i_k] - value / 1e3), width / 2)
 
+    def test_fk_power_spectrum_4sc_odd_length(self):
+        # An odd number of samples (the wavelet transform leaves the last
+        # out) and an interval of an even number of times ending on the last:
+        # the spectrum of the interval ending a sample earlier
+        k_vec = np.array([0.04, -0.02, 0.03])
+        e_mms, r_mms, b_mms, _ = self._plane_wave(k_vec, n_pts=1023)
+        time = e_mms[0].time.data
+        result = mms.fk_power_spectrum_4sc(
+            e_mms, r_mms, b_mms, [str(time[257]), str(time[-1])], f_range=[3, 5]
+        )
+        expected = mms.fk_power_spectrum_4sc(
+            e_mms, r_mms, b_mms, [str(time[257]), str(time[-2])], f_range=[3, 5]
+        )
+        xr.testing.assert_identical(result, expected)
+
     def test_fk_power_spectrum_4sc_vector(self):
         # Vector input: the first component is used
         e_mms, r_mms, b_mms, tint = self._plane_wave(np.array([0.04, -0.02, 0.03]))

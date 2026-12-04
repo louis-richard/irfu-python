@@ -10887,6 +10887,24 @@ class FkPowerSpectrumAmpereTestCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no finite wave vector"):
             pyrf.fk_power_spectrum_ampere(j_xyz, 0.0 * b_xyz, b_bgd, tint)
 
+    def test_fk_power_spectrum_ampere_odd_length(self):
+        # An odd number of samples (the wavelet transform leaves the last
+        # out) and an interval of an even number of times ending on the last:
+        # the spectrum of the interval ending a sample earlier
+        k_xyz = 2e-6 * np.array([0.6, -0.48, 0.64])
+        j_xyz, b_xyz, b_bgd, _ = self._plane_wave(
+            k_xyz, [0.8, 1.0, 0.0], [0.0] * 3, n_t=1001
+        )
+        time = j_xyz.time.data
+        options = {"num_k": 200, "k_max": 1e-5}
+        result = pyrf.fk_power_spectrum_ampere(
+            j_xyz, b_xyz, b_bgd, [str(time[251]), str(time[-1])], **options
+        )
+        expected = pyrf.fk_power_spectrum_ampere(
+            j_xyz, b_xyz, b_bgd, [str(time[251]), str(time[-2])], **options
+        )
+        xr.testing.assert_identical(result, expected)
+
 
 class StDiffTestCase(unittest.TestCase):
     def test_st_diff_values(self):

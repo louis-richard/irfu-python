@@ -163,7 +163,6 @@ def fk_power_spectrum_4sc(
     e = [resample(e[i - 1], e[0]) for i in ic]
     r = [resample(r[i - 1], e[0]) for i in ic]
 
-    times = e[0].time
     use_linear = df is not None
 
     if use_linear:
@@ -185,7 +184,9 @@ def fk_power_spectrum_4sc(
 
     num_f = len(w[0].frequency)
 
-    times = time_clip(times, tints)
+    # Times of the interval with coefficients (the wavelet transform leaves
+    # the last sample of an odd number out)
+    times = time_clip(w[0].time, tints)
     nt = len(times)
 
     # Ensure even number of time points
