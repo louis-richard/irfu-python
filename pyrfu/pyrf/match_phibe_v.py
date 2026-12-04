@@ -56,13 +56,18 @@ def match_phibe_v(b_0, b_z, int_e_dt, n, v):
     int_e_dt = np.ravel(np.asarray(int_e_dt, dtype=np.float64))
 
     # Setup potentials
+    phi_b_n = b_z * b_0 * 1e-18 / (mu0 * q_e)  # phi_b times n
     phi_e = np.outer(int_e_dt, v)  # depends on v
-    phi_b = np.outer(b_z * b_0 * 1e-18 / (mu0 * q_e), 1 / n_si)  # depends on n
+    phi_b = np.outer(phi_b_n, 1 / n_si)  # depends on n
 
-    # Get correlation, rows: n, cols: v
+    # Get correlation, rows: n, cols: v. log10 |phi_e / phi_b| is a term of
+    # time, log10 |int_e_dt / phi_b_n|, plus log10 |n v|: the sum over time
+    # without the (time, n, v) array
     with np.errstate(divide="ignore", invalid="ignore"):
-        log_ratio = np.log10(np.abs(phi_e[:, None, :] / phi_b[:, :, None]))
+        log_t = np.sum(np.log10(np.abs(int_e_dt / phi_b_n)))
+        log_n = np.log10(np.abs(n_si))
+        log_v = np.log10(np.abs(v))
 
-    corr_mat = np.sum(log_ratio, axis=0)
+    corr_mat = log_t + len(b_z) * (log_n[:, None] + log_v[None, :])
 
     return corr_mat, phi_b, phi_e

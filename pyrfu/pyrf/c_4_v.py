@@ -11,6 +11,7 @@ from scipy import constants, interpolate
 # Local imports
 from pyrfu._core.frames import _check_frames
 from pyrfu._core.time import _seconds, _unix
+from pyrfu._core.units import _check_same_units, _check_units
 
 
 def _to_seconds(time):
@@ -118,7 +119,8 @@ def c_4_v(r_xyz, time, frame: Literal["spacecraft", "positions"] = "spacecraft")
         seconds, e.g., times relative to MMS1), or if, from a velocity with
         frame="positions", the spacecraft move along the normal as fast as
         the discontinuity (no crossing times), or if the positions are in
-        different coordinate systems (``COORDINATE_SYSTEM``).
+        different coordinate systems (``COORDINATE_SYSTEM``) or units
+        (``UNITS``).
 
     Notes
     -----
@@ -145,8 +147,11 @@ def c_4_v(r_xyz, time, frame: Literal["spacecraft", "positions"] = "spacecraft")
     if frame not in ("spacecraft", "positions"):
         raise ValueError(f'frame must be "spacecraft" or "positions", not {frame!r}')
 
-    # The positions in one coordinate system (checked)
+    # The positions in one coordinate system and one unit, km (the
+    # velocities in km/s, and the speed of light in km/s below)
     _check_frames({"r_xyz": r_xyz})
+    _check_same_units(r_xyz, "positions")
+    _check_units(r_xyz[0], "km", "r_xyz")
 
     time = list(time)
 

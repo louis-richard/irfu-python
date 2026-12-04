@@ -169,7 +169,11 @@ def feeps_avg_4sc(
     if flag == "omni":
         if combined_energies is None:
             energy = b_list[0].energy.data
-        coords = {"time": b_list_r[0].time, "energy": energy}
+        # The energies with the attributes (units) of those of the spacecraft
+        energy_coord = xr.DataArray(
+            energy, dims="energy", attrs=dict(b_list[0].energy.attrs)
+        )
+        coords = {"time": b_list_r[0].time, "energy": energy_coord}
     else:
         coords = {"time": b_list_r[0].time, "theta": b_list_r[0].theta}
 

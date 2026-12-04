@@ -6,7 +6,7 @@ import numpy as np
 
 # Local imports
 from pyrfu._core.frames import _check_frames, _frame_attrs
-from pyrfu._core.units import _attrs, _product, _ratio, _units
+from pyrfu._core.units import _attrs, _check_same_units, _product, _ratio, _units
 from pyrfu.pyrf.avg_4sc import avg_4sc
 from pyrfu.pyrf.c_4_grad import c_4_grad
 from pyrfu.pyrf.c_4_k import c_4_k
@@ -73,7 +73,8 @@ def pid_4sc(r_mms, v_mms, p_mms):
     ------
     ValueError
         If the inputs are in different coordinate systems
-        (``COORDINATE_SYSTEM``).
+        (``COORDINATE_SYSTEM``), or if the positions, velocities or pressures
+        of the spacecraft have different units (``UNITS``).
 
     Notes
     -----
@@ -189,6 +190,12 @@ def pid_4sc_err(r_mms, v_mms, p_mms, errv_mms, errp_mms):
     sigma_pid : xarray.DataArray
         Time series of the error on Pi-D [nW/m^3].
 
+    Raises
+    ------
+    ValueError
+        As `pid_4sc`, or if the errors are not in the units of the velocities
+        and pressures (``UNITS``).
+
     Notes
     -----
     The errors of the 4 spacecraft are taken as independent, and the errors
@@ -208,6 +215,10 @@ def pid_4sc_err(r_mms, v_mms, p_mms, errv_mms, errp_mms):
 
     # Compute Pi-D and its components
     d_xyz, pi_xyz, _, _ = pid_4sc(r_mms, v_mms, p_mms)
+
+    # The errors in the units of their quantities
+    _check_same_units([*v_mms, *errv_mms], "velocities and their errors")
+    _check_same_units([*p_mms, *errp_mms], "pressures and their errors")
 
     # Compute error propagation for the gradient of the velocity field (see
     # c_4_k), on the time base of the velocity, as pid_4sc

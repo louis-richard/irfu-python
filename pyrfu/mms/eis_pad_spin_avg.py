@@ -85,5 +85,7 @@ def eis_pad_spin_avg(inp, spin_nums, method: Literal["mean", "sum"] | None = Non
         dims=["time", "theta", "energy"],
         attrs={**inp.attrs},
     )
+    out.theta.attrs = dict(inp.theta.attrs)
+    out.energy.attrs = dict(inp.energy.attrs)
 
     return out

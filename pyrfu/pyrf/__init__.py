@@ -15,6 +15,7 @@ from .c_4_j import c_4_j
 from .c_4_k import c_4_k
 from .c_4_r import c_4_r
 from .c_4_v import c_4_v
+from .c_4_v_gui import c_4_v_gui
 from .c_4_v_xcorr import c_4_v_xcorr
 from .calc_ag import calc_ag
 from .calc_agyro import calc_agyro
@@ -46,6 +47,7 @@ from .ebsp import ebsp
 from .edb import edb
 from .eig_ts import eig_ts
 from .end import end
+from .energy_to_speed import energy_to_speed
 from .estimate import estimate
 from .extend_tint import extend_tint
 from .filt import filt
@@ -81,6 +83,7 @@ from .median_bins import median_bins
 from .movmean import movmean
 from .mva import mva
 from .mva_gui import mva_gui
+from .mva_nested import mva_nested
 from .nanavg_4sc import nanavg_4sc
 from .new_xyz import new_xyz
 from .norm import norm
@@ -103,6 +106,7 @@ from .shock_normal import shock_normal
 from .shock_parameters import shock_parameters
 from .sliding_derivative import sliding_derivative
 from .solid_angle import solid_angle
+from .speed_to_energy import speed_to_energy
 from .sph2cart import sph2cart
 from .spin_epoch import spin_epoch
 from .st_diff import st_diff
@@ -146,6 +150,7 @@ __all__ = [
     "c_4_k",
     "c_4_r",
     "c_4_v",
+    "c_4_v_gui",
     "c_4_v_xcorr",
     "calc_ag",
     "calc_agyro",
@@ -177,6 +182,7 @@ __all__ = [
     "edb",
     "eig_ts",
     "end",
+    "energy_to_speed",
     "estimate",
     "extend_tint",
     "filt",
@@ -212,6 +218,7 @@ __all__ = [
     "movmean",
     "mva",
     "mva_gui",
+    "mva_nested",
     "nanavg_4sc",
     "new_xyz",
     "norm",
@@ -235,6 +242,7 @@ __all__ = [
     "shock_parameters",
     "sliding_derivative",
     "solid_angle",
+    "speed_to_energy",
     "sph2cart",
     "spin_epoch",
     "st_diff",

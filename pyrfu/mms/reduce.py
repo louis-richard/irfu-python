@@ -11,33 +11,32 @@ import xarray as xr
 
 # Local imports
 from pyrfu._core.deprecation import deprecated_kwarg
+from pyrfu._core.kinematics import _energy_to_speed
+from pyrfu._core.units import _check_units
 from pyrfu.mms._internal.psd_units import _factor, _is_relativistic, _mass_ratio
 from pyrfu.mms._internal.vdf_bins import (
     _charge,
     _check_time_attrs,
-    _energy_to_speed,
+    _energy_edges,
     _mass,
 )
 from pyrfu.mms.vdf_convert import vdf_convert
 from pyrfu.pyrf.datetime642iso8601 import datetime642iso8601
-from pyrfu.pyrf.int_sph_dist import _speed_bin_edges, int_sph_dist
+from pyrfu.pyrf.int_sph_dist import int_sph_dist
 from pyrfu.pyrf.resample import resample
 from pyrfu.pyrf.time_clip import time_clip
 from pyrfu.pyrf.ts_scalar import ts_scalar
 
 
-def _energy_widths(vdf, key):
-    r"""Energy widths of the channels (time, energy): the attribute `key`, the
-    same at all times if given per channel (e.g. the EIS skymaps), else 0."""
+def _energy_bounds(vdf, tint):
+    r"""Lower and upper energy edges (eV) of the channels (time, energy) in
+    tint, those of vdf_d3v."""
 
-    shape = (len(vdf.time.data), len(vdf.idx0.data))
-    widths = np.asarray(vdf.attrs.get(key, 0.0), dtype=np.float64)
-
-    return xr.DataArray(
-        np.broadcast_to(widths, shape).copy(),
-        coords=[vdf.time.data, vdf.idx0.data],
-        dims=["time", "idx0"],
-    )
+    coords = [vdf.time.data, vdf.idx0.data]
+    return [
+        time_clip(xr.DataArray(edge, coords=coords, dims=["time", "idx0"]), tint).data
+        for edge in _energy_edges(vdf)
+    ]
 
 
 def _angle_widths(vdf, theta, tint):
@@ -202,11 +201,10 @@ def reduce(
 
     Notes
     -----
-    The energy widths of the channels (``delta_energy_minus`` and
-    ``delta_energy_plus`` attributes of `vdf`) are optional. Without both,
-    the speed bins are edged at the geometric means of neighbouring channel
-    speeds (see `pyrfu.pyrf.int_sph_dist`); without ``delta_energy_plus``,
-    the default Cartesian grid extends to the upper edge of these bins.
+    The speed bins of the channels are edged at the energy edges of
+    :func:`pyrfu.mms.vdf_d3v`: E - delta_energy_minus and E +
+    delta_energy_plus (attributes of `vdf`), else the midpoints between the
+    channels.
 
     The default polar grid (``"pol"``, without ``velocity_grid`` or
     ``velocity_grid_edges``) is made of the speeds of the channels at the first
@@ -261,18 +259,9 @@ def reduce(
     # the phase-space density, the relativistic attribute, is kept)
     vdf_data = time_clip(vdf_convert(vdf, "s^3/m^6").data, tint).copy()
 
-    # Lower energy bound of instrument bins. If not provided set to 0 eV.
-    delta_energy_minu = time_clip(_energy_widths(vdf, "delta_energy_minus"), tint)
-
-    # Upper energy bound of instrument bins. The energy widths define the speed
-    # bins used for the Monte-Carlo integration; if either is missing, the
-    # speed bin edges are inferred from the channel speeds in int_sph_dist.
-    has_energy_widths = all(
-        k in vdf.attrs for k in ["delta_energy_minus", "delta_energy_plus"]
-    )
-
-    if has_energy_widths:
-        delta_energy_plus = time_clip(_energy_widths(vdf, "delta_energy_plus"), tint)
+    # Energy edges of the channels, which edge the speed bins of the
+    # Monte-Carlo integration
+    energy_lower, energy_upper = _energy_bounds(vdf, tint)
 
     # Angular widths of the bins (degrees), e.g. the FEEPS skymaps. The
     # Monte-Carlo particles are drawn over the band between the edges of each
@@ -348,6 +337,7 @@ def reduce(
     if sc_pot is None:
         sc_pot = ts_scalar(vdf_time.data, np.zeros(n_t))
 
+    _check_units(sc_pot, "V", "sc_pot")
     sc_pot = resample(sc_pot, vdf_time).data
 
     # Potential energy (eV) of the particles at the spacecraft, q V: the
@@ -369,15 +359,8 @@ def reduce(
     m_p = _mass(vdf)
 
     # Maximum speed of the instrument (relativistically correct): the upper
-    # energy edge of the top channel, or without delta_energy_plus the upper
-    # edge of the speed bins inferred in int_sph_dist
-    if "delta_energy_plus" in vdf.attrs:
-        e_max = vdf_energy.data[0, -1]
-        e_max += time_clip(_energy_widths(vdf, "delta_energy_plus"), tint).data[0, -1]
-        v_max = _energy_to_speed(e_max, m_p)  # m/s
-    else:
-        energy = vdf_energy.data[0, :].astype(np.float64)
-        v_max = _speed_bin_edges(_energy_to_speed(energy, m_p))[-1]  # m/s
+    # energy edge of the top channel
+    v_max = _energy_to_speed(energy_upper[0, -1], m_p)  # m/s
 
     # initiate projected f
     if velocity_grid is not None:
@@ -422,7 +405,7 @@ def reduce(
         # below the threshold energy, or below the potential energy |q V| of a
         # species attracted by the spacecraft (q V < 0): spacecraft electrons
         thresh_e = np.max([lower_e_lim[i_t], -q_sc_pot[i_t]])
-        above = np.where(energy - delta_energy_minu[i_t, :] > thresh_e)[0]
+        above = np.where(energy_lower[i_t] > thresh_e)[0]
 
         # No channel above the threshold, or no data in them: NaN, not 0
         if len(above) == 0 or not np.any(np.isfinite(f_3d[above[0] :])):
@@ -438,19 +421,14 @@ def reduce(
         # Convert energy to velocity (relativistically correct)
         velocity = _energy_to_speed(energy, m_p)  # m/s
 
-        # Speed widths of the instrument bins from the energy bounds of the
+        # Speed widths of the instrument bins from the energy edges of the
         # channels (corrected for the spacecraft potential)
-        if has_energy_widths:
-            e_low = vdf_energy.data[i_t, :] - delta_energy_minu.data[i_t, :]
-            e_upp = vdf_energy.data[i_t, :] + delta_energy_plus.data[i_t, :]
-            e_low = np.clip(e_low.astype(np.float64) + q_sc_pot[i_t], 0.0, None)
-            e_upp = np.clip(e_upp.astype(np.float64) + q_sc_pot[i_t], 0.0, None)
-            speed_widths = {
-                "d_v_m": velocity - _energy_to_speed(e_low, m_p),
-                "d_v_p": _energy_to_speed(e_upp, m_p) - velocity,
-            }
-        else:
-            speed_widths = {}
+        e_low = np.clip(energy_lower[i_t] + q_sc_pot[i_t], 0.0, None)
+        e_upp = np.clip(energy_upper[i_t] + q_sc_pot[i_t], 0.0, None)
+        speed_widths = {
+            "d_v_m": velocity - _energy_to_speed(e_low, m_p),
+            "d_v_p": _energy_to_speed(e_upp, m_p) - velocity,
+        }
 
         # azimuthal angle
         if vdf_phi.ndim == 2:

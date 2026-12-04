@@ -13,7 +13,7 @@ from .resample import resample
 
 
 def plasma_calc(b_xyz, t_i, t_e, n_i, n_e):
-    """Computes plasma parameters including characteristic length and time
+    r"""Computes plasma parameters including characteristic length and time
     scales.
 
     Parameters
@@ -51,6 +51,12 @@ def plasma_calc(b_xyz, t_i, t_e, n_i, n_e):
             * n_d : number of electrons in the Debye sphere.
             * rho_e, rho_p : electron and ion (proton) Larmor radii [m].
             * rho_s : length scale of the ion sound speed [m].
+
+    Notes
+    -----
+    The number of electrons in the Debye sphere is :math:`n_d = (4 \pi / 3)
+    n_e \lambda_D^3`; irfu-matlab irf_plasma_calc gives :math:`2 n_e
+    \lambda_D^3`, :math:`3 / (2 \pi)` of it.
 
     Examples
     --------
@@ -134,8 +140,8 @@ def plasma_calc(b_xyz, t_i, t_e, n_i, n_e):
     l_i = cel / w_pp
     # Debye length scale, sqrt(2) needed because of Vte definition
     l_d = v_te / (w_pe * np.sqrt(2))
-    # number of e- in Debye sphere
-    n_d = l_d * ep0 * m_e * v_te**2 / q_e**2
+    # Number of electrons in the Debye sphere
+    n_d = 4 * np.pi / 3 * n_e * l_d**3
 
     f_pe = w_pe / (2 * np.pi)  # Hz
     f_ce = w_ce / (2 * np.pi)

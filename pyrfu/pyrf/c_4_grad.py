@@ -12,7 +12,7 @@ from xarray import DataArray
 
 # Local imports
 from pyrfu._core.frames import _check_frames, _frame_attrs
-from pyrfu._core.units import _attrs, _power, _ratio, _units
+from pyrfu._core.units import _attrs, _check_same_units, _power, _ratio, _units
 from pyrfu.pyrf.avg_4sc import avg_4sc
 from pyrfu.pyrf.c_4_k import c_4_k
 from pyrfu.pyrf.normalize import normalize
@@ -136,7 +136,8 @@ def c_4_grad(
         If r_list or b_list doesn't have 4 elements, if method is not one of
         the above, or if the field is a tensor and method is not "div", or
         if the field is a scalar and method is not "grad", or if the inputs
-        are in different coordinate systems (``COORDINATE_SYSTEM``).
+        are in different coordinate systems (``COORDINATE_SYSTEM``), or if
+        the fields, or the positions, have different units (``UNITS``).
 
     Notes
     -----
@@ -163,7 +164,7 @@ def c_4_grad(
     .. [3]	Robert, P., et al. (1998), Accuracy of current determination, in
             Analysis Methods for Multi-Spacecraft Data, edited by G.
             Paschmann and P. W. Daly, pp. 395–418, Int. Space Sci. Inst.,
-            Bern. doi : https://www.issibern.ch/forads/sr-001-16.pdf
+            Bern. url : https://www.issibern.ch/PDF-Files/analysis_methods_1_1a.pdf
 
     Examples
     --------
@@ -196,6 +197,9 @@ def c_4_grad(
 
     # The common coordinate system of the positions and fields (checked)
     frame = _check_frames({"r_list": r_list, "b_list": b_list})
+
+    # The fields of the spacecraft in one unit (the positions in c_4_k)
+    _check_same_units(b_list, "fields")
 
     if method not in ["grad", "div", "curl", "bdivb", "curv"]:
         raise ValueError(

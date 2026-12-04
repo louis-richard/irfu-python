@@ -3,7 +3,6 @@
 
 # Built-in imports
 import importlib
-import io
 import json
 import os
 import sys
@@ -380,9 +379,9 @@ class GetDataCacheTestCase(_CacheTestCase):
         s3_obj = mock.Mock(bucket_name="bucket", key=key)
         files = [{"s3_obj": s3_obj, "full_name": key, "file_size": 3}]
         resource = mock.Mock()
-        resource.Object.return_value.get.side_effect = lambda: {
-            "Body": io.BytesIO(b"cdf")
-        }
+        resource.Object.return_value.download_fileobj.side_effect = (
+            lambda buf: buf.write(b"cdf")
+        )
         patches = [
             mock.patch.object(self.module, "list_files_aws", return_value=files),
             mock.patch.object(self.module, "_s3_resource", return_value=resource),
@@ -466,19 +465,24 @@ class GetDataCacheTestCase(_CacheTestCase):
         # As without cache: listed and read each time, nothing written
         self.settings["enabled"] = False
         list_files, _ = self._aws()
-        s3_obj = list_files.return_value[0]["s3_obj"]
-        s3_obj.get.side_effect = lambda: {"Body": io.BytesIO(b"cdf")}
+        # The S3 object of the summary of the listing
+        s3_obj = list_files.return_value[0]["s3_obj"].Object.return_value
+        s3_obj.download_fileobj.side_effect = lambda buf: buf.write(b"cdf")
 
         for _ in range(2):
             mms.get_data("b_gse_fgm_srvy_l2", TINT, 1, verbose=False, source="aws")
 
-        self.assertEqual((list_files.call_count, s3_obj.get.call_count), (2, 2))
+        self.assertEqual(
+            (list_files.call_count, s3_obj.download_fileobj.call_count), (2, 2)
+        )
         self.assertFalse(os.path.exists(self.dir))
 
     def test_download_errors(self):
         # The errors of AWS and the SDC are raised, and the file is not cached
         list_files, resource = self._aws()
-        resource.Object.return_value.get.side_effect = OSError("connection reset")
+        resource.Object.return_value.download_fileobj.side_effect = OSError(
+            "connection reset"
+        )
 
         with self.assertRaises(OSError):
             mms.get_data("b_gse_fgm_srvy_l2", TINT, 1, verbose=False, source="aws")

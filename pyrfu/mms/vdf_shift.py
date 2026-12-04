@@ -6,15 +6,15 @@ import numpy as np
 import xarray as xr
 
 # Local imports
+from pyrfu._core.kinematics import _energy_to_speed, _speed_to_energy
+from pyrfu._core.units import _check_units
 from pyrfu.mms._internal.psd_units import _attrs, _is_relativistic
 from pyrfu.mms._internal.vdf_bins import (
     _bins_d3v,
-    _energy_to_speed,
     _is_skymap,
     _mass,
     _no_data,
     _source_bins,
-    _speed_to_energy,
 )
 from pyrfu.mms._internal.vdf_mc import _sample
 
@@ -27,6 +27,7 @@ from .vdf_velocity import _rotation_matrices
 def _frame_velocity(vdf, v_frame):
     # Frame velocity (m/s) at the times of the distribution (time, 3)
     if isinstance(v_frame, xr.DataArray):
+        _check_units(v_frame, "km/s", "v_frame")
         return resample(v_frame, vdf.time).data * 1e3
 
     v_frame = np.asarray(v_frame, dtype=np.float64)

@@ -12,10 +12,11 @@ import xarray as xr
 from xarray import DataArray
 
 # Local imports
-from pyrfu._core.frames import _check_frames, _frame_attrs
+from pyrfu._core.frames import _check_frames
 from pyrfu._core.time import _ns
 from pyrfu._core.units import _check_same_units
 
+from .avg_4sc import _avg_attrs
 from .calc_fs import calc_fs
 from .resample import resample
 
@@ -130,11 +131,7 @@ def nanavg_4sc(b_list: Sequence[DataArray]) -> DataArray:
 
     # Copy so that the caller's first time series keeps its attributes, in
     # the common coordinate system
-    attrs = {**b_list[0].attrs, **_frame_attrs(frame)}
-
-    for key in ["probe", "mms", "MMS", "mmsId"]:
-        if key in attrs:
-            attrs[key] = "4sc_avg"
+    attrs = _avg_attrs(b_list[0].attrs, frame)
 
     # NaN where no spacecraft has data
     with np.errstate(invalid="ignore", divide="ignore"):

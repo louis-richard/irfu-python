@@ -14,6 +14,7 @@ from xarray import DataArray
 # Local imports
 from pyrfu._core.frames import _check_frames
 from pyrfu._core.time import _seconds
+from pyrfu._core.units import _check_same_units, _check_units
 
 from .iso86012datetime64 import iso86012datetime64
 
@@ -502,7 +503,9 @@ def c_4_v_xcorr(
         does not cover tint extended by the search window, has NaN or a gap
         there, if the pattern does not cover tint, if the positions do not
         cover the middle of tint, or if the signals, or the positions, of the
-        spacecraft are in different coordinate systems (``COORDINATE_SYSTEM``).
+        spacecraft are in different coordinate systems (``COORDINATE_SYSTEM``),
+        or if the signals (and the pattern), or the positions, have different
+        units (``UNITS``).
 
     Warns
     -----
@@ -647,6 +650,16 @@ def c_4_v_xcorr(
     # system (checked)
     _check_frames({"s_mms": s_mms})
     _check_frames({"r_mms": r_mms})
+
+    # The signals (and the pattern) in one unit, the positions in km (the
+    # velocity in km/s)
+    if pattern is None:
+        _check_same_units(s_mms, "signals")
+    else:
+        _check_same_units([*s_mms, pattern], "signals and pattern")
+
+    _check_same_units(r_mms, "positions")
+    _check_units(r_mms[0], "km", "r_mms")
 
     if fit not in ("none", "scale", "scale_offset"):
         raise ValueError(f'fit must be "none", "scale" or "scale_offset", not {fit}')

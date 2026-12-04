@@ -19,6 +19,7 @@ from .db_init import _read_config
 from .get_data import _resolve_source, get_data
 from .list_files_aws import _bucket_and_prefix, _s3_resource
 from .list_files_sdc import LASP_PUBL, SDC_TIMEOUT, _login_lasp
+from .vdf_convert import vdf_convert
 
 logger = logging.getLogger(__name__)
 
@@ -94,21 +95,29 @@ def _load_bgdist_model(file_name: str, source: str, data_path: str):
 def remove_edist_background(
     vdf, n_sec: float = 0.0, n_art: float | None = None, source: str | None = None
 ):
-    r"""Remove secondary photoelectrons from electron distribution function
-    according to [1]_.
+    r"""Remove the internal photoelectrons of DES from the electron
+    distribution function, f = f_L2 - n_art f_photo [1]_, [2]_.
+
+    f_photo is the FPI model of the photoelectrons produced inside the
+    instrument, for the spin phase (``startdelphi_count``) and the energy table
+    of each distribution; their energies do not depend on the spacecraft
+    potential.
 
     Parameters
     ----------
     vdf : xarray.Dataset
-        Measured electron velocity distribution function.
+        Measured electron velocity distribution function, in any units of
+        `vdf_convert` (``UNITS``).
     n_sec : float, Optional
         Artificial secondary electron density (isotropic): `n_sec` times the
         photoelectron model averaged over azimuth (NaN bins left out) is also
         removed. Default is 0.
     n_art : float, Optional
-        Artificial photoelectron density (sun-angle dependant). 0 removes no
-        photoelectrons. Default is None, which uses the photoelectron scaling
-        factor from the des-moms global attributes.
+        Photoelectron density n_p, in cm^-3: the model is normalised to about
+        1 cm^-3 at zero spacecraft potential. 0 removes no photoelectrons.
+        Default is None (or negative), which uses the scaling factor of the
+        des-moms files (global attribute
+        ``Photoelectron_model_scaling_factor``).
     source : {"default", "local", "sdc", "aws"}, Optional
         Resource to fetch the data (spin phase, moments) and the photoelectron
         model from, in any case. The model is read from ``<local>/models/fpi/``
@@ -120,11 +129,43 @@ def remove_edist_background(
     Returns
     -------
     vdf_new : xarray.Dataset
-        Electron VDF with photoelectrons removed.
+        Electron VDF with photoelectrons removed, in the units of `vdf`.
     vdf_bkg : xarray.Dataset
-        Photoelectron VDF.
+        Photoelectron VDF, in the units of `vdf`.
     photoe_scle : float
-        Artificial photoelectron and secondary electron density
+        Scaling factor of the des-moms files (cm^-3), whatever `n_art`.
+
+    Raises
+    ------
+    ValueError
+        If the units of `vdf` (``UNITS``) are missing or not supported, or
+        if the spacecraft is not MMS1 to MMS4.
+    TypeError
+        If the data rate of `vdf` is neither burst nor fast.
+
+    Notes
+    -----
+    The scaling factor of the des-moms files was tuned by the FPI team so that
+    the electron and ion bulk velocities along x agree inside the
+    magnetosphere, and is constant over a region of the orbit [2]_. It
+    changes over the mission (0.75 cm^-3 in June 2015 and 0.35 cm^-3 at the
+    end of 2015 [1]_; 0.55 cm^-3 for MMS1 on 2015-10-16). n_p is a property
+    of the instrument, not of the plasma: a value refined on part of an orbit
+    applies to the rest of it. It can be refined by the same criterion [2]_,
+    or by the ratio of the measured spectrum to the model in the first
+    channels above the spacecraft potential. The latter holds only where the
+    ambient electrons are negligible there: these channels measure the
+    ambient phase space density at zero energy (the peak of a Maxwellian, the
+    plateau of a flat-top), negligible in the hot, tenuous plasma of the
+    magnetosphere, comparable to the photoelectrons in the magnetosheath or
+    with cold electrons, where the ratio overestimates n_p. The channels have
+    to be above the spacecraft potential by their lower edge, not only by
+    their centre, to exclude the spacecraft photoelectrons.
+
+    The background is linear in `n_art` only with `n_sec` = 0. The negative
+    phase space densities left by the subtraction are set to 0, while the
+    FPI L2 moments keep them [2]_: the density of `vdf_new` is then larger
+    than the L2 density where the photoelectrons dominate.
 
     References
     ----------
@@ -133,8 +174,17 @@ def remove_edist_background(
             and instrument photoelectrons measured by the dual electron
             spectrometers on MMS. Journal of Geophysical Research:Space
             Physics,122, 11,548–11,558. https://doi.org/10.1002/2017JA024518
+    .. [2]  MMS Calibration and Measurement Algorithms Document (CMAD),
+            Section 4.5.7.2, Correction for DES Photoelectrons,
+            https://doi.org/10.48322/VSHD-SV21
 
     """
+
+    # The photoelectron model is a phase-space density in s^3/cm^6: the
+    # background is removed in these units, and the outputs are in those of
+    # vdf
+    units = vdf.data.attrs.get("UNITS")
+    vdf_psd = vdf_convert(vdf, "s^3/cm^6")
 
     # Time interval of VDF
     tint = list(datetime642iso8601(vdf.time.data[[0, -1]]))
@@ -241,16 +291,16 @@ def remove_edist_background(
 
     # Background-subtracted distributions, negative values (and background)
     # set to 0
-    vdf_new = vdf.data.data - bkg_data
+    vdf_new = vdf_psd.data.data - bkg_data
     vdf_new[vdf_new < 0] = 0.0
     bkg_data[bkg_data < 0] = 0.0
-    vdf_new = vdf_new.astype(vdf.data.data.dtype, copy=False)
-    bkg_data = bkg_data.astype(vdf.data.data.dtype, copy=False)
+    vdf_new = vdf_new.astype(vdf_psd.data.data.dtype, copy=False)
+    bkg_data = bkg_data.astype(vdf_psd.data.data.dtype, copy=False)
 
     # Construct the new VDFs (copies, so the attributes of the input and of the
     # two outputs are independent)
     glob_attrs = dict(vdf.attrs)
-    vdf_attrs = dict(vdf.data.attrs)
+    vdf_attrs = {**vdf.data.attrs, "UNITS": "s^3/cm^6"}
     coords_attrs = {k: dict(vdf[k].attrs) for k in ["time", "energy", "phi", "theta"]}
 
     vdf_new = ts_skymap(
@@ -275,5 +325,9 @@ def remove_edist_background(
         glob_attrs=glob_attrs,
     )
     vdf_bkg.attrs = dict(glob_attrs)
+
+    # Back to the units of vdf
+    vdf_new = vdf_convert(vdf_new, units)
+    vdf_bkg = vdf_convert(vdf_bkg, units)
 
     return vdf_new, vdf_bkg, photoe_scle

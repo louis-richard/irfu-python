@@ -5,6 +5,8 @@
 import numpy as np
 
 # Local imports
+from pyrfu._core.units import _check_units
+
 from ..pyrf.ts_skymap import ts_skymap
 from .vdf_convert import _DPF, vdf_convert
 
@@ -47,6 +49,9 @@ def eis_skymap(inp_ang_ang, to_psd: bool = True):
         raise ValueError(
             f"Phase-space density needs differential particle fluxes, not {units}"
         )
+
+    # The energies of the EIS files in keV, made eV below
+    _check_units(inp_ang_ang.energy, "keV", "energy")
 
     time_data = inp_ang_ang.time.data
     energy = np.tile(inp_ang_ang.energy.data, (len(time_data), 1))

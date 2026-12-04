@@ -9,11 +9,11 @@ from collections.abc import Mapping
 from typing import Any
 
 # 3rd party imports
-import numpy as np
 from botocore.exceptions import ClientError
 
 # Local imports
 from pyrfu.mms.db_init import _read_config
+from pyrfu.mms.list_files import _file_time, _tint_bounds, _version_rank
 from pyrfu.pyrf.time_clip import _time_interval
 
 # Public copy of the MMS archive (CDAWeb) on NASA HelioCloud, used if no bucket
@@ -51,22 +51,6 @@ def _bucket_and_prefix(bucket_prefix: str = "") -> tuple[str, str]:
     bucket_name, _, prefix = bucket_prefix.partition("/")
 
     return bucket_name, prefix
-
-
-def _file_time(time_tag: str) -> datetime.datetime:
-    r"""Start time of a file from its time tag (YYYYMMDD[hh[mm[ss]]])."""
-    return datetime.datetime.strptime(time_tag.ljust(14, "0"), "%Y%m%d%H%M%S")
-
-
-def _tint_bounds(tint) -> tuple[datetime.datetime, datetime.datetime]:
-    r"""Start of the time interval `tint` to the second below and end to the
-    second above. The files start at whole seconds: those starting at or before
-    the start, and before the end, are the same as with the exact times."""
-
-    t_start, t_end = np.array(tint).astype("datetime64[ns]")
-    t_start = t_start.astype("datetime64[s]")
-    t_end = (t_end + np.timedelta64(999_999_999, "ns")).astype("datetime64[s]")
-    return t_start.item(), t_end.item()
 
 
 def list_files_aws(
@@ -154,7 +138,7 @@ def list_files_aws(
     # restricts the listing to that day on the server side.
     day = datetime.datetime(t_start.year, t_start.month, t_start.day)
     day -= datetime.timedelta(days=1)
-    files: dict[str, tuple[tuple[int, ...], Any]] = {}
+    files: dict[str, tuple[tuple[bool, tuple[int, ...]], Any]] = {}
 
     while day < t_end:
         month_dir = posixpath.join(*directory, day.strftime("%Y"), day.strftime("%m"))
@@ -182,11 +166,11 @@ def list_files_aws(
                     continue
 
                 time_tag, *version_str = matches.groups()
-                version = tuple(map(int, version_str))
+                rank = _version_rank(var["inst"], tuple(map(int, version_str)))
 
                 # Keep the latest version of each file
-                if time_tag not in files or version > files[time_tag][0]:
-                    files[time_tag] = (version, obj)
+                if time_tag not in files or rank > files[time_tag][0]:
+                    files[time_tag] = (rank, obj)
 
             # The SDC burst day directory is only looked at if there is no file
             # directly in the month directory

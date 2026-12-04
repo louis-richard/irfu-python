@@ -20,6 +20,8 @@ def ts_spectr(
     data: FloatArray,
     comp_name: str | None = None,
     attrs: dict[str, Any] | None = None,
+    *,
+    coords_attrs: dict[str, dict[str, Any]] | None = None,
 ) -> DataArray | Dataset:
     r"""Create a time series containing a spectrum
 
@@ -36,6 +38,10 @@ def ts_spectr(
         Name of the second dimension of the DataArray. Default is "energy".
     attrs : dict, Optional
         Attributes of the spectrum (e.g., its units).
+    coords_attrs : dict, Optional
+        Attributes of the coordinates (e.g., their units), by name:
+        {comp_name: {"UNITS": "eV"}}, or {"energy": ...} if energy varies with
+        time.
 
     Returns
     -------
@@ -44,6 +50,15 @@ def ts_spectr(
         varies with time, a Dataset with the variable data (the spectrum, with
         attrs and TENSOR_ORDER = 0, as the data of ``ts_skymap``) and the
         coordinate energy (time, idx0); comp_name is not used.
+
+    Raises
+    ------
+    TypeError
+        If time, energy or data is not a numpy.ndarray, or if attrs or
+        coords_attrs is not a dict.
+    ValueError
+        If the shapes do not match, or if coords_attrs names a coordinate
+        the output does not have.
 
     """
 
@@ -81,6 +96,11 @@ def ts_spectr(
     else:
         raise TypeError("attrs must be a dict")
 
+    if coords_attrs is None:
+        coords_attrs = {}
+    elif not isinstance(coords_attrs, dict):
+        raise TypeError("coords_attrs must be a dict")
+
     is_all_energy_equal: bool | np.bool_
 
     if energy.ndim == 2:
@@ -105,5 +125,14 @@ def ts_spectr(
                 "energy": (["time", "idx0"], energy),
             },
         )
+
+    for name, coord_attrs in coords_attrs.items():
+        if name not in out.coords:
+            raise ValueError(
+                f"coords_attrs: {name!r} is not a coordinate, "
+                f"they are {list(out.coords)}"
+            )
+
+        out[name].attrs = dict(coord_attrs)
 
     return out

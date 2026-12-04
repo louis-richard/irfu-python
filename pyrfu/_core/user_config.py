@@ -4,19 +4,25 @@
 # Built-in imports
 import contextlib
 import json
+import ntpath
 import os
+import posixpath
 import shutil
 import tempfile
 
 # 3rd party imports
 import platformdirs
 
+# The pyrfu package, whose configuration files are only read
+_PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
 
 def user_config_path(file_name: str, package_cfg_path: str) -> str:
     r"""Path of a configuration file in the user configuration directory (e.g.
     ~/Library/Application Support/pyrfu on macOS, ~/.config/pyrfu on Linux),
     created from the configuration file of the package the first time. The
-    package file is used if the user directory cannot be written.
+    package file is used if the user directory cannot be written (read only:
+    `write_config` refuses it).
 
     Parameters
     ----------
@@ -58,6 +64,20 @@ def display_path(path: str) -> str:
     return out
 
 
+def check_file_name(name: str) -> str:
+    r"""`name` if it is a bare file name, ValueError otherwise. The names
+    listed by a server are joined to a local folder: one with a separator
+    (/, or \ on Windows), a drive (C:) or "." and ".." would point outside
+    it, on any platform."""
+
+    is_bare = name == posixpath.basename(name) == ntpath.basename(name)
+
+    if not is_bare or name in ["", ".", ".."]:
+        raise ValueError(f"Invalid file name {name!r} from the server")
+
+    return name
+
+
 def atomic_write(path: str, content) -> None:
     r"""Writes `content` (bytes or str) to `path` through a temporary file in
     the same directory, so that no reader sees a partial file."""
@@ -80,6 +100,23 @@ def atomic_write(path: str, content) -> None:
         raise
 
 
+def atomic_copy(src: str, dst: str) -> None:
+    r"""Copies `src` to `dst` (with its times and permissions) through a
+    temporary file next to `dst`, so that an interrupted copy leaves no
+    partial file under the final name."""
+
+    handle, tmp_path = tempfile.mkstemp(dir=os.path.dirname(dst), suffix=".part")
+    os.close(handle)
+
+    try:
+        shutil.copy2(src, tmp_path)
+        os.replace(tmp_path, dst)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp_path)
+        raise
+
+
 def read_config(path: str) -> dict:
     r"""Content of the configuration file `path`."""
     with open(path, "r", encoding="utf-8") as file:
@@ -88,7 +125,27 @@ def read_config(path: str) -> dict:
 
 def write_config(path: str, config: dict) -> None:
     r"""Writes the configuration `config` to `path` at once (a write that
-    fails leaves the previous file)."""
+    fails leaves the previous file).
+
+    Raises
+    ------
+    PermissionError
+        If `path` is in the pyrfu package: its configuration files are
+        defaults, shared by all the users of the installation (and tracked by
+        git in a checkout).
+
+    """
+
+    package_dir = os.path.normcase(_PACKAGE_DIR) + os.sep
+
+    if os.path.normcase(os.path.realpath(path)).startswith(package_dir):
+        raise PermissionError(
+            f"Not writing {display_path(path)}, a configuration of the pyrfu "
+            "package: the user configuration directory "
+            f"{display_path(platformdirs.user_config_dir('pyrfu'))} could not be "
+            "created or written (check its permissions)"
+        )
+
     atomic_write(path, json.dumps(config))
 
 

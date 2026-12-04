@@ -6,6 +6,7 @@ import numpy as np
 
 # Local imports
 from pyrfu._core.frames import _check_frames
+from pyrfu._core.units import _check_same_units
 
 from .dot import dot
 from .norm import norm
@@ -53,7 +54,7 @@ def pvi_4sc(b_mms):
     ------
     ValueError
         If the fields of the spacecraft are in different coordinate systems
-        (``COORDINATE_SYSTEM``).
+        (``COORDINATE_SYSTEM``) or units (``UNITS``).
 
     References
     ----------
@@ -68,6 +69,7 @@ def pvi_4sc(b_mms):
 
     # The fields of the spacecraft in one coordinate system (checked)
     _check_frames({"b_mms": b_mms})
+    _check_same_units(b_mms, "fields")
 
     b_mms = [resample(b_xyz, b_mms[0]) for b_xyz in b_mms]
 

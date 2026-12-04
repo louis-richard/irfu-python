@@ -7,8 +7,10 @@ import xarray as xr
 from scipy import constants
 
 # Local imports
+from pyrfu._core.kinematics import _energy_to_speed
 from pyrfu._core.species import _CHARGES, _is_electron
 from pyrfu._core.time_attrs import _TIME_ATTRS
+from pyrfu._core.units import _attrs, _check_units, _units
 from pyrfu.mms._internal.psd_units import _mass_ratio
 from pyrfu.pyrf.resample import resample
 
@@ -31,11 +33,6 @@ def _no_data(data):
 
     data = np.asarray(data)
     return ~np.any(np.isfinite(data.reshape(len(data), -1)), axis=1)
-
-
-def _units(inp):
-    r"""Units of a distribution (of its "data") or of a spectrum."""
-    return (inp.data if isinstance(inp, xr.Dataset) else inp).attrs.get("UNITS")
 
 
 def _check_same_bins(vdf, other, name, units=False):
@@ -72,16 +69,17 @@ def _check_same_bins(vdf, other, name, units=False):
 
 def _like(vdf, data, units):
     r"""Distribution (or spectrum) with the coordinates and attributes of
-    `vdf`, the values `data` and the units `units`."""
+    `vdf`, the values `data` and the units `units` (no ``UNITS`` for
+    None)."""
 
     if isinstance(vdf, xr.DataArray):
         out = vdf.copy(data=data)
-        out.attrs["UNITS"] = units
+        out.attrs = _attrs(vdf.attrs, units)
         return out
 
     out = vdf.copy()
     out["data"] = vdf.data.copy(data=data)
-    out.data.attrs["UNITS"] = units
+    out.data.attrs = _attrs(vdf.data.attrs, units)
     return out
 
 
@@ -119,6 +117,7 @@ def _sc_pot(vdf, sc_pot):
         return np.zeros(n_t)
 
     if isinstance(sc_pot, xr.DataArray):
+        _check_units(sc_pot, "V", "sc_pot")
         return resample(sc_pot, vdf.time).data.astype(np.float64)
 
     sc_pot = np.asarray(sc_pot, dtype=np.float64)
@@ -193,26 +192,6 @@ def _kinetic_energy(vdf, energy, sc_pot):
 
     sc_pot = sc_pot.reshape((-1,) + (1,) * (np.ndim(energy) - 1))
     return np.clip(energy + _charge(vdf) * sc_pot, 0.0, None)
-
-
-def _energy_to_speed(energy, mass):
-    r"""Relativistic speed (m/s) of particles of kinetic energy (eV)."""
-
-    # beta^2 = 1 - 1 / gamma^2 without cancellation, gamma = 1 + eps
-    eps = constants.elementary_charge * np.asarray(energy, dtype=np.float64)
-    eps = eps / (mass * constants.c**2)
-    return constants.c * np.sqrt(eps * (2.0 + eps)) / (1.0 + eps)
-
-
-def _speed_to_energy(speed, mass):
-    r"""Kinetic energy (eV) of particles of relativistic speed (m/s)."""
-
-    # gamma - 1 = beta^2 / (s (1 + s)), s = sqrt(1 - beta^2), without
-    # cancellation
-    beta2 = (np.asarray(speed) / constants.c) ** 2
-    root = np.sqrt(1.0 - beta2)
-    gamma_1 = beta2 / (root * (1.0 + root))
-    return gamma_1 * mass * constants.c**2 / constants.elementary_charge
 
 
 def _phi_edges(vdf):

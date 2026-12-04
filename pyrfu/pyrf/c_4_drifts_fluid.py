@@ -202,6 +202,7 @@ def c_4_drifts_fluid(
     du_dt = 1e3 * c_4_ddt(r_mms, v_mms, v_mms, flag="convective").data
 
     # Drifts in m/s (E x B in km/s)
+    _check_units(e_mms[0], "mV/m", "e_mms")
     v_exb = e_vxb(avg_4sc(e_mms), avg_4sc(b_mms), "exb")
     v_dia = np.cross(b_avg, grad_p_perp) / (charge * n_avg * b_sq)
     v_curv = (p_para - p_perp)[:, None] * np.cross(b_avg, curv_b)

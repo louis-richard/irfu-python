@@ -108,6 +108,19 @@ class MagnetopauseNormalTestCase(unittest.TestCase):
         # The magnetopause does not use the Mach number
         models.magnetopause_normal(r_mp, -2.0, 2.0, "mp_shue1997", 0.8)
 
+    def test_magnetopause_normal_units(self):
+        # The position in R_E: a MEC position in km warns; arrays and floats
+        # are taken in the documented units
+        r_gsm = xr.DataArray([10.0, 2.0, 0.0], attrs={"UNITS": "km"})
+
+        with self.assertWarnsRegex(UserWarning, "r_gsm is assumed in R_E"):
+            models.magnetopause_normal(r_gsm, -2.0, 2.0)
+
+        r_gsm.attrs["UNITS"] = "R_E"
+        expected = models.magnetopause_normal(r_gsm.data, -2.0, 2.0)
+        result = models.magnetopause_normal(r_gsm, -2.0, 2.0)
+        self.assertAlmostEqual(result[0], expected[0])
+
     @data(
         (np.random.rand(3), random.randint(1, 10), random.randint(1, 10), "bazinga!!")
     )

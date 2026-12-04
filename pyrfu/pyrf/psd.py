@@ -123,6 +123,12 @@ def psd(
         n_fft = n_persegs
         logger.warning("nfft < n_persegs. set to n_persegs")
 
+    # An input shorter than a segment: one periodogram of the whole input
+    # (scipy.signal.welch shortens the segment but keeps the overlap)
+    if len(inp) < n_persegs:
+        n_persegs = len(inp)
+        n_overlap = 0
+
     # Sampling frequency from the time steps in ns
     f_samp = calc_fs(inp)
 
@@ -150,6 +156,7 @@ def psd(
     out = xr.DataArray(
         p_xx, coords=coords, dims=["f", *inp.dims[1:]], attrs=_attrs({}, units)
     )
+    out["f"].attrs["UNITS"] = "Hz"
 
     if confidence is None:
         return out
@@ -158,10 +165,7 @@ def psd(
         raise ValueError(f"confidence must be between 0 and 1, not {confidence}")
 
     # Equivalent degrees of freedom of the average of the K overlapping
-    # segments (Welch 1967), halved at f = 0 and at the Nyquist frequency;
-    # the segments as scipy.signal.welch, a single one of the whole input if
-    # it is shorter than a segment
-    n_persegs = min(n_persegs, len(inp))
+    # segments (Welch 1967), halved at f = 0 and at the Nyquist frequency
     step = n_persegs - n_overlap
     n_seg = (len(inp) - n_overlap) // step
     w_s = signal.get_window(window, n_persegs)
@@ -194,5 +198,6 @@ def psd(
         dims=[*out.dims, "bound"],
         attrs={**out.attrs, "confidence": confidence, "edf": edf},
     )
+    out_ci["f"].attrs["UNITS"] = "Hz"
 
     return out, out_ci

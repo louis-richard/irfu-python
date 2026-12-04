@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
 import warnings
 from unittest import mock
@@ -31,8 +32,17 @@ from matplotlib import dates
 from matplotlib.backend_bases import MouseEvent
 from scipy import constants, interpolate, signal, stats
 
+from pyrfu._core.kinematics import _energy_to_speed, _speed_to_energy
 from pyrfu._core.time import _seconds
-from pyrfu._core.units import _attrs, _check_units, _power, _product, _ratio, _units
+from pyrfu._core.units import (
+    _attrs,
+    _check_same_units,
+    _check_units,
+    _power,
+    _product,
+    _ratio,
+    _units,
+)
 from pyrfu.pyrf.wave_detection import _group_peaks, _spectral_peaks
 
 # Local imports
@@ -286,6 +296,24 @@ class AverageVDFTestCase(unittest.TestCase):
     def test_average_vdf_values(self):
         with self.assertRaises(ValueError):
             pyrf.average_vdf(generate_vdf(64.0, 100, [32, 32, 16]), 2)
+
+    def test_average_vdf_energy_tables(self):
+        # Distributions on different energies (alternating tables) in a
+        # window refused; a window of one distribution keeps its energies
+        vdf = generate_vdf(64.0, 9, [32, 32, 16], energy01=True)
+
+        for n_pts in [3, None]:
+            with self.subTest(n_pts=n_pts):
+                with self.assertRaisesRegex(ValueError, "vdf_einterp"):
+                    pyrf.average_vdf(vdf, n_pts)
+
+        result = pyrf.average_vdf(vdf, 1)
+        np.testing.assert_array_equal(result.energy.data, vdf.energy.data)
+
+        # A channel without energy (NaN at all times) is on one table
+        vdf = generate_vdf(64.0, 9, [32, 32, 16])
+        vdf.energy.data[:, 0] = np.nan
+        self.assertEqual(len(pyrf.average_vdf(vdf, 3).time), 3)
 
     def test_average_vdf_method_value(self):
         with self.assertRaises(ValueError):
@@ -752,6 +780,202 @@ def _assert_warnings(test, patterns, call):
         )
 
     return result
+
+
+class C4VGuiTestCase(unittest.TestCase):
+    # Tetrahedron of ~100 km, boundary moving at V_XYZ (km/s), B at 128 Hz
+    R_XYZ = np.array(
+        [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [50.0, 86.6, 0.0], [50.0, 28.9, 81.6]]
+    )
+    V_XYZ = np.array([-300.0, 150.0, 100.0])
+    T_0 = np.datetime64("2019-01-01T00:00:00", "ns")
+
+    def _crossing_times(self):
+        # Crossing times: the boundary through the first spacecraft at 4 s
+        slowness = self.V_XYZ / np.dot(self.V_XYZ, self.V_XYZ)
+        t_s = 4.0 + (self.R_XYZ - self.R_XYZ[0]) @ slowness
+        out = self.T_0 + np.round(t_s * 1e9).astype("timedelta64[ns]")
+        return out
+
+    def _gui(self, **kwargs):
+        times = self._crossing_times()
+        t_s = np.arange(1024) / 128.0
+        time = self.T_0 + np.round(t_s * 1e9).astype("timedelta64[ns]")
+        b_mms, r_mms = [], []
+
+        for i in range(4):
+            t_c = (times[i] - self.T_0) / np.timedelta64(1, "s")
+            b_z = 20 * np.tanh((t_s - t_c) / 0.3)
+            b_data = np.stack([5 + 0 * t_s, -3 + 0 * t_s, b_z], axis=1)
+            b_mms.append(pyrf.ts_vec_xyz(time, b_data, attrs={"UNITS": "nT"}))
+            r_mms.append(pyrf.ts_vec_xyz(time[[0, -1]], np.tile(self.R_XYZ[i], (2, 1))))
+
+        gui = pyrf.c_4_v_gui(b_mms, r_mms, **kwargs)
+        self.addCleanup(plt.close, gui.fig)
+        return gui, times
+
+    def test_c_4_v_gui_select(self):
+        # The velocity of the crossing times, the shifted signals
+        gui, times = self._gui(component=2)
+        self.assertIsNone(gui.v)
+
+        gui.select([str(t) for t in times])
+
+        np.testing.assert_allclose(gui.v, self.V_XYZ, rtol=1e-6)
+        np.testing.assert_allclose(gui.speed, np.linalg.norm(self.V_XYZ), rtol=1e-6)
+        np.testing.assert_allclose(gui.normal, self.V_XYZ / gui.speed, rtol=1e-6)
+        np.testing.assert_allclose(gui.dt, (times - times[0]) / np.timedelta64(1, "s"))
+        self.assertEqual(len(gui.fig.axes[1].lines), 4)
+        self.assertIn("|V|", gui.fig.axes[2].texts[0].get_text())
+        self.assertEqual(gui.fig.axes[0].get_ylabel(), "[nT]")
+
+    def test_c_4_v_gui_clicks(self):
+        # Clicks set the times of MMS1 to MMS4 in turn, then MMS1 again
+        gui, times = self._gui(component=[0.0, 0.0, 2.0])
+        canvas = gui.fig.canvas
+
+        def click(time, axis=gui.fig.axes[0]):
+            x_pix, y_pix = axis.transData.transform((dates.date2num(time), 0.0))
+            event = MouseEvent("button_press_event", canvas, x_pix, y_pix, button=1)
+            canvas.callbacks.process("button_press_event", event)
+
+        for i in range(3):
+            click(times[i])
+            self.assertEqual(gui.index, i + 1)
+            self.assertIsNone(gui.v)
+
+        click(times[2], axis=gui.fig.axes[1])
+        self.assertEqual(gui.index, 3)
+
+        click(times[3])
+        self.assertEqual(gui.index, 0)
+        np.testing.assert_allclose(gui.v, self.V_XYZ, rtol=1e-2)
+
+        click(times[0] + np.timedelta64(50, "ms"))
+        self.assertEqual(gui.index, 1)
+        self.assertGreater(
+            abs(gui.dt[1] - (times[1] - times[0]) / np.timedelta64(1, "s")), 0.04
+        )
+
+    def test_c_4_v_gui_refine(self):
+        # From delays off by up to 30 ms, the cross-correlation on the visible
+        # interval gives the delays back, with errors
+        gui, times = self._gui(component=2)
+        gui.refine()
+        self.assertIn("set the four", gui.fig.axes[2].texts[0].get_text())
+
+        offsets = np.array([0, 30, -20, 10], dtype="timedelta64[ms]")
+        gui.select(list(times + offsets))
+        gui.fig.axes[0].set_xlim(
+            dates.date2num(times[[0, 0]] + np.array([-2, 2], dtype="timedelta64[s]"))
+        )
+        gui.refine()
+
+        dt_true = (times - times[0]) / np.timedelta64(1, "s")
+        np.testing.assert_allclose(gui.dt, dt_true, atol=2e-3)
+        np.testing.assert_allclose(gui.v, self.V_XYZ, rtol=2e-2)
+        self.assertIsNotNone(gui.d_speed)
+        self.assertEqual(gui.d_theta.shape, (2,))
+        self.assertIn("errors", gui.fig.axes[2].texts[0].get_text())
+
+        # An interval the signals do not cover: the error is shown
+        gui.fig.axes[0].set_xlim(
+            dates.date2num(times[[0, 0]] + np.array([-60, 60], dtype="timedelta64[s]"))
+        )
+        gui.refine()
+        self.assertIn("Refine:", gui.fig.axes[2].texts[0].get_text())
+
+    def test_c_4_v_gui_reset(self):
+        # A click on Reset clears the times and the results
+        gui, times = self._gui(component=2)
+        gui.select(list(times))
+        canvas = gui.fig.canvas
+        x_pix, y_pix = gui.resetbutton.ax.transAxes.transform((0.5, 0.5))
+
+        for name in ["button_press_event", "button_release_event"]:
+            event = MouseEvent(name, canvas, x_pix, y_pix, button=1)
+            canvas.callbacks.process(name, event)
+
+        self.assertListEqual(gui.times, [None] * 4)
+        self.assertIsNone(gui.v)
+        self.assertFalse(gui.fig.axes[1].lines)
+
+    def test_c_4_v_gui_scalar(self):
+        # Scalar signals (without units) give the same velocity
+        gui, times = self._gui(component=2)
+        s_mms = [s.copy(data=s.data) for s in gui.s_mms]
+
+        for s_sc in s_mms:
+            s_sc.attrs = {}
+
+        gui_s = pyrf.c_4_v_gui(s_mms, gui.r_mms)
+        self.addCleanup(plt.close, gui_s.fig)
+        gui_s.select(list(times))
+        np.testing.assert_allclose(gui_s.v, self.V_XYZ, rtol=1e-6)
+        self.assertEqual(gui_s.fig.axes[0].get_ylabel(), "")
+
+    def test_c_4_v_gui_zoom(self):
+        # No time set while zooming or panning with the toolbar
+        gui, times = self._gui(component=2)
+        canvas = gui.fig.canvas
+        canvas.toolbar = mock.Mock(mode="zoom rect")
+        x_pix, y_pix = gui.fig.axes[0].transData.transform(
+            (dates.date2num(times[0]), 0.0)
+        )
+        event = MouseEvent("button_press_event", canvas, x_pix, y_pix, button=1)
+        canvas.callbacks.process("button_press_event", event)
+        self.assertIsNone(gui.times[0])
+
+    def test_c_4_v_gui_refine_edge(self):
+        # A delay at the edge of the search window: the times are kept
+        gui, times = self._gui(component=2)
+        gui.select(list(times))
+        module = sys.modules["pyrfu.pyrf.c_4_v_gui"]
+        result = {"tau": np.array([0.0, np.nan, 0.1, 0.2])}
+
+        with mock.patch.object(module, "c_4_v_xcorr", return_value=result):
+            gui.refine()
+
+        self.assertIn("edge", gui.fig.axes[2].texts[0].get_text())
+        self.assertListEqual(gui.times, list(times))
+
+    def test_c_4_v_gui_input(self):
+        gui, times = self._gui(component=2)
+        b_mms = gui.s_mms
+
+        for args, kwargs in [
+            ((b_mms[:3], gui.r_mms), {}),
+            ((b_mms, gui.r_mms), {"frame": "gse"}),
+        ]:
+            with self.assertRaises(ValueError):
+                pyrf.c_4_v_gui(*args, **kwargs)
+
+        b_xyz = [generate_ts(64.0, 100, tensor_order=1) for _ in range(4)]
+
+        for component in [3, [1.0, 0.0], [0.0, 0.0, 0.0], [np.nan, 0.0, 1.0]]:
+            with self.assertRaises(ValueError):
+                pyrf.c_4_v_gui(b_xyz, gui.r_mms, component=component)
+
+        with self.assertRaises(TypeError):
+            pyrf.c_4_v_gui([b.data for b in b_xyz], gui.r_mms)
+
+        # Fields or positions of the four spacecraft in different coordinate
+        # systems (the signals would compare components of different frames)
+        for i, b_sc in enumerate(b_xyz):
+            b_sc.attrs["COORDINATE_SYSTEM"] = ["gse", "gsm", "gse", "gse"][i]
+
+        with self.assertRaisesRegex(ValueError, "same coordinate system"):
+            pyrf.c_4_v_gui(b_xyz, gui.r_mms, component=2)
+
+        r_mms = [r.copy() for r in gui.r_mms]
+        r_mms[3].attrs["COORDINATE_SYSTEM"] = "gsm"
+        r_mms[0].attrs["COORDINATE_SYSTEM"] = "gse"
+
+        with self.assertRaisesRegex(ValueError, "same coordinate system"):
+            pyrf.c_4_v_gui(gui.s_mms, r_mms)
+
+        with self.assertRaises(ValueError):
+            gui.select(list(times[:3]))
 
 
 class C4VXcorrTestCase(unittest.TestCase):
@@ -1376,6 +1600,25 @@ class UnitsTestCase(unittest.TestCase):
             inp.attrs = {}
             _check_units(inp, "km", "r")
 
+    def test_units_spellings(self):
+        # Compared without the spaces around them and the braces of the powers
+        # (" nT^{2}/Hz" of the DSP SCM spectra is nT^2/Hz); other units differ
+        time = generate_timeline(1.0, 3)
+        dsp, psd = (
+            pyrf.ts_scalar(time, np.ones(3), {"UNITS": units})
+            for units in [" nT^{2}/Hz", "nT^2/Hz"]
+        )
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _check_units(dsp, "nT^2/Hz", "b2")
+            _check_same_units([dsp, psd], "spectra")
+
+        psd.attrs["UNITS"] = "nT^3/Hz"
+
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            _check_same_units([dsp, psd], "spectra")
+
 
 class UnitsSpectraTestCase(unittest.TestCase):
     # UNITS of the derivatives and spectra, converted from the input's
@@ -1431,6 +1674,18 @@ class UnitsSpectraTestCase(unittest.TestCase):
 
         for out, units in zip(outs, ["nT^2/Hz", "deg", "", "", ""]):
             self.assertEqual(out.attrs["UNITS"], units)
+            self.assertEqual(out.frequency.attrs["UNITS"], "Hz")
+
+    def test_units_coordinates(self):
+        # The frequency axis of psd (with its confidence interval) in Hz, the
+        # lag of autocorr in s
+        b_x = self.b_xyz[:, 0]
+        p_xx, p_ci = pyrf.psd(b_x, confidence=0.9)
+
+        self.assertEqual(pyrf.psd(b_x).f.attrs["UNITS"], "Hz")
+        self.assertEqual(p_xx.f.attrs["UNITS"], "Hz")
+        self.assertEqual(p_ci.f.attrs["UNITS"], "Hz")
+        self.assertEqual(pyrf.autocorr(b_x).lag.attrs["UNITS"], "s")
 
     def test_units_ebsp(self):
         t_sec = np.arange(1024) / 64.0
@@ -1461,6 +1716,22 @@ class UnitsSpectraTestCase(unittest.TestCase):
 
         self.assertNotIn("UNITS", res["pf_rtp"].attrs)
 
+        # The frequency axis in Hz on every spectrum
+        for key in ["bb_xxyyzzss", "ee_ss", "pf_xyz", "dop", "k_tp"]:
+            self.assertEqual(res[key].frequency.attrs["UNITS"], "Hz")
+
+        # The full field and the background field subtracted: same units
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            pyrf.ebsp(
+                e_xyz,
+                d_b,
+                d_b,
+                b_0.assign_attrs(UNITS="T"),
+                None,
+                [1.0, 10.0],
+                full_b_db=True,
+            )
+
         # The Poynting flux assumes mV/m and nT
         e_xyz.attrs["UNITS"] = "V/m"
         with self.assertWarnsRegex(UserWarning, "e_xyz is assumed in mV/m"):
@@ -1480,6 +1751,13 @@ class UnitsVectorTestCase(unittest.TestCase):
             self.time, rng.normal(size=(64, 3)), {"UNITS": "mV/m"}
         )
 
+    def test_units_dec_par_perp_floor(self):
+        # |B| is floored at 1e-3 nT: B in nT
+        b_t = self.b_xyz.assign_attrs(UNITS="T")
+
+        with self.assertWarnsRegex(UserWarning, "b_bgd is assumed in nT"):
+            pyrf.dec_par_perp(self.e_xyz, b_t)
+
     def test_units_vector_algebra(self):
         n_s = pyrf.ts_scalar(self.time, np.ones(64), {"UNITS": "cm^-3"})
         r_xyz = pyrf.ts_vec_xyz(self.time, np.tile([1.0, 0.0, 0.0], (64, 1)))
@@ -1494,6 +1772,11 @@ class UnitsVectorTestCase(unittest.TestCase):
         ]
         a_para, a_perp, alpha = pyrf.dec_par_perp(self.e_xyz, self.b_xyz)
         cases += [(a_para, "mV/m"), (a_perp, "mV/m"), (alpha, "rad")]
+        tensor = pyrf.ts_tensor_xyz(
+            self.time, np.tile(np.diag([3.0, 2.0, 1.0]), (64, 1, 1)), {"UNITS": "nPa"}
+        )
+        cases += [(v, "") for v in pyrf.eig_ts(tensor)[1:]]
+        cases += [(pyrf.xyz_frame(self.b_xyz, self.e_xyz), "")]
 
         for i, (out, units) in enumerate(cases):
             with self.subTest(i=i, units=units):
@@ -2029,6 +2312,20 @@ class C4JTestCase(unittest.TestCase):
         )
 
 
+def _rotated_about_b(n_angles=7):
+    # A pressure tensor in field-aligned coordinates (B first) with unequal
+    # perpendicular diagonals and off-diagonal terms, its perpendicular axes
+    # rotated about B by angles in [0, pi]
+    p_fac = np.array([[1.0, 0.1, 0.05], [0.1, 0.8, 0.0], [0.05, 0.0, 0.6]])
+    angles = np.linspace(0.0, np.pi, n_angles)
+    rot = np.zeros((n_angles, 3, 3))
+    rot[:, 0, 0] = 1.0
+    rot[:, 1, 1], rot[:, 1, 2] = np.cos(angles), -np.sin(angles)
+    rot[:, 2, 1], rot[:, 2, 2] = np.sin(angles), np.cos(angles)
+    p_rot = np.einsum("nij,jk,nlk->nil", rot, p_fac, rot)
+    return pyrf.ts_tensor_xyz(generate_timeline(1.0, n_angles), p_rot)
+
+
 @ddt
 class CalcAgTestCase(unittest.TestCase):
     @data(0.0, generate_data(100))
@@ -2066,17 +2363,22 @@ class CalcAgTestCase(unittest.TestCase):
 
     def test_calc_ag_perp_rotation_invariant(self):
         # Rotating the perpendicular axes about B (first axis) must not change AG
-        p_fac = np.array([[1.0, 0.1, 0.05], [0.1, 0.8, 0.0], [0.05, 0.0, 0.6]])
-        angles = np.linspace(0.0, np.pi, 7)
-        rot = np.zeros((len(angles), 3, 3))
-        rot[:, 0, 0] = 1.0
-        rot[:, 1, 1], rot[:, 1, 2] = np.cos(angles), -np.sin(angles)
-        rot[:, 2, 1], rot[:, 2, 2] = np.sin(angles), np.cos(angles)
-        p_rot = np.einsum("nij,jk,nlk->nil", rot, p_fac, rot)
-        result = pyrf.calc_ag(
-            pyrf.ts_tensor_xyz(generate_timeline(1.0, len(angles)), p_rot)
-        )
+        result = pyrf.calc_ag(_rotated_about_b())
         np.testing.assert_allclose(result.data, 0.018 / 0.962, rtol=1e-12)
+
+    def test_agyrotropy_frame(self):
+        # The four measures need field-aligned coordinates: a tensor labelled
+        # in another frame raises, one labelled FAC or not labelled passes
+        p_fac = _rotated_about_b()
+
+        for func in [pyrf.calc_ag, pyrf.calc_agyro, pyrf.calc_dng, pyrf.calc_sqrtq]:
+            with self.subTest(func=func.__name__):
+                p_gse = p_fac.assign_attrs(COORDINATE_SYSTEM="GSE")
+
+                with self.assertRaisesRegex(ValueError, "fac coordinates, not GSE"):
+                    func(p_gse)
+
+                func(p_fac.assign_attrs(COORDINATE_SYSTEM="FAC"))
 
     def test_calc_ag_nan(self):
         p_fac = np.tile(np.eye(3), (3, 1, 1))
@@ -2113,6 +2415,13 @@ class CalcAgyroTestCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             pyrf.calc_agyro(generate_ts(64.0, 100, tensor_order=1))
 
+    def test_calc_agyro_perp_rotation_invariant(self):
+        # The difference of the eigenvalues of the perpendicular block (0.8
+        # and 0.6) over their sum, for any perpendicular axes, among them
+        # those of "pp" (P22 = P33) and "qq" (P23 = 0)
+        result = pyrf.calc_agyro(_rotated_about_b())
+        np.testing.assert_allclose(result.data, 0.2 / 1.4, rtol=1e-12)
+
 
 class CalcDngTestCase(unittest.TestCase):
     def test_calc_dng_input_type(self):
@@ -2139,6 +2448,13 @@ class CalcDngTestCase(unittest.TestCase):
     def test_calc_dng_input_shape(self):
         with self.assertRaises(ValueError):
             pyrf.calc_dng(generate_ts(64.0, 100, tensor_order=1))
+
+    def test_calc_dng_perp_rotation_invariant(self):
+        # 2 |N| / tr(P) with N = P - G, G = diag(1, 0.7, 0.7): off-diagonal
+        # terms 0.1, 0.05, 0 and diagonal 0, 0.1, -0.1 (Aunai et al. 2013)
+        result = pyrf.calc_dng(_rotated_about_b())
+        expected = 2 * np.sqrt(2 * (0.1**2 + 0.05**2) + 2 * 0.1**2) / 2.4
+        np.testing.assert_allclose(result.data, expected, rtol=1e-12)
 
 
 @ddt
@@ -2252,6 +2568,15 @@ class CalcSqrtQTestCase(unittest.TestCase):
         self.assertEqual(len(result), 100)
         self.assertListEqual(list(result.dims), ["time"])
         self.assertEqual(result.attrs["TENSOR_ORDER"], 0)
+
+    def test_calc_sqrtq_perp_rotation_invariant(self):
+        # Q = 1 - 4 I2 / ((I1 - P_par) (I1 + 3 P_par)) from the invariants of P
+        # (Swisdak 2016), for any perpendicular axes
+        p_fac = _rotated_about_b()
+        i_1 = 2.4
+        i_2 = 0.8 + 0.6 + 0.48 - 0.1**2 - 0.05**2
+        expected = np.sqrt(1 - 4 * i_2 / ((i_1 - 1.0) * (i_1 + 3.0)))
+        np.testing.assert_allclose(pyrf.calc_sqrtq(p_fac).data, expected, rtol=1e-12)
 
 
 class Cart2SphTestCase(unittest.TestCase):
@@ -2646,19 +2971,33 @@ class CotransTestCase(unittest.TestCase):
             np.testing.assert_array_equal(b_xyz.data, data)
 
     @data(
-        (0.0, "gse>gsm", True),
-        (generate_data(100), "gse>gsm", True),
-        (generate_ts(64.0, 100, tensor_order=1), "gsm", True),
-        (generate_ts(64.0, 100, tensor_order=2), "gse>gsm", True),
+        (0.0, "gse>gsm", True, TypeError, "must be a xarray.DataArray"),
+        (generate_data(100), "gse>gsm", True, TypeError, "must be a xarray.DataArray"),
+        (
+            generate_ts(64.0, 100, tensor_order=1),
+            "gsm",
+            True,
+            ValueError,
+            "Transformation gsm is unknown",
+        ),
+        (
+            generate_ts(64.0, 100, tensor_order=2),
+            "gse>gsm",
+            True,
+            ValueError,
+            "scalar or vector",
+        ),
         (
             generate_ts(64.0, 100, tensor_order=1, attrs={"COORDINATE_SYSTEM": "gse"}),
             "gsm>sm",
             True,
+            ValueError,
+            "differ",
         ),
     )
     @unpack
-    def test_cotrans_input(self, inp, flag, hapgood):
-        with self.assertRaises((TypeError, IndexError, ValueError)):
+    def test_cotrans_input(self, inp, flag, hapgood, error, message):
+        with self.assertRaisesRegex(error, message):
             pyrf.cotrans(inp, flag, hapgood)
 
     @idata(itertools.product(["gei", "geo", "gse", "gsm", "mag", "sm"], repeat=2))
@@ -3279,31 +3618,41 @@ class DecParPerpTestCase(unittest.TestCase):
             generate_data(100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             False,
+            TypeError,
+            "must be xarray.DataArray",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
             generate_data(100, tensor_order=1),
             False,
+            TypeError,
+            "must be xarray.DataArray",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             0,
+            TypeError,
+            "flag_spin_plane must be a bool",
         ),
         (
             generate_ts(64.0, 100, tensor_order=0),
             generate_ts(64.0, 100, tensor_order=1),
             False,
+            ValueError,
+            "inp must be a vector",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=0),
             False,
+            ValueError,
+            "b_bgd must be a vector",
         ),
     )
     @unpack
-    def test_dec_par_perp_input(self, inp, b_bgd, flag_spin_plane):
-        with self.assertRaises((TypeError, ValueError)):
+    def test_dec_par_perp_input(self, inp, b_bgd, flag_spin_plane, error, message):
+        with self.assertRaisesRegex(error, message):
             pyrf.dec_par_perp(inp, b_bgd, flag_spin_plane)
 
     def test_dec_par_perp_components(self):
@@ -3415,6 +3764,22 @@ class DistAppendTestCase(unittest.TestCase):
         inp1.attrs.pop("errorflags")
         self.assertNotIn("errorflags", pyrf.dist_append(inp0, inp1).attrs)
 
+    def test_dist_append_phi_widths(self):
+        # The azimuthal widths and the coverage (time, phi) of HPCA, FEEPS
+        # and vdf_shift skymaps joined as the other per-time attributes
+        inp0 = generate_vdf(64.0, 5, [32, 32, 16])
+        inp1 = generate_vdf(64.0, 3, [32, 32, 16])
+
+        for i, inp in enumerate([inp0, inp1]):
+            for key in ["delta_phi_minus", "delta_phi_plus", "coverage"]:
+                inp.attrs[key] = np.full((len(inp.time), 32), i + 1.0)
+
+        result = pyrf.dist_append(inp0, inp1)
+
+        for key in ["delta_phi_minus", "delta_phi_plus", "coverage"]:
+            expected = np.vstack([np.ones((5, 32)), np.full((3, 32), 2.0)])
+            np.testing.assert_array_equal(result.attrs[key], expected)
+
     def test_dist_append_missing_widths(self):
         # Energy widths missing or None as get_dist gives for files without
         # them, half widths in inp0 only: left out
@@ -3443,6 +3808,13 @@ class DistAppendTestCase(unittest.TestCase):
 
         with self.assertRaisesRegex(TypeError, "inp0"):
             pyrf.dist_append(vdf.data, vdf)
+
+        # Distributions in different units (labelled with the first ones)
+        vdf_m = vdf.copy(deep=True)
+        vdf_m.data.attrs["UNITS"] = "s^3/m^6"
+
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            pyrf.dist_append(vdf, vdf_m)
 
 
 @ddt
@@ -3551,28 +3923,143 @@ class DynamicPressTestCase(unittest.TestCase):
 
 
 @ddt
+class EnergyToSpeedTestCase(unittest.TestCase):
+    def test_energy_to_speed_limits(self):
+        # Low energy: v = sqrt(2 e E / m) (1 - 3 eps / 4), eps = e E / (m c^2),
+        # to O(eps^2), with no cancellation at 1 meV (eps = 2e-9)
+        energy = np.array([1e-3, 1e-1, 1.0])
+        eps = constants.e * energy / (constants.m_e * constants.c**2)
+        v_low = np.sqrt(2 * constants.e * energy / constants.m_e) * (1 - 0.75 * eps)
+        np.testing.assert_allclose(pyrf.energy_to_speed(energy), v_low, rtol=1e-11)
+
+        # High energy (1 MeV): v = c sqrt(1 - 1 / gamma^2), no cancellation
+        gamma = 1 + 1e6 / (constants.m_e * constants.c**2 / constants.e)
+        v_high = constants.c * np.sqrt(1 - 1 / gamma**2)
+        np.testing.assert_allclose(pyrf.energy_to_speed(1e6), v_high, rtol=1e-12)
+
+        # 1 keV electrons and protons
+        np.testing.assert_allclose(pyrf.energy_to_speed(1e3), 1.87279e7, rtol=1e-5)
+        np.testing.assert_allclose(
+            pyrf.energy_to_speed(1e3, "ions"), 4.37695e5, rtol=1e-5
+        )
+
+    def test_speed_to_energy_limits(self):
+        # Low speed: E = m v^2 / 2 (1 + 3 beta^2 / 4) / e, to O(beta^4)
+        speed = np.array([1e2, 1e4, 1e5])
+        beta2 = (speed / constants.c) ** 2
+        e_low = constants.m_e * speed**2 / 2 * (1 + 0.75 * beta2) / constants.e
+        np.testing.assert_allclose(pyrf.speed_to_energy(speed), e_low, rtol=1e-11)
+
+        # v = c / 2: gamma = 2 / sqrt(3)
+        e_half = (2 / np.sqrt(3) - 1) * constants.m_e * constants.c**2 / constants.e
+        e_half_c = pyrf.speed_to_energy(constants.c / 2)
+        np.testing.assert_allclose(e_half_c, e_half, rtol=1e-12)
+
+    @data("electrons", "ions", "alphas", "oxygen+")
+    def test_energy_speed_round_trip(self, species):
+        energy = np.logspace(-3, 7, 41)
+        speed = pyrf.energy_to_speed(energy, species)
+        self.assertTrue(np.all(np.diff(speed) > 0))
+        self.assertTrue(np.all(speed < constants.c))
+        result = pyrf.speed_to_energy(speed, species)
+        np.testing.assert_allclose(result, energy, rtol=1e-9)
+
+    def test_energy_speed_species(self):
+        # Same energy: v scales as 1 / sqrt(m) at low energy
+        m_alpha = constants.physical_constants["alpha particle mass"][0]
+        ratio = pyrf.energy_to_speed(1.0, "ions") / pyrf.energy_to_speed(1.0, "alphas")
+        np.testing.assert_allclose(ratio, np.sqrt(m_alpha / constants.m_p), rtol=1e-9)
+
+        with self.assertRaises(ValueError):
+            pyrf.energy_to_speed(1.0, "I AM GROOT!!")
+
+        with self.assertRaises(ValueError):
+            pyrf.speed_to_energy(1.0, "I AM GROOT!!")
+
+    def test_energy_speed_sign(self):
+        # Odd functions: energies and speeds along and opposite to a direction
+        energy = np.array([-1e3, -1.0, 0.0, 1.0, 1e3])
+        speed = pyrf.energy_to_speed(energy)
+        np.testing.assert_array_equal(speed, -speed[::-1])
+        self.assertEqual(speed[2], 0.0)
+        np.testing.assert_allclose(pyrf.speed_to_energy(speed), energy, rtol=1e-12)
+
+    def test_speed_to_energy_above_c(self):
+        # Infinite at c, NaN above, no warning
+        speed = np.array([-1.5, -1.0, 0.5, 1.0, 1.5]) * constants.c
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = pyrf.speed_to_energy(speed)
+
+        np.testing.assert_array_equal(result[[1, 3]], [-np.inf, np.inf])
+        self.assertTrue(np.all(np.isnan(result[[0, 4]])))
+        self.assertTrue(np.isfinite(result[2]))
+
+    def test_energy_speed_dataarray(self):
+        time = generate_timeline(1.0, 4)
+        energy = pyrf.ts_scalar(time, np.array([1.0, 10.0, 100.0, 1e3]))
+        energy.attrs["UNITS"] = "eV"
+        energy.attrs["FIELDNAM"] = "Energy"
+
+        speed = pyrf.energy_to_speed(energy)
+        self.assertIsInstance(speed, xr.DataArray)
+        xr.testing.assert_identical(speed.time, energy.time)
+        self.assertEqual(speed.attrs["UNITS"], "m/s")
+        self.assertEqual(speed.attrs["FIELDNAM"], "Energy")
+        self.assertEqual(energy.attrs["UNITS"], "eV")  # input unchanged
+        np.testing.assert_allclose(speed.data, pyrf.energy_to_speed(energy.data))
+
+        result = pyrf.speed_to_energy(speed)
+        self.assertEqual(result.attrs["UNITS"], "eV")
+        np.testing.assert_allclose(result.data, energy.data, rtol=1e-12)
+
+        # Speeds are in m/s, not km/s (the FPI bulk velocities)
+        speed_kms = speed.assign_attrs(UNITS="km/s")
+        with self.assertWarnsRegex(UserWarning, "speed is assumed in m/s"):
+            pyrf.speed_to_energy(speed_kms)
+
+    def test_energy_speed_private_helpers(self):
+        # The helpers of the distribution routines are unchanged (positive
+        # energies and speeds)
+        energy = np.logspace(-3, 7, 11)
+        np.testing.assert_array_equal(
+            pyrf.energy_to_speed(energy), _energy_to_speed(energy, constants.m_e)
+        )
+        speed = _energy_to_speed(energy, constants.m_p)
+        np.testing.assert_array_equal(
+            pyrf.speed_to_energy(speed, "ions"),
+            _speed_to_energy(speed, constants.m_p),
+        )
+
+
+@ddt
 class EVxBTestCase(unittest.TestCase):
     @data(
         (
             generate_data(100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             "vxb",
+            TypeError,
+            "v_xyz must be",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
             generate_data(100, tensor_order=1),
             "vxb",
+            TypeError,
+            "b_xyz must be",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             "bazinga",
+            ValueError,
+            "flag must be",
         ),
     )
     @unpack
-    def test_e_vxb_input(self, v_xyz, b_xyz, flag):
-        # TypeError and ValueError (AssertionError)
-        with self.assertRaises((TypeError, ValueError)):
+    def test_e_vxb_input(self, v_xyz, b_xyz, flag, error, message):
+        with self.assertRaisesRegex(error, message):
             pyrf.e_vxb(v_xyz, b_xyz, flag)
 
     @data(
@@ -3922,6 +4409,8 @@ class EbspTestCase(unittest.TestCase):
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             [1e0, 1e1],
+            TypeError,
+            "delta_b must be",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
@@ -3930,6 +4419,8 @@ class EbspTestCase(unittest.TestCase):
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             [1e0, 1e1],
+            TypeError,
+            "full_b must be",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
@@ -3938,6 +4429,8 @@ class EbspTestCase(unittest.TestCase):
             None,
             generate_ts(64.0, 100, tensor_order=1),
             [1e0, 1e1],
+            TypeError,
+            "b0 must be",
         ),
         (
             generate_ts(64.0, 100, tensor_order=0),
@@ -3946,6 +4439,8 @@ class EbspTestCase(unittest.TestCase):
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             [1e0, 1e1],
+            ValueError,
+            "e_xyz must be a time series of vectors",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1),
@@ -3954,6 +4449,8 @@ class EbspTestCase(unittest.TestCase):
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             [1e1, 1e0],
+            ValueError,
+            "FREQ_INT must be",
         ),
         (
             generate_ts(64.0, 100, tensor_order=1)[:, :2],
@@ -3962,11 +4459,28 @@ class EbspTestCase(unittest.TestCase):
             generate_ts(64.0, 100, tensor_order=1),
             generate_ts(64.0, 100, tensor_order=1),
             [1e0, 1e1],
+            TypeError,
+            "all 3 components",
+        ),
+        (
+            generate_data(100, tensor_order=1),
+            generate_ts(64.0, 100, tensor_order=1),
+            generate_ts(64.0, 100, tensor_order=1),
+            generate_ts(64.0, 100, tensor_order=1),
+            generate_ts(64.0, 100, tensor_order=1),
+            [1e0, 1e1],
+            TypeError,
+            "e_xyz must be a DataArray",
         ),
     )
     @unpack
-    def test_ebsp_input_fail(self, e_xyz, db_xyz, b_xyz, b_bgd, xyz, freq_int):
-        with self.assertRaises((TypeError, IndexError, ValueError)):
+    def test_ebsp_input_fail(
+        self, e_xyz, db_xyz, b_xyz, b_bgd, xyz, freq_int, error, message
+    ):
+        # One error per case: the inputs (e_xyz a time series of vectors, if
+        # given), the frequency interval, E with two components without
+        # de_dot_b0
+        with self.assertRaisesRegex(error, message):
             pyrf.ebsp(e_xyz, db_xyz, b_xyz, b_bgd, xyz, freq_int)
 
     @data(
@@ -4126,10 +4640,15 @@ class EbspTestCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pc12 or pc35"):
             pyrf.ebsp(*inputs, "PC13")
 
-    @data(random.random(), np.random.random(3), "bazinga", [1, 100])
-    def test_ebsp_freq_int_fail(self, value):
-        # TypeError and ValueError (AssertionError)
-        with self.assertRaises((TypeError, ValueError)):
+    @data(
+        (random.random(), TypeError, "string or array_like"),
+        (np.random.random(3), ValueError, "two elements"),
+        ("bazinga", ValueError, "pc12 or pc35"),
+        ([1, 100], ValueError, "Nyquist"),
+    )
+    @unpack
+    def test_ebsp_freq_int_fail(self, value, error, message):
+        with self.assertRaisesRegex(error, message):
             pyrf.ebsp(
                 generate_ts(64.0, 10000, tensor_order=1),
                 generate_ts(64.0, 10000, tensor_order=1),
@@ -4615,6 +5134,17 @@ class FiltTestCase(unittest.TestCase):
 
         # f_max at or above the Nyquist frequency: a high-pass
         xr.testing.assert_allclose(pyrf.filt(inp, 4.0, 40.0), pyrf.filt(inp, 4.0, 0.0))
+
+    def test_filt_not_finite(self):
+        # One NaN or infinity spreads to the whole output (forward-backward
+        # filtering): refused, as in lowpass
+        for value in [np.nan, np.inf]:
+            with self.subTest(value=value):
+                inp = generate_ts(32.0, 2000)
+                inp.data[1000] = value
+
+                with self.assertRaisesRegex(ValueError, "NaN or infinite"):
+                    pyrf.filt(inp, 1.0, 0.0, 5)
 
     def test_filt_tensor(self):
         # A tensor filtered component by component; 4 dimensions are refused
@@ -5285,7 +5815,7 @@ class IntSphDistTestCase(unittest.TestCase):
         speed_grid = np.linspace(-1, 1, 101)
         phi_grid = np.arange(-180.0, 180.0, 42)
 
-        with self.assertRaises((RuntimeError, NotImplementedError)):
+        with self.assertRaisesRegex(NotImplementedError, "not ready yet"):
             pyrf.int_sph_dist(vdf, speed, phi, theta, speed_grid, phi_grid, **value)
 
     @data(
@@ -6215,6 +6745,16 @@ class IPlasmaCalcTestCase(unittest.TestCase):
 
         self.assertAlmostEqual(result["p_mag"], 1e-18 / (2 * constants.mu_0))
 
+        # Electrons in the Debye sphere, (4 pi / 3) n l_d^3, and the Spitzer
+        # resistivity with the Coulomb logarithm ln(8 pi n l_d^3)
+        n_e = 1e6
+        n_d = 4 * np.pi / 3 * n_e * result["l_d"] ** 3
+        self.assertAlmostEqual(result["n_d"] / n_d, 1.0, places=12)
+        eta = np.pi * q_e**2 * np.sqrt(m_e)
+        eta /= (4 * np.pi * ep0) ** 2 * (100.0 * q_e) ** 1.5
+        eta *= np.log(8 * np.pi * n_e * result["l_d"] ** 3)
+        self.assertAlmostEqual(result["eta"] / eta, 1.0, places=12)
+
 
 @ddt
 class Iso86012DatetimeTestCase(unittest.TestCase):
@@ -6680,6 +7220,14 @@ class MatchPhibeTestCase(unittest.TestCase):
             time, np.outer(d_b, [0.0, 0.0, 1.0]) + [0, 0, self.b_0]
         )
 
+    def test_match_phibe_dir_units(self):
+        # B in nT and E in mV/m, as match_phibe_v
+        with self.assertWarnsRegex(UserWarning, "b_xyz is assumed in nT"):
+            pyrf.match_phibe_dir(self.b_xyz.assign_attrs(UNITS="T"), self.e_xyz)
+
+        with self.assertWarnsRegex(UserWarning, "e_xyz is assumed in mV/m"):
+            pyrf.match_phibe_dir(self.b_xyz, self.e_xyz.assign_attrs(UNITS="V/m"))
+
     def test_match_phibe_dir_values(self):
         b_data = self.b_xyz.data.copy()
         x_, _, z_, corr_vec, int_e_dt, b_z, b_0, *_ = pyrf.match_phibe_dir(
@@ -6719,6 +7267,33 @@ class MatchPhibeTestCase(unittest.TestCase):
         self.assertListEqual(list(phi_b.shape), [2048, 3])
         self.assertListEqual(list(phi_e.shape), [2048, 3])
         np.testing.assert_array_equal(n_e, [5.0, 10.0, 20.0])
+
+    def test_match_phibe_v_separable(self):
+        # The sum over time of log10 |phi_e / phi_b| equal to the direct sum,
+        # with a peak memory far below the (time, n, v) array (4096 x 50 x 50
+        # floats, 82 MB); a zero of b_z gives +inf everywhere
+        rng = np.random.default_rng(0)
+        b_z = rng.normal(size=4096)
+        int_e_dt = 1e-3 * rng.normal(size=4096)
+        n_e = np.linspace(1.0, 50.0, 50)
+        v_ph = np.linspace(50.0, 2500.0, 50)
+
+        # (from the memory in use at the call, also when traced already)
+        tracemalloc.start()
+        tracemalloc.reset_peak()
+        before = tracemalloc.get_traced_memory()[0]
+        corr_mat, phi_b, phi_e = pyrf.match_phibe_v(20.0, b_z, int_e_dt, n_e, v_ph)
+        peak = tracemalloc.get_traced_memory()[1] - before
+        tracemalloc.stop()
+        self.assertLess(peak, 20e6)
+
+        for i, j in [(0, 0), (17, 33), (49, 49)]:
+            expected = np.sum(np.log10(np.abs(phi_e[:, j] / phi_b[:, i])))
+            np.testing.assert_allclose(corr_mat[i, j], expected, rtol=1e-12)
+
+        b_z[3] = 0.0
+        corr_mat, *_ = pyrf.match_phibe_v(20.0, b_z, int_e_dt, n_e, v_ph)
+        self.assertTrue(np.all(np.isposinf(corr_mat)))
 
     def test_match_phibe_dir_unfiltered(self):
         # f=None: the fields are taken as filtered (dE_k is E_k)
@@ -6955,14 +7530,19 @@ class MedianBinsTestCase(unittest.TestCase):
                 pyrf.median_bins(inp0, inp1)
 
 
+@ddt
 class MvaGuiTestCase(unittest.TestCase):
+    def _gui(self, **kwargs):
+        gui = pyrf.mva_gui(generate_ts(64.0, 100, tensor_order=1), **kwargs)
+        self.addCleanup(plt.close, gui.fig)
+        return gui
+
     def test_mva_gui_reset(self):
         # A click on Reset, through the events of the figure, clears the
-        # selection
-        gui = pyrf.mva_gui(generate_ts(64.0, 100, tensor_order=1))
-        self.addCleanup(plt.close, gui.fig)
+        # selection, its frame and its results
+        gui = self._gui()
         gui.update_onselect(*dates.date2num(gui.t[[10, 60]]))
-        self.assertTrue(gui.fig.axes[2].lines)
+        self.assertTrue(gui.fig.axes[1].lines and gui.fig.axes[2].lines)
 
         canvas = gui.fig.canvas
         x_pix, y_pix = gui.resetbutton.ax.transAxes.transform((0.5, 0.5))
@@ -6971,14 +7551,36 @@ class MvaGuiTestCase(unittest.TestCase):
             event = MouseEvent(name, canvas, x_pix, y_pix, button=1)
             canvas.callbacks.process(name, event)
 
-        self.assertFalse(gui.fig.axes[2].lines or gui.fig.axes[3].lines)
-        self.assertFalse(any(txt.get_visible() for txt in gui.fig.axes[4].texts))
+        for axis in gui.fig.axes[1:4]:
+            self.assertFalse(axis.lines)
+
+        self.assertFalse(gui.fig.axes[4].texts)
+        self.assertIsNone(gui.lmn)
+
+    @data("mvar", "<bn>=0", "td")
+    def test_mva_gui_results(self, flag):
+        # The MVA of the selection, with the constraint; L and M with their
+        # largest component positive, N = L x M
+        gui = self._gui(flag=flag)
+        gui.update_onselect(*dates.date2num(gui.t[[10, 60]]))
+
+        np.testing.assert_array_equal(gui.tint, gui.t[[10, 60]])
+        _, lamb, lmn = pyrf.mva(pyrf.time_clip(gui.b, list(gui.t[[10, 60]])), flag)
+        np.testing.assert_allclose(gui.lamb, lamb)
+        np.testing.assert_allclose(np.abs(gui.lmn), np.abs(lmn), atol=1e-12)
+
+        for i in range(2):
+            self.assertGreater(gui.lmn[np.argmax(np.abs(gui.lmn[:, i])), i], 0)
+
+        np.testing.assert_allclose(
+            gui.lmn[:, 2], np.cross(gui.lmn[:, 0], gui.lmn[:, 1]), atol=1e-12
+        )
+        np.testing.assert_array_equal(gui.get_minvar(), gui.lmn[:, 2])
 
     def test_mva_gui_minvar(self):
         # The normal of the selection; none after Reset and before any
         # selection
-        gui = pyrf.mva_gui(generate_ts(64.0, 100, tensor_order=1))
-        self.addCleanup(plt.close, gui.fig)
+        gui = self._gui()
 
         with self.assertRaisesRegex(RuntimeError, "not been calculated"):
             gui.get_minvar()
@@ -6991,10 +7593,145 @@ class MvaGuiTestCase(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "not been calculated"):
             gui.get_minvar()
 
-        # A selection of less than two samples is ignored
-        gui.update_onselect(*dates.date2num(gui.t[[10, 10]]))
+        # A selection of less than 4 samples (in a plane) is ignored
+        gui.update_onselect(*dates.date2num(gui.t[[10, 12]]))
         with self.assertRaisesRegex(RuntimeError, "not been calculated"):
             gui.get_minvar()
+
+    def test_mva_gui_time_axis(self):
+        # The time axis of the time series, not extended by the span selector;
+        # the units of the input
+        b_xyz = generate_ts(64.0, 100, tensor_order=1)
+        b_xyz.attrs["UNITS"] = "nT"
+        gui = pyrf.mva_gui(b_xyz)
+        self.addCleanup(plt.close, gui.fig)
+        self.assertEqual(gui.fig.axes[0].get_ylabel(), "[nT]")
+        x_min, x_max = gui.fig.axes[0].get_xlim()
+        self.assertGreaterEqual(x_min, dates.date2num(gui.t[0]) - 1)
+        self.assertLessEqual(x_max, dates.date2num(gui.t[-1]) + 1)
+
+    def test_mva_gui_select(self):
+        # A time interval selected from the code, as with the mouse
+        gui = self._gui()
+        gui.select([str(gui.t[10]), str(gui.t[60])])
+
+        np.testing.assert_array_equal(gui.tint, gui.t[[10, 60]])
+        np.testing.assert_allclose(gui.span.extents, dates.date2num(gui.t[[10, 60]]))
+        self.assertTrue(gui.span.get_visible())
+
+    def test_mva_gui_input(self):
+        with self.assertRaises(ValueError):
+            pyrf.mva_gui(generate_ts(64.0, 100, tensor_order=1), flag="bn")
+
+
+class MvaNestedTestCase(unittest.TestCase):
+    @staticmethod
+    def _sheet(seed, n_t=201, noise=1.0, attrs=None):
+        # Rotational discontinuity along a random frame, B_n = 2 nT, 8 Hz
+        rng = np.random.default_rng(seed)
+        frame = np.linalg.qr(rng.normal(size=(3, 3)))[0]
+        frame[:, 2] = np.cross(frame[:, 0], frame[:, 1])
+        s_n = (np.arange(n_t) - n_t // 2) / 20.0
+        b_lmn = np.stack([20 * np.tanh(s_n), 8 + 10 / np.cosh(s_n), 2 + 0 * s_n], 1)
+        b_xyz = pyrf.ts_vec_xyz(
+            generate_timeline(8.0, n_t),
+            (b_lmn + noise * rng.normal(size=(n_t, 3))) @ frame.T,
+            attrs=attrs,
+        )
+        return b_xyz, frame
+
+    def test_mva_nested(self):
+        # Each segment is pyrf.mva on 2 j + 1 samples centred on t_center,
+        # right-handed and with the signs of the previous segment
+        b_xyz, _ = self._sheet(0, attrs={"UNITS": "nT", "COORDINATE_SYSTEM": "GSE"})
+        result = pyrf.mva_nested(b_xyz, b_xyz.time.data[100])
+
+        np.testing.assert_array_equal(result.n_samples, np.arange(5, 202, 2))
+        np.testing.assert_allclose(result.width, (result.n_samples - 1) / 8.0)
+
+        for k in [0, 30, 97]:
+            j = (int(result.n_samples[k]) - 1) // 2
+            _, lamb, lmn = pyrf.mva(b_xyz[100 - j : 101 + j])
+            np.testing.assert_allclose(result.lamb[k], lamb)
+            np.testing.assert_allclose(np.abs(result.lmn[k]), np.abs(lmn), atol=1e-12)
+
+        lmn = result.lmn.data
+        np.testing.assert_allclose(np.linalg.det(lmn), 1.0)
+        self.assertTrue(np.all(np.einsum("kij,kij->kj", lmn[1:], lmn[:-1]) > 0))
+
+        # Errors, eqs. 8.23 and 8.24 of Sonnerup and Scheible (1998)
+        lamb = result.lamb.data[50]
+        b_mean = np.mean(b_xyz.data[100 - 52 : 101 + 52], axis=0) @ lmn[50]
+        dphi = np.sqrt(lamb[2] / 104 * lamb[:2] / (lamb[:2] - lamb[2]) ** 2)
+        np.testing.assert_allclose(result.dphi_31[50], np.rad2deg(dphi[0]))
+        np.testing.assert_allclose(result.dphi_32[50], np.rad2deg(dphi[1]))
+        np.testing.assert_allclose(result.b_n[50], b_mean[2])
+        np.testing.assert_allclose(
+            result.b_n_err[50],
+            np.sqrt(lamb[2] / 104 + np.sum((dphi * b_mean[:2]) ** 2)),
+        )
+
+        self.assertEqual(result.lamb.attrs["UNITS"], "nT^2")
+        self.assertEqual(result.lmn.attrs["UNITS"], "")
+        self.assertEqual(result.b_n_err.attrs["UNITS"], "nT")
+        self.assertEqual(result.lmn.attrs["COORDINATE_SYSTEM"], "GSE")
+        self.assertEqual(result.attrs["t_center"], str(b_xyz.time.data[100]))
+
+    def test_mva_nested_errors(self):
+        # The errors against the spread of 200 noise realisations, for the
+        # largest segment (151 samples, the current sheet and the regions
+        # around it)
+        b_clean, frame = self._sheet(0, n_t=151, noise=0.0)
+        normals, b_n, errors = [], [], []
+
+        for seed in range(200):
+            noise = np.random.default_rng(seed).normal(size=(151, 3))
+            b_xyz = b_clean.copy(data=b_clean.data + noise)
+            result = pyrf.mva_nested(b_xyz, b_xyz.time.data[75]).isel(width=-1)
+            sign = np.sign(np.dot(result.lmn.data[:, 2], frame[:, 2]))
+            normal = sign * result.lmn.data[:, 2]
+            normals.append([np.dot(normal, frame[:, 0]), np.dot(normal, frame[:, 1])])
+            b_n.append(sign * float(result.b_n))
+            errors.append([result.dphi_31, result.dphi_32, result.b_n_err])
+
+        errors = np.mean(errors, axis=0)
+        np.testing.assert_allclose(
+            np.rad2deg(np.std(normals, axis=0)), errors[:2], rtol=0.2
+        )
+        np.testing.assert_allclose(np.std(b_n), errors[2], rtol=0.2)
+        np.testing.assert_allclose(np.mean(b_n), 2.0, atol=3 * errors[2] / np.sqrt(200))
+
+    def test_mva_nested_nan(self):
+        # The samples with a NaN component are left out (the averages over the
+        # finite values of each pair of components gave a negative variance
+        # and NaN errors); no attributes without units or coordinate system
+        b_xyz, _ = self._sheet(1)
+        b_xyz.data[99, 0] = np.nan
+        result = pyrf.mva_nested(b_xyz, b_xyz.time.data[100])
+
+        np.testing.assert_array_equal(result.n_samples[:3], [4, 6, 8])
+        _, lamb, _ = pyrf.mva(b_xyz[[98, 100, 101, 102]])
+        np.testing.assert_allclose(result.lamb[0], lamb)
+        self.assertTrue(np.all(result.lamb > 0))
+        self.assertTrue(np.all(np.isfinite(result.b_n_err)))
+        self.assertDictEqual(result.lamb.attrs, {})
+        self.assertDictEqual(result.lmn.attrs, {"UNITS": ""})
+
+    def test_mva_nested_input(self):
+        b_xyz, _ = self._sheet(2)
+        t_c = b_xyz.time.data[100]
+
+        with self.assertRaises(TypeError):
+            pyrf.mva_nested(b_xyz.data, t_c)
+
+        for inp, t_center in [
+            (b_xyz[:, :2], t_c),
+            (b_xyz, b_xyz.time.data[0] - np.timedelta64(1, "s")),
+            (b_xyz, b_xyz.time.data[-1] + np.timedelta64(1, "s")),
+            (b_xyz, b_xyz.time.data[1]),
+        ]:
+            with self.assertRaises(ValueError):
+                pyrf.mva_nested(inp, t_center)
 
 
 @ddt
@@ -7082,6 +7819,22 @@ class MvaTestCase(unittest.TestCase):
         np.testing.assert_allclose(lamb, lamb_ref, rtol=1e-10)
         np.testing.assert_allclose(lmn, lmn_ref, atol=1e-10)
         self.assertTrue(np.all(np.isnan(b_lmn.data[[10, 500, 1500]])))
+
+    @data("mvar", "<bn>=0", "td")
+    def test_mva_nan_component(self, flag):
+        # A sample with a NaN component is left out (the averages over the
+        # finite values of each pair of components gave other eigenvalues,
+        # possibly negative)
+        b_xyz, _ = self._field()
+        b_nan = b_xyz.copy()
+        b_nan.data[[10, 500, 1500], 0] = np.nan
+        b_nan.data[[20, 600], 2] = np.nan
+        _, lamb, lmn = pyrf.mva(b_nan, flag)
+        rows = [10, 20, 500, 600, 1500]
+        _, lamb_ref, lmn_ref = pyrf.mva(b_xyz.drop_isel(time=rows), flag)
+
+        np.testing.assert_allclose(lamb, lamb_ref, rtol=1e-12)
+        np.testing.assert_allclose(lmn, lmn_ref, atol=1e-12)
 
     def test_mva_errors(self):
         b_xyz, _ = self._field()
@@ -7198,6 +7951,12 @@ class StructFuncTestCase(unittest.TestCase):
         result = pyrf.struct_func(inp, scales, order)
         self.assertIsInstance(result, xr.DataArray)
 
+    def test_struct_func_short(self):
+        # The default scales (1 to len(inp) // 2 - 1) need 4 samples
+        for n_t in [2, 3]:
+            with self.assertRaisesRegex(ValueError, "4 samples"):
+                pyrf.struct_func(generate_ts(64.0, n_t, tensor_order=0), None, 2)
+
     def test_struct_func_values(self):
         # Ramps of slopes a: |x_i - x_(i+s)|^o = (s |a|)^o at every i; a
         # single scale, list or int, keeps the scales dimension
@@ -7286,7 +8045,7 @@ class EigTsTestCase(unittest.TestCase):
 
         self.assertListEqual(list(result[0].dims), ["time", "idx"])
         self.assertEqual(result[0].attrs["UNITS"], "nPa")
-        self.assertNotIn("UNITS", result[1].attrs)
+        self.assertEqual(result[1].attrs["UNITS"], "")
         self.assertEqual(result[1].attrs["COORDINATE_SYSTEM"], "gse")
         self.assertDictEqual(inp.attrs, {**attrs, "TENSOR_ORDER": 2})
 
@@ -7476,6 +8235,15 @@ class WaveDetectionTestCase(unittest.TestCase):
         self.assertEqual(result.mask.dims, ("time", "frequency"))
         self.assertEqual(result.power.attrs["UNITS"], "nT^2/Hz")
         self.assertEqual(result.attrs["threshold"], 2.0)
+
+    def test_wave_detection_units(self):
+        # The frequency axis in Hz; the noise levels (nT^2/Hz) assume B in nT
+        b_wave, b_bgd = self._series(2048.0, 4.0, 10.0, (56.0, 0.1, 1, 1.0, 3.0), 1e-3)
+        result = pyrf.wave_detection(b_wave, b_bgd, 1e-7)
+        self.assertEqual(result.frequency.attrs["UNITS"], "Hz")
+
+        with self.assertWarnsRegex(UserWarning, "b_wave is assumed in nT"):
+            pyrf.wave_detection(b_wave.assign_attrs(UNITS="pT"), b_bgd, 1e-7)
 
     def test_wave_detection_polarization(self):
         # Left-handed: not a whistler, unless the ellipticity cut is removed
@@ -7772,6 +8540,22 @@ class PlasmaCalcTestCase(unittest.TestCase):
         )
         self.assertIsInstance(result, xr.Dataset)
 
+    def test_plasma_calc_debye(self):
+        # Debye length sqrt(eps0 k T_e / (n e^2)) and the number of electrons
+        # in the Debye sphere (4 pi / 3) n l_d^3 (magnetosheath: 1.9e11)
+        time = generate_timeline(1.0, 3)
+        b_xyz = pyrf.ts_vec_xyz(time, np.tile([0.0, 0.0, 30.0], (3, 1)))
+        b_xyz.attrs["UNITS"] = "nT"
+        t_s = pyrf.ts_scalar(time, np.full(3, 50.0), {"UNITS": "eV"})
+        n_s = pyrf.ts_scalar(time, np.full(3, 10.0), {"UNITS": "cm^-3"})
+        result = pyrf.plasma_calc(b_xyz, t_s, t_s, n_s, n_s)
+
+        # Relativistic thermal speed: 1 - 3 T / (4 m c^2) = 1 - 7e-5 at 50 eV
+        l_d = np.sqrt(constants.epsilon_0 * 50.0 / (1e7 * constants.e))
+        np.testing.assert_allclose(result.l_d.data, l_d, rtol=1e-4)
+        n_d = 4 * np.pi / 3 * 1e7 * result.l_d.data**3
+        np.testing.assert_allclose(result.n_d.data, n_d, rtol=1e-12)
+
 
 def _repeated_times():
     # Samples 1 and 2 are identical, sample 4 is 50 ns after sample 3 and
@@ -7811,6 +8595,23 @@ class RemoveRepeatedPointsTestCase(unittest.TestCase):
         result = pyrf.remove_repeated_points(inp)
         np.testing.assert_array_equal(result.z_ra.data, [0.0, 2.0, 4.0, 5.0, 6.0])
         np.testing.assert_array_equal(result.time.data, time[[0, 2, 4, 5, 6]])
+
+    def test_remove_repeated_points_skymap(self):
+        # The per-time attributes of a distribution follow its times: the
+        # energy table and widths of each kept distribution
+        vdf = generate_vdf(64.0, 7, [32, 32, 16])
+        vdf = vdf.assign_coords(time=_repeated_times())
+        vdf.attrs["esteptable"] = np.array([0, 1, 0, 1, 0, 1, 0], dtype=np.uint8)
+        vdf.attrs["delta_energy_plus"] = np.arange(7.0)[:, None] * np.ones(32)
+
+        result = pyrf.remove_repeated_points(vdf)
+
+        keep = [0, 2, 4, 5, 6]
+        np.testing.assert_array_equal(result.attrs["esteptable"], [0, 0, 0, 1, 0])
+        np.testing.assert_array_equal(
+            result.attrs["delta_energy_plus"], vdf.attrs["delta_energy_plus"][keep]
+        )
+        self.assertEqual(len(vdf.attrs["esteptable"]), 7)
 
     def test_remove_repeated_points_dict(self):
         time = _repeated_times()
@@ -8463,21 +9264,30 @@ class PsdTestCase(unittest.TestCase):
             pyrf.psd(inp, confidence=1.5)
 
     def test_psd_confidence_short(self):
-        # An input shorter than a segment (200 < 256 samples): a single
-        # periodogram of the whole input (scipy.signal.welch shortens the
-        # segment, with a warning), whose interval has 2 degrees of freedom
-        # (1 at f = 0 and at the Nyquist frequency)
-        time, data = self._sines([1.0], [5.0], n_pts=200)
+        # An input shorter than a segment (100 or 200 < 256 samples, also
+        # below the 128-sample overlap): a single periodogram of the whole
+        # input, without warning, whose interval has 2 degrees of freedom (1
+        # at f = 0 and at the Nyquist frequency)
+        for n_pts in [100, 200]:
+            with self.subTest(n_pts=n_pts):
+                time, data = self._sines([1.0], [5.0], n_pts=n_pts)
+                inp = pyrf.ts_scalar(time, data[:, 0])
 
-        with self.assertWarns(UserWarning):
-            _, conf = pyrf.psd(pyrf.ts_scalar(time, data[:, 0]), confidence=0.9)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error")
+                    result, conf = pyrf.psd(inp, confidence=0.9)
 
-        self.assertEqual(conf.attrs["edf"], 2.0)
-        self.assertTrue(np.all(np.isfinite(conf.data)))
-        ratio = conf.data[:, 1] / conf.data[:, 0]
-        for i_f, nu in [(0, 1.0), (64, 2.0), (128, 1.0)]:
-            expected = stats.chi2.ppf(0.95, nu) / stats.chi2.ppf(0.05, nu)
-            self.assertAlmostEqual(ratio[i_f] / expected, 1.0, places=12)
+                _, expected = signal.periodogram(
+                    data[:, 0], self.F_S, window="hamming", nfft=256
+                )
+                np.testing.assert_allclose(result.data, expected, rtol=1e-12)
+
+                self.assertEqual(conf.attrs["edf"], 2.0)
+                self.assertTrue(np.all(np.isfinite(conf.data)))
+                ratio = conf.data[:, 1] / conf.data[:, 0]
+                for i_f, nu in [(0, 1.0), (64, 2.0), (128, 1.0)]:
+                    width = stats.chi2.ppf(0.95, nu) / stats.chi2.ppf(0.05, nu)
+                    self.assertAlmostEqual(ratio[i_f] / width, 1.0, places=12)
 
     def test_psd_tensor_and_options(self):
         time, data = self._sines([1.0] * 9, [5.0] * 9, n_pts=2048)
@@ -8796,6 +9606,25 @@ class ShockNormalTestCase(unittest.TestCase):
 
         self.assertEqual(result["info"]["msh"], 0.0)
         self.assertEqual(result["info"]["vsh"], 0.0)
+
+    def test_shock_normal_units(self):
+        # The position in km (Earth radii from km)
+        spec = {
+            "b_u": np.array([5.0, 3.0, -2.0]),
+            "b_d": np.array([12.0, 15.0, -8.0]),
+            "v_u": np.array([-450.0, 20.0, 10.0]),
+            "v_d": np.array([-180.0, 40.0, 25.0]),
+            "n_u": 5.0,
+            "n_d": 18.0,
+            "r_xyz": pyrf.ts_vec_xyz(
+                generate_timeline(1.0, 2),
+                np.tile(np.array([12.0, 3.0, 1.0]) * 6.371e6, (2, 1)),
+                {"UNITS": "m"},
+            ),
+        }
+
+        with self.assertWarnsRegex(UserWarning, "r_xyz is assumed in km"):
+            pyrf.shock_normal(spec)
 
     def test_shock_normal_models_read_once(self):
         # shock_models_parameters.json is read once, and the Slavin-Holzer
@@ -9610,6 +10439,14 @@ class C4DriftsGcTestCase(unittest.TestCase):
         ]
         return r_mms, e_mms, b_mms
 
+    def test_c_4_drifts_gc_units(self):
+        # E in mV/m (the E x B drift in km/s)
+        r_mms, e_mms, b_mms = self._fields(lambda r: [0.0, 0.0, 20.0])
+        e_v = [e_xyz.assign_attrs(UNITS="V/m") for e_xyz in e_mms]
+
+        with self.assertWarnsRegex(UserWarning, "e_mms is assumed in mV/m"):
+            pyrf.c_4_drifts_gc(r_mms, e_v, b_mms, "ions")
+
     def test_c_4_drifts_gc_gradient(self):
         # B = (B0 + g x) z: E x B = -E / B0 y (50 km/s), gradient drift
         # W g / (q B0^2) y (250 km/s for 1 keV protons, g = 0.1 nT/km, B0 =
@@ -9729,6 +10566,20 @@ class C4DriftsFluidTestCase(unittest.TestCase):
     @staticmethod
     def _gyrotropic(p_para, p_perp):
         return lambda r, b: p_perp * np.eye(3) + (p_para - p_perp) * np.outer(b, b)
+
+    def test_c_4_drifts_fluid_units(self):
+        # E in mV/m (the E x B drift in km/s)
+        inputs = list(
+            self._inputs(
+                lambda r: [0.0, 0.0, 20.0],
+                lambda r, b: 0.1 * np.eye(3),
+                lambda r, t: [100.0, 0.0, 50.0],
+            )
+        )
+        inputs[1] = [e_xyz.assign_attrs(UNITS="V/m") for e_xyz in inputs[1]]
+
+        with self.assertWarnsRegex(UserWarning, "e_mms is assumed in mV/m"):
+            pyrf.c_4_drifts_fluid(*inputs, "ions")
 
     def test_c_4_drifts_fluid_diamagnetic(self):
         # B = 20 nT z, p = 0.1 + 1e-3 x nPa (isotropic), V = (100, 0, 50)
@@ -9938,6 +10789,52 @@ class FourScFramesTestCase(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "same coordinate system"):
                     func()
 
+    def test_four_sc_units_mismatch(self):
+        # Positions in km and m, fields in nT and pT, errors not in the units
+        # of their quantities: refused (they were accepted and labelled from
+        # MMS1)
+        r_mms, b_mms, v_mms, p_mms = self._inputs()
+        r_m = [*r_mms[:3], (1e3 * r_mms[3]).assign_attrs(r_mms[3].attrs, UNITS="m")]
+        b_pt = [*b_mms[:2], (1e3 * b_mms[2]).assign_attrs(UNITS="pT"), b_mms[3]]
+        v_kms = [v.assign_attrs(UNITS="km/s") for v in v_mms]
+        p_npa = [p.assign_attrs(UNITS="nPa") for p in p_mms]
+        err_v = [v.assign_attrs(UNITS="m/s") for v in v_kms]
+        tint = [str(r_mms[0].time.data[0]), str(r_mms[0].time.data[-1])]
+
+        for name, func in [
+            ("c_4_k", lambda: pyrf.c_4_k(r_m)),
+            ("c_4_r", lambda: pyrf.c_4_r(r_m)),
+            ("c_4_grad", lambda: pyrf.c_4_grad(r_mms, b_pt)),
+            ("c_4_j", lambda: pyrf.c_4_j(r_m, b_mms)),
+            ("pvi_4sc", lambda: pyrf.pvi_4sc(b_pt)),
+            (
+                "pid_4sc_err",
+                lambda: pyrf.pid_4sc_err(r_mms, v_kms, p_npa, err_v, p_npa),
+            ),
+            ("c_4_v", lambda: pyrf.c_4_v(r_m, list(r_mms[0].time.data[:4]))),
+            ("c_4_v_xcorr", lambda: pyrf.c_4_v_xcorr(tint, b_pt, r_mms)),
+            ("c_4_v_xcorr r", lambda: pyrf.c_4_v_xcorr(tint, b_mms, r_m)),
+        ]:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "different UNITS"):
+                    func()
+
+    def test_four_sc_units_km(self):
+        # c_4_v and c_4_v_xcorr give km/s for positions in km
+        r_mms, b_mms, _, _ = self._inputs()
+        r_m = [(1e3 * r).assign_attrs(r.attrs, UNITS="m") for r in r_mms]
+        times = list(r_mms[0].time.data[:4])
+
+        with self.assertWarnsRegex(UserWarning, "r_xyz is assumed in km"):
+            pyrf.c_4_v(r_m, times)
+
+        tint = [str(r_mms[0].time.data[2]), str(r_mms[0].time.data[5])]
+
+        # The units checked first, before the interval (4 samples) is refused
+        with self.assertWarnsRegex(UserWarning, "r_mms is assumed in km"):
+            with self.assertRaisesRegex(ValueError, "at least 5 samples"):
+                pyrf.c_4_v_xcorr(tint, b_mms, r_m, max_lag=0.0)
+
 
 class FkPowerSpectrumAmpereTestCase(unittest.TestCase):
     @staticmethod
@@ -10023,6 +10920,24 @@ class FkPowerSpectrumAmpereTestCase(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "no finite wave vector"):
             pyrf.fk_power_spectrum_ampere(j_xyz, 0.0 * b_xyz, b_bgd, tint)
+
+    def test_fk_power_spectrum_ampere_odd_length(self):
+        # An odd number of samples (the wavelet transform leaves the last
+        # out) and an interval of an even number of times ending on the last:
+        # the spectrum of the interval ending a sample earlier
+        k_xyz = 2e-6 * np.array([0.6, -0.48, 0.64])
+        j_xyz, b_xyz, b_bgd, _ = self._plane_wave(
+            k_xyz, [0.8, 1.0, 0.0], [0.0] * 3, n_t=1001
+        )
+        time = j_xyz.time.data
+        options = {"num_k": 200, "k_max": 1e-5}
+        result = pyrf.fk_power_spectrum_ampere(
+            j_xyz, b_xyz, b_bgd, [str(time[251]), str(time[-1])], **options
+        )
+        expected = pyrf.fk_power_spectrum_ampere(
+            j_xyz, b_xyz, b_bgd, [str(time[251]), str(time[-2])], **options
+        )
+        xr.testing.assert_identical(result, expected)
 
 
 class StDiffTestCase(unittest.TestCase):
@@ -10199,6 +11114,25 @@ class TEvalTestCase(unittest.TestCase):
 
 @ddt
 class TsAppendTestCase(unittest.TestCase):
+    def test_ts_append_units(self):
+        # Time series in different units (labelled with the first ones): an
+        # empty input or None is still accepted
+        time = generate_timeline(64.0, 6)
+        b_nt = pyrf.ts_scalar(time[:3], np.ones(3), attrs={"UNITS": "nT"})
+        b_t = pyrf.ts_scalar(time[3:], 1e-9 * np.ones(3), attrs={"UNITS": "T"})
+
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            pyrf.ts_append(b_nt, b_t)
+
+        self.assertIs(pyrf.ts_append(None, b_t), b_t)
+
+    def test_ts_append_skymap(self):
+        # Skymaps refused, with the routine that appends them
+        vdf = generate_vdf(64.0, 4, [32, 32, 16])
+
+        with self.assertRaisesRegex(TypeError, r"pyrf\.dist_append"):
+            pyrf.ts_append(vdf, vdf)
+
     def test_ts_append_spectra(self):
         # Spectra with different energies: each time keeps its energies, as
         # pyrf.ts_spectr
@@ -10239,7 +11173,7 @@ class TsAppendTestCase(unittest.TestCase):
         np.testing.assert_allclose(result.energy.data, energy)
         self.assertEqual(result.shape, (9, 4))
 
-        same = pyrf.ts_spectr(time[:3], energy + 0.5, data[:3])
+        same = pyrf.ts_spectr(time[:3], energy + 0.5, data[:3], attrs=attrs)
         result = pyrf.ts_append(same, spec1)
         self.assertIsInstance(result, xr.DataArray)
         np.testing.assert_allclose(result.energy.data, energy + 0.5)
@@ -10950,6 +11884,33 @@ class TsSpectrTestCase(unittest.TestCase):
 
         self.assertDictEqual(attrs, {"UNITS": "keV/(cm^2 s sr keV)"})
 
+    def test_ts_spectr_coords_attrs(self):
+        # The units of the axis, with one energy table or energies varying
+        # with time; the caller's dict unchanged
+        time = generate_timeline(64.0, 10)
+        energy = np.tile(np.arange(1.0, 3.0), (10, 1))
+        coords_attrs = {"frequency": {"UNITS": "Hz"}}
+
+        result = pyrf.ts_spectr(
+            time, energy[0], np.ones((10, 2)), "frequency", coords_attrs=coords_attrs
+        )
+        self.assertDictEqual(result.frequency.attrs, {"UNITS": "Hz"})
+
+        result.frequency.attrs["UNITS"] = "kHz"
+        self.assertDictEqual(coords_attrs, {"frequency": {"UNITS": "Hz"}})
+
+        energy[::2] *= 1.1
+        result = pyrf.ts_spectr(
+            time, energy, np.ones((10, 2)), coords_attrs={"energy": {"UNITS": "eV"}}
+        )
+        self.assertDictEqual(result.energy.attrs, {"UNITS": "eV"})
+
+        with self.assertRaisesRegex(ValueError, "'freq' is not a coordinate"):
+            pyrf.ts_spectr(time, energy[0], np.ones((10, 2)), coords_attrs={"freq": {}})
+
+        with self.assertRaisesRegex(TypeError, "coords_attrs must be a dict"):
+            pyrf.ts_spectr(time, energy[0], np.ones((10, 2)), coords_attrs="Hz")
+
     def test_ts_spectr_checks(self):
         time = generate_timeline(64.0, 10)
 
@@ -11240,6 +12201,30 @@ class WavepolarizeMeansTestCase(unittest.TestCase):
         self.assertTrue(np.all(ellipticities[0] > 0.5))
         self.assertTrue(np.all(ellipticities[1] < -0.5))
 
+    def test_wavepolarize_means_min_psd(self):
+        # White noise of 0.01 nT per component at 8192 Hz: b_psd (trace) of
+        # 3 * 2 sigma^2 / fs = 7.3e-8 nT^2/Hz. The default removes nothing;
+        # min_psd = 1e-7 nT^2/Hz sets the polarization to NaN exactly where
+        # b_psd is below it, b_psd being kept
+        time = generate_timeline(8192.0, 8192)
+        rng = np.random.default_rng(0)
+        b_wave = pyrf.ts_vec_xyz(time, rng.normal(0.0, 0.01, (8192, 3)))
+        b_bgd = pyrf.ts_vec_xyz(time, np.tile([0.0, 0.0, 50.0], (8192, 1)))
+        default = pyrf.wavepolarize_means(b_wave, b_bgd)
+        b_psd = default[0].data
+        np.testing.assert_allclose(np.nanmean(b_psd), 7.3e-8, rtol=0.05)
+
+        for out in default[1:]:
+            np.testing.assert_array_equal(np.isnan(out.data), np.isnan(b_psd))
+
+        cut = pyrf.wavepolarize_means(b_wave, b_bgd, 1e-7)
+        weak = b_psd < 1e-7
+        self.assertTrue(0.5 < np.mean(weak[~np.isnan(b_psd)]) < 1.0)
+        np.testing.assert_array_equal(cut[0].data, b_psd)
+
+        for out in cut[1:]:
+            np.testing.assert_array_equal(np.isnan(out.data), np.isnan(b_psd) | weak)
+
     def test_wavepolarize_means_linear(self):
         _, _, b_wave, b_bgd = _polarized_wave(4096, 0.0, 1e-3)
         _, _, d_pol, _, helic = pyrf.wavepolarize_means(b_wave, b_bgd)
@@ -11347,6 +12332,18 @@ class WaverageTestCase(unittest.TestCase):
 
 @ddt
 class WaveletTestCase(unittest.TestCase):
+    def test_wavelet_f_min(self):
+        # Log-spaced frequencies from a positive f_min; f_min unused with a
+        # linear spacing
+        inp = generate_ts(64.0, 1024, tensor_order=0)
+
+        for f_min in [0.0, -1.0]:
+            with self.assertRaisesRegex(ValueError, "f_min"):
+                pyrf.wavelet(inp, f=[f_min, 10.0])
+
+        result = pyrf.wavelet(inp, f=[0.0, 10.0], linear=1.0)
+        self.assertTrue(np.isfinite(result.data).any())
+
     def test_wavelet_nan(self):
         # As irf_wavelet, the gap is set to 0 for the FFT and NaN in the output
         # (inf too)
@@ -12002,6 +12999,11 @@ class MovmeanTestCase(unittest.TestCase):
         result = pyrf.movmean(inp, window_size)
         self.assertIsInstance(result, xr.DataArray)
 
+    def test_movmean_one_sample(self):
+        # The default window (2 samples) is checked as a given one
+        with self.assertRaisesRegex(ValueError, "Window size"):
+            pyrf.movmean(generate_ts(64.0, 1, tensor_order=1))
+
     @data(2, 5, 10, 11)
     def test_movmean_values(self, window_size):
         inp = generate_ts(64.0, 100, tensor_order=1)
@@ -12283,6 +13285,13 @@ class SpinEpochTestCase(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(result.data)))
         xr.testing.assert_identical(result.time, inp.time)
 
+    def test_spin_epoch_units(self):
+        # The phase in degrees
+        inp, phase, _, _ = self._signal()
+
+        with self.assertWarnsRegex(UserWarning, "phase is assumed in deg"):
+            pyrf.spin_epoch(inp, phase.assign_attrs(UNITS="rad"))
+
     def test_spin_epoch_periodic(self):
         # A signal synchronous with the spin is its own model (to the
         # interpolation onto the 0.5 deg grid, 0.56 deg per sample at 32 Hz);
@@ -12325,22 +13334,40 @@ class SpinEpochTestCase(unittest.TestCase):
         np.testing.assert_allclose(result.data, expected.data)
 
     @data(
-        ([1.0, 2.0], None, {}),  # not a time series
-        (None, [1.0, 2.0], {}),
-        (generate_ts(8.0, 50, tensor_order=2), None, {}),  # a tensor
-        (None, generate_ts(8.0, 50, tensor_order=1), {}),  # a vector phase
-        (None, None, {"n_spins": 0}),
-        (None, None, {"n_spins": 2.5}),
-        (None, None, {"nan_phase": True}),
+        (
+            [1.0, 2.0],
+            None,
+            {},
+            TypeError,
+            "must be xarray.DataArray",
+        ),  # not a time series
+        (None, [1.0, 2.0], {}, TypeError, "must be xarray.DataArray"),
+        (
+            generate_ts(8.0, 50, tensor_order=2),
+            None,
+            {},
+            ValueError,
+            "scalar or vector",
+        ),  # a tensor
+        (
+            None,
+            generate_ts(8.0, 50, tensor_order=1),
+            {},
+            ValueError,
+            "phase must be a scalar",
+        ),  # a vector phase
+        (None, None, {"n_spins": 0}, ValueError, "n_spins"),
+        (None, None, {"n_spins": 2.5}, ValueError, "n_spins"),
+        (None, None, {"nan_phase": True}, ValueError, "finite values"),
     )
     @unpack
-    def test_spin_epoch_input(self, inp, phase, options):
+    def test_spin_epoch_input(self, inp, phase, options, error, message):
         default_inp, default_phase, _, _ = self._signal(n_spin=3)
         inp = default_inp if inp is None else inp
         phase = default_phase.copy() if phase is None else phase
         if options.pop("nan_phase", False):
             phase.data[3] = np.nan
-        with self.assertRaises((TypeError, ValueError)):
+        with self.assertRaisesRegex(error, message):
             pyrf.spin_epoch(inp, phase, **options)
 
     def test_moving_nanmedian(self):

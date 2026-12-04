@@ -12,6 +12,7 @@ import warnings
 import numpy as np
 
 # Local imports
+from pyrfu._core.units import _check_same_units, _units
 from pyrfu.mms.db_get_variable import db_get_variable
 from pyrfu.pyrf.datetime642iso8601 import datetime642iso8601
 
@@ -176,18 +177,15 @@ def _common_attrs(attrs_list, skip=()):
 def _check_flux(*inps):
     r"""ValueError unless the inputs (DataArrays) have the same units, a
     differential particle flux, as the flux of the EIS files,
-    1/(cm^2 s sr keV) (counts are ' ', cps 1/s). Inputs without UNITS (built
-    by hand) are not checked."""
+    1/(cm^2 s sr keV) (counts are ' ', cps 1/s). Inputs all without UNITS
+    (built by hand) are not checked; one without UNITS differs from a
+    labelled one."""
 
-    units = sorted({inp.attrs["UNITS"] for inp in inps if "UNITS" in inp.attrs})
+    _check_same_units(inps, "inputs")
+    units = _units(inps[0])
 
-    if len(units) > 1:
-        raise ValueError(f"the inputs have different units: {units}")
-
-    if units and "cm^2" not in units[0]:
-        raise ValueError(
-            f"the data must be a flux, 1/(cm^2 s sr keV), not {units[0]!r}"
-        )
+    if units is not None and units.lower() != "1/(cm^2 s sr kev)":
+        raise ValueError(f"the data must be a flux, 1/(cm^2 s sr keV), not {units!r}")
 
 
 def _check_same_attrs(inps, keys, name):

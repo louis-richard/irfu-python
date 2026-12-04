@@ -204,7 +204,9 @@ class ReadLFRDensityTestCase(unittest.TestCase):
         variables = [
             {
                 "epoch": xr.DataArray(pycdfpp.to_tt2000(time[i : i + 3])),
-                "density": xr.DataArray(density[i : i + 3].copy()),
+                "density": xr.DataArray(
+                    density[i : i + 3].copy(), attrs={"UNITS": "cm^-3"}
+                ),
             }
             for i in [3, 0]
         ]
@@ -220,6 +222,7 @@ class ReadLFRDensityTestCase(unittest.TestCase):
 
         np.testing.assert_array_equal(out.time.data, time)
         np.testing.assert_array_equal(out.data, [1.0, np.nan, 3.0, 4.0, 5.0, 6.0])
+        self.assertEqual(out.attrs["UNITS"], "cm^-3")
 
 
 @ddt
@@ -291,7 +294,17 @@ class ReadTNRTestCase(unittest.TestCase):
             .reshape(4, 32)
             .astype(np.uint32),
         }
-        return {k: xr.DataArray(v) for k, v in variables.items()}, time
+        out = {k: xr.DataArray(v) for k, v in variables.items()}
+
+        # The UNITS of the files
+        for name, units in [
+            ("auto", "V^2/Hz"),
+            ("magnetic_spectral_power", "nT/sqrt(Hz)"),
+        ]:
+            for i in [1, 2]:
+                out[f"{name}{i:d}"].attrs["UNITS"] = units
+
+        return out, time
 
     @classmethod
     def _tnr_l2(cls, sensor, n_sweeps):
@@ -325,6 +338,11 @@ class ReadTNRTestCase(unittest.TestCase):
         np.testing.assert_array_equal(
             out.data, np.tile(np.arange(1.0, 6.0)[:, None], n_freq)
         )
+
+        # The units of the files, the frequencies in kHz
+        units = {4: "V^2/Hz", 7: "nT/sqrt(Hz)"}
+        self.assertEqual(out.attrs["UNITS"], units[sensor])
+        self.assertEqual(out.frequency.attrs["UNITS"], "kHz")
 
     def test_read_tnr_missing_band_and_empty_sweep(self):
         # Sweep 2 misses band 1 (NaN there), sweep 3 has no power (skipped):

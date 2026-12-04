@@ -9,7 +9,7 @@ from xarray import DataArray
 
 # Local imports
 from pyrfu._core.frames import _check_frames, _frame_attrs
-from pyrfu._core.units import _attrs, _ratio, _units
+from pyrfu._core.units import _attrs, _check_same_units, _ratio, _units
 from pyrfu.pyrf.cross import cross
 from pyrfu.pyrf.dot import dot
 from pyrfu.pyrf.resample import resample
@@ -33,7 +33,8 @@ def c_4_k(r_list: Sequence[DataArray]) -> Sequence[DataArray]:
     ------
     ValueError
         If r_list doesn't have 4 elements, or if the positions are in
-        different coordinate systems (``COORDINATE_SYSTEM``).
+        different coordinate systems (``COORDINATE_SYSTEM``) or units
+        (``UNITS``).
 
     Notes
     -----
@@ -46,6 +47,7 @@ def c_4_k(r_list: Sequence[DataArray]) -> Sequence[DataArray]:
 
     # The common coordinate system of the positions (checked)
     frame = _check_frames({"r_list": r_list})
+    _check_same_units(r_list, "positions")
 
     # Positions on the times of the first spacecraft (the differences keep
     # only the common times)

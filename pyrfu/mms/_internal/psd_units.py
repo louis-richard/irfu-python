@@ -30,15 +30,25 @@ def _mass_ratio(inp):
 
 def _data_and_units(inp):
     r"""Data and units of a distribution (Dataset with a data variable) or of
-    a spectrum (DataArray)."""
+    a spectrum (DataArray). Raises ValueError without ``UNITS``: the values
+    of a distribution mean nothing without them."""
 
     if isinstance(inp, Dataset):
-        return inp.data.data, inp.data.attrs["UNITS"]
+        data = inp.data.data
+        attrs = inp.data.attrs
+    elif isinstance(inp, DataArray):
+        data = inp.data
+        attrs = inp.attrs
+    else:
+        raise TypeError("inp must be a xarray.Dataset or xarray.DataArray")
 
-    if isinstance(inp, DataArray):
-        return inp.data, inp.attrs["UNITS"]
+    if attrs.get("UNITS") is None:
+        raise ValueError(
+            "The distribution has no UNITS attribute: set it to the units of "
+            "its values (e.g. 's^3/cm^6' or 'keV/(cm^2 s sr keV)')"
+        )
 
-    raise TypeError("inp must be a xarray.Dataset or xarray.DataArray")
+    return data, attrs["UNITS"]
 
 
 def _energy(inp, data):

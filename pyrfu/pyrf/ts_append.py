@@ -10,24 +10,8 @@ import xarray as xr
 from xarray import DataArray, Dataset
 
 # Local imports
-from pyrfu._core.time_attrs import _is_time_attr
-
-
-def _append_attrs(attrs0: dict, attrs1: dict, n_0: int, n_1: int) -> dict:
-    # The time-dependent attributes of both inputs (the rule of time_clip) are
-    # appended, those missing in the second input left out (as dist_append);
-    # the others are those of the first input
-    out = {}
-
-    for k, attr in attrs0.items():
-        other = attrs1.get(k)
-
-        if not _is_time_attr(k, attr, n_0):
-            out[k] = attr
-        elif isinstance(other, np.ndarray) and other.shape == (n_1, *attr.shape[1:]):
-            out[k] = np.concatenate([attr, other])
-
-    return out
+from pyrfu._core.time_attrs import _append_attrs
+from pyrfu._core.units import _check_same_units
 
 
 def _n_times(inp: DataArray | Dataset) -> int:
@@ -134,6 +118,13 @@ def ts_append(
         axis of each time: a DataArray if it is the same at all times, else a
         Dataset as `ts_spectr`.
 
+    Raises
+    ------
+    TypeError
+        If an input is a skymap (use `pyrfu.pyrf.dist_append`).
+    ValueError
+        If the inputs have different units (``UNITS``).
+
     Notes
     -----
     The time series must be in the correct time order. The other coordinates
@@ -144,8 +135,16 @@ def ts_append(
 
     """
 
+    # Skymaps (time, energy, phi, theta) have their own routine
+    for inp in [inp0, inp1]:
+        if isinstance(inp, Dataset) and "idx1" in inp.dims:
+            raise TypeError("ts_append does not append skymaps: use pyrf.dist_append")
+
     # An input without time samples (e.g. from a file without records) is
     # skipped, so that the coordinates of the other one are kept
+    if inp0 is not None and inp1 is not None:
+        _check_same_units([inp0, inp1], "inputs")
+
     if inp0 is None or (inp1 is not None and _n_times(inp0) == 0):
         out = inp1
     elif inp1 is None or _n_times(inp1) == 0:

@@ -10,6 +10,8 @@ import xarray as xr
 from xarray import DataArray, Dataset
 
 # Local imports
+from pyrfu._core.units import _check_units
+
 from ..pyrf.ts_scalar import ts_scalar
 from .correct_edp_probe_timing import correct_edp_probe_timing
 from .dft_time_shift import dft_time_shift
@@ -148,6 +150,9 @@ def probe_fields(
 
     if not isinstance(v6, DataArray):
         raise TypeError("v6 must be a xarray.DataArray")
+
+    # The probe potentials in V (the fields in mV/m from distances in m)
+    _check_units(v6, "V", "v6")
 
     if v6.ndim != 2 or v6.shape[1] != 6:
         raise ValueError("v6 must have the potentials of the six probes (time, 6)")

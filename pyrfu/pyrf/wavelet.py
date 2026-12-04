@@ -105,7 +105,7 @@ def wavelet(
     TypeError
         If linear keyword argument is not bool or float.
     ValueError
-        If input is not 1D or 2D.
+        If input is not 1D or 2D, or f_min is not positive (log spacing).
 
     Notes
     -----
@@ -181,6 +181,9 @@ def wavelet(
             np.linspace(scale_max, scale_min, scale_number, dtype=np.float64)
         )
     else:
+        if f_min <= 0:
+            raise ValueError(f"f_min must be positive, not {f_min} Hz")
+
         scale_number = n_freqs
         scale_min = np.log10(f_nyq / f_max)
         scale_max = np.log10(f_nyq / f_min)

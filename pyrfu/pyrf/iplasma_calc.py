@@ -108,6 +108,13 @@ def iplasma_calc(
     out : dict
         Hashtable with everything.
 
+    Notes
+    -----
+    The number of electrons in the Debye sphere is :math:`n_d = (4 \pi / 3)
+    n_e \lambda_D^3`; irfu-matlab irf_plasma_calc gives :math:`2 n_e
+    \lambda_D^3`, :math:`3 / (2 \pi)` of it. The Spitzer resistivity uses
+    the Coulomb logarithm :math:`\ln (8 \pi n_e \lambda_D^3)`.
+
     """
 
     if b_0 is None:
@@ -159,8 +166,8 @@ def iplasma_calc(
     l_i = cel / w_pp
     # Debye length scale, sqrt(2) needed because of Vte definition
     l_d = v_te / (w_pe * np.sqrt(2))
-    # number of e- in Debye sphere
-    n_d = l_d * ep0 * m_e * v_te**2 / q_e**2
+    # Number of electrons in the Debye sphere
+    n_d = 4 * np.pi / 3 * n_e * l_d**3
 
     f_pe = w_pe / (2 * np.pi)  # Hz
     f_ce = w_ce / (2 * np.pi)
@@ -179,7 +186,7 @@ def iplasma_calc(
     # Spitzer resistivity
     eta = np.pi * q_e**2 * np.sqrt(m_e)
     eta /= (4 * np.pi * ep0) ** 2 * (q_e * t_e) ** (3 / 2)
-    eta *= np.log(4 * np.pi * n_d)
+    eta *= np.log(8 * np.pi * n_e * l_d**3)
     # resistive scale
     r_col = eta / (mu0 * v_a)
 

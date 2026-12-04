@@ -40,11 +40,18 @@ def struct_func(inp, scales, order):
     Raises
     ------
     ValueError
-        If the scales are not integers between 1 and len(inp) - 1 (or none).
+        If the scales are not integers between 1 and len(inp) - 1 (or none),
+        or inp has fewer than 4 samples for the default scales.
 
     """
 
     if scales is None:
+        if len(inp) < 4:
+            raise ValueError(
+                f"The default scales (1 to len(inp) // 2 - 1) need 4 samples at "
+                f"least, inp has {len(inp)}"
+            )
+
         scales = np.arange(1, len(inp) // 2)
 
     scales = np.atleast_1d(scales)

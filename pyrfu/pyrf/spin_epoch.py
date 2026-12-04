@@ -8,6 +8,8 @@ import xarray as xr
 from scipy import interpolate
 
 # Local imports
+from pyrfu._core.units import _check_units
+
 from .filt import filt
 
 # Phase bins per degree of the spin epoch (0.5 deg)
@@ -153,6 +155,8 @@ def spin_epoch(inp, phase, f_cut: float | None = None, n_spins: int = 31):
 
     if not is_int or n_spins < 1:
         raise ValueError(f"n_spins must be a positive integer, not {n_spins!r}")
+
+    _check_units(phase, "deg", "phase")
 
     if f_cut is not None:
         inp = filt(inp, f_cut, 0.0, 5)

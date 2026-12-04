@@ -1771,9 +1771,10 @@ class PlotSpectrTestCase(unittest.TestCase):
         # Gouraud: the mesh at the 50 x 8 points (51 x 9 edges with "auto")
         self.assertEqual(self._image(ax).get_coordinates().shape, (8, 50, 2))
 
-        # An unknown keyword raises matplotlib's error
+        # An unknown keyword raises matplotlib's error (the same with
+        # matplotlib 3.9)
         _, ax = plt.subplots(1)
-        with self.assertRaises((AttributeError, TypeError)):
+        with self.assertRaisesRegex(AttributeError, "unexpected keyword argument"):
             plot.plot_spectr(ax, self.inp, cmin=1.0)
 
     def test_plot_spectr_dataset(self):

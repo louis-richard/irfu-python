@@ -5,7 +5,8 @@
 import numpy as np
 
 # Local imports
-from pyrfu.mms._internal.vdf_bins import _check_same_bins, _like, _units, _values
+from pyrfu._core.units import _COUNTS, _check_units, _units
+from pyrfu.mms._internal.vdf_bins import _check_same_bins, _like, _values
 
 
 def vdf_error(vdf, counts):
@@ -64,6 +65,7 @@ def vdf_error(vdf, counts):
     """
 
     _check_same_bins(vdf, counts, "counts")
+    _check_units(counts, _COUNTS, "counts")
 
     f_data = np.asarray(_values(vdf), dtype=np.float64)
     n_counts = np.asarray(_values(counts), dtype=np.float64)

@@ -84,8 +84,8 @@ def eis_pad(
         range and in its data gaps, as :func:`pyrfu.mms.feeps_pitch_angles`)
         or a constant direction.
     energy : array_like, Optional
-        Energy range to include in the calculation: the channels with their
-        lower or upper edge in it. Default is all the channels.
+        Energy range to include in the calculation: the channels overlapping
+        it (also the channel containing it). Default is all the channels.
     pa_width : int, Optional
         Size of the pitch angle bins, in degrees, a divisor of 180. Default is
         15.
@@ -180,9 +180,7 @@ def eis_pad(
     e_minu = inp_allt.energy.data - e_minu_w
     e_plus = inp_allt.energy.data + e_plus_w
 
-    cond_low = np.logical_and(e_minu >= energy[0], e_minu <= energy[1])
-    cond_hig = np.logical_and(e_plus >= energy[0], e_plus <= energy[1])
-    ener_idx = np.where(np.logical_or(cond_low, cond_hig))[0]
+    ener_idx = np.where((e_minu <= energy[1]) & (e_plus >= energy[0]))[0]
 
     if ener_idx.size == 0:
         raise ValueError(f"No energy channel in the energy range {energy}")

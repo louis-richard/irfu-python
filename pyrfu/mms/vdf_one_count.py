@@ -5,7 +5,8 @@
 import numpy as np
 
 # Local imports
-from pyrfu.mms._internal.vdf_bins import _check_same_bins, _like, _units, _values
+from pyrfu._core.units import _COUNTS, _check_units, _units
+from pyrfu.mms._internal.vdf_bins import _check_same_bins, _like, _values
 
 
 def vdf_one_count(vdf, counts, *, n: float = 1.0):
@@ -22,8 +23,9 @@ def vdf_one_count(vdf, counts, *, n: float = 1.0):
     Parameters
     ----------
     vdf : xarray.Dataset or xarray.DataArray
-        Skymap distribution (or its time average), or a spectrum, e.g. the
-        FEEPS omni-directional intensity (`pyrfu.mms.feeps_omni`).
+        Skymap distribution (or its time average), its pitch-angle
+        distribution (`get_pitch_angle_dist`), or a spectrum, e.g. the FEEPS
+        omni-directional intensity (`pyrfu.mms.feeps_omni`).
     counts : xarray.Dataset or xarray.DataArray
         Its counts (``vdf_counts``, or their sum over the same windows; for
         FEEPS, the "counts" of `pyrfu.mms.feeps_omni`), at the same times.
@@ -83,6 +85,17 @@ def vdf_one_count(vdf, counts, *, n: float = 1.0):
     >>> counts_sum = pyrf.average_vdf(counts_i, 5, method="sum")
     >>> one_count_avg = mms.vdf_one_count(vdf_avg, counts_sum)
 
+    One-count level of the pitch-angle distribution: the distribution
+    averaged over the directions of each pitch-angle bin, and their counts
+    summed
+
+    >>> b_dmpa = mms.get_data("b_dmpa_fgm_brst_l2", tint, 1)
+    >>> pad_i = mms.get_pitch_angle_dist(vdf_i, b_dmpa, angles=12)
+    >>> counts_pad = mms.get_pitch_angle_dist(
+    ...     counts_i, b_dmpa, angles=12, meanorsum="sum"
+    ... )
+    >>> one_count_pad = mms.vdf_one_count(pad_i, counts_pad)
+
     Level of 2 counts per bin, the floor of the fast survey distributions
 
     >>> vdf_e = mms.get_data("pde_fpi_fast_l2", tint, 1)
@@ -101,6 +114,7 @@ def vdf_one_count(vdf, counts, *, n: float = 1.0):
         raise ValueError(f"n must be positive and finite, not {n}")
 
     _check_same_bins(vdf, counts, "counts")
+    _check_units(counts, _COUNTS, "counts")
 
     f_data = np.asarray(_values(vdf), dtype=np.float64)
     n_counts = np.asarray(_values(counts), dtype=np.float64)

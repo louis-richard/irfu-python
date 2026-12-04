@@ -6,6 +6,9 @@ import numpy as np
 from xarray import Dataset
 
 # Local imports
+from pyrfu._core.units import _COUNTS, _check_units
+from pyrfu.mms._internal.vdf_bins import _check_same_bins
+
 from ..pyrf.average_vdf import _average_windows
 
 
@@ -42,17 +45,16 @@ def vdf_movmean(vdf, n_pts: int, counts: Dataset | None = None):
         integer.
     ValueError
         If `n_pts` is not odd or not between 1 and the number of
-        distributions, or `counts` does not have the times and the shape of
-        `vdf`.
+        distributions, `counts` does not have the times and the shape of
+        `vdf`, or the energies of `vdf` change within a window.
 
     Notes
     -----
     The NaN bins have no data and are left out of the mean; a bin without
-    data in a window is NaN (see :ref:`api-mms-vdf-nan`). The bins are
-    averaged as they are: with alternating energy tables (FPI burst), the
-    channel i of one table is averaged with the channel i of the other, at
-    another energy, and the energies are averaged too; use `vdf_einterp`
-    first to average on one table. `pyrfu.pyrf.average_vdf` averages over
+    data in a window is NaN (see :ref:`api-mms-vdf-nan`). The distributions
+    of a window must be on the same energies: interpolate distinct
+    alternating energy tables (FPI burst early in the mission) onto their
+    union first with `vdf_einterp`. `pyrfu.pyrf.average_vdf` averages over
     consecutive blocks instead, at a lower time resolution.
 
     See Also
@@ -90,10 +92,8 @@ def vdf_movmean(vdf, n_pts: int, counts: Dataset | None = None):
         if not isinstance(counts, Dataset):
             raise TypeError("counts must be a xarray.Dataset")
 
-        if counts.data.shape != vdf.data.shape or not np.array_equal(
-            counts.time.data, vdf.time.data
-        ):
-            raise ValueError("counts must have the times and the shape of vdf")
+        _check_same_bins(vdf, counts, "counts")
+        _check_units(counts, _COUNTS, "counts")
 
     # Windows centred on each distribution, shrinking at the ends
     half = n_pts // 2

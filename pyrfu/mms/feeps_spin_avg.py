@@ -129,4 +129,5 @@ def feeps_spin_avg(
         dims=["time", "energy"],
         attrs={**flux_omni.attrs},
     )
+    spin_avg_flux.energy.attrs = dict(flux_omni.energy.attrs)
     return spin_avg_flux

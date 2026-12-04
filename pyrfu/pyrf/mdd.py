@@ -145,10 +145,10 @@ def mdd(
     out = xr.Dataset(
         {
             "eig_val": (["time", "idx"], lam, _attrs({}, units)),
-            "n_max": (["time", "comp"], vectors[0], attrs),
-            "n_mid": (["time", "comp"], vectors[1], attrs),
-            "n_min": (["time", "comp"], vectors[2], attrs),
-            "dim": (["time", "idx"], dim),
+            "n_max": (["time", "comp"], vectors[0], {**attrs, "UNITS": ""}),
+            "n_mid": (["time", "comp"], vectors[1], {**attrs, "UNITS": ""}),
+            "n_min": (["time", "comp"], vectors[2], {**attrs, "UNITS": ""}),
+            "dim": (["time", "idx"], dim, {"UNITS": ""}),
         },
         coords={"time": time, "idx": np.arange(3), "comp": ["x", "y", "z"]},
     )

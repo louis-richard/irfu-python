@@ -203,6 +203,65 @@ class DownloadDataTestCase(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             module._make_path(file, var, "url/", "/Volumes/maven/remote/data")
 
+    def test_make_path_date(self):
+        # Year and month folders from the date field of the name, with or
+        # without a descriptor (KP), a time (IUV) or a version (labels)
+        module = importlib.import_module("pyrfu.maven.download_data")
+
+        with tempfile.TemporaryDirectory() as root:
+            for name, inst, level in [
+                ("mvn_kp_insitu_20150101_v26_r01.tab", "kp", "insitu"),
+                ("mvn_mag_l2_2015001pc_20150101_v01_r01.sts", "mag", "l2"),
+                ("mvn_mag_l2_2015001pc1s_20150101_v01_r01.xml", "mag", "l2"),
+                ("mvn_swi_l2_coarsearc3d_20150101_v02_r00.cdf", "swi", "l2"),
+                ("mvn_euv_l3_daily_20150101_v18_r01.cdf", "euv", "l3"),
+                (
+                    "mvn_iuv_l1b_apoapse-orbit00497-fuv_20150101T002041_v13_r01"
+                    ".fits.gz",
+                    "iuv",
+                    "l1b",
+                ),
+                (
+                    "mvn_iuv_l1b_apoapse-orbit00497-fuv_20150101T002041.xml",
+                    "iuv",
+                    "l1b",
+                ),
+            ]:
+                with self.subTest(name=name):
+                    var = {"inst": inst, "level": level}
+                    out_path, _, _ = module._make_path(
+                        {"file_name": name}, var, "url/", root
+                    )
+                    self.assertEqual(
+                        out_path, os.path.join(root, inst, level, "2015", "01")
+                    )
+
+            # A name with a separator or a drive (Windows) would be written
+            # outside the data folder: refused
+            for name in [
+                "../mvn_kp_insitu_20150101_v26_r01.tab",
+                r"..\mvn_kp_insitu_20150101_v26_r01.tab",
+                "C:mvn_kp_insitu_20150101_v26_r01.tab",
+            ]:
+                with (
+                    self.subTest(name=name),
+                    self.assertRaisesRegex(ValueError, "Invalid file name"),
+                ):
+                    module._make_path(
+                        {"file_name": name},
+                        {"inst": "kp", "level": "insitu"},
+                        "url/",
+                        root,
+                    )
+
+            with self.assertRaisesRegex(ValueError, "No date"):
+                module._make_path(
+                    {"file_name": "mvn_kp_insitu_v26_r01.tab"},
+                    {"inst": "kp", "level": "insitu"},
+                    "url/",
+                    root,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

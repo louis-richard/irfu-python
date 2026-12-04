@@ -141,10 +141,13 @@ def vdf_spectr(vdf, kind: str | None = None, indices=None):
         vdf.time.data, _coordinate(coord), spec, comp_name=name, attrs=attrs
     )
 
+    # The axis with the attributes (units) of that of vdf: the variable
+    # energy of the Dataset (time-varying azimuths or energies)
     if isinstance(out, xr.Dataset):
         out.data.attrs = dict(vdf.data.attrs)
         out.attrs = dict(vdf.attrs)
-    elif name != "energy":
-        out[name].attrs["UNITS"] = "deg"
+        out.energy.attrs = dict(vdf[name].attrs)
+    else:
+        out[name].attrs = dict(vdf[name].attrs)
 
     return out

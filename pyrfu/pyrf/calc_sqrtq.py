@@ -7,6 +7,7 @@ import xarray as xr
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frame_is
 from pyrfu.pyrf.ts_scalar import ts_scalar
 
 
@@ -15,17 +16,23 @@ def calc_sqrtq(p_xyz: DataArray) -> DataArray:
 
     .. math::
 
-        \sqrt{Q} = \sqrt{\frac{P_{12}^2 + P_{13}^2 + P_{23}^2}
-        {P_\perp^2 + 2 P_\perp P_\parallel}}
+        \sqrt{Q} = \sqrt{\frac{P_{12}^2 + P_{13}^2 + P_{23}^2
+        + (P_{22} - P_{33})^2 / 4}{P_\perp^2 + 2 P_\perp P_\parallel}}
 
     with :math:`P_\parallel = P_{11}` and
-    :math:`P_\perp = (P_{22} + P_{33}) / 2`.
+    :math:`P_\perp = (P_{22} + P_{33}) / 2`, i.e.
+    :math:`Q = 1 - 4 I_2 / ((I_1 - P_\parallel)(I_1 + 3 P_\parallel))` with
+    the invariants :math:`I_1` (trace) and :math:`I_2` (sum of the principal
+    minors) of the pressure tensor. It does not depend on the choice of the
+    perpendicular axes; with :math:`P_{22} = P_{33}` ("pp" of
+    :func:`pyrfu.mms.rotate_tensor`) only the off-diagonal terms remain.
 
     Parameters
     ----------
     p_xyz : DataArray
         Time series of the pressure tensor in field-aligned coordinates, the
-        parallel direction first (e.g., mms.rotate_tensor(p, "fac", b, "pp")).
+        parallel direction first (e.g., mms.rotate_tensor(p, "fac", b)), any
+        perpendicular axes.
 
     Returns
     -------
@@ -37,7 +44,8 @@ def calc_sqrtq(p_xyz: DataArray) -> DataArray:
     TypeError
         If input is not a xarray.DataArray.
     ValueError
-        If input is not a time series of a tensor (n_time, 3, 3).
+        If input is not a time series of a tensor (n_time, 3, 3), or if its
+        ``COORDINATE_SYSTEM`` is not field-aligned (FAC).
 
     References
     ----------
@@ -80,6 +88,9 @@ def calc_sqrtq(p_xyz: DataArray) -> DataArray:
     if not p_xyz.data.ndim == 3 or p_xyz.shape[1] != 3 or p_xyz.shape[2] != 3:
         raise ValueError("p_xyz must be a time series of a tensor")
 
+    # Field-aligned coordinates, the parallel direction first
+    _check_frame_is(p_xyz, ["fac"], "p_xyz")
+
     # Parallel and perpendicular components
     p_para: np.ndarray = p_xyz.data[:, 0, 0]
     p_perp: np.ndarray = (p_xyz.data[:, 1, 1] + p_xyz.data[:, 2, 2]) / 2
@@ -89,7 +100,9 @@ def calc_sqrtq(p_xyz: DataArray) -> DataArray:
     p_13: np.ndarray = p_xyz.data[:, 0, 2]
     p_23: np.ndarray = p_xyz.data[:, 1, 2]
 
-    sqrt_q: np.ndarray = np.sqrt(p_12**2 + p_13**2 + p_23**2)
+    # Off-diagonal terms and difference of the perpendicular diagonal terms
+    p_d: np.ndarray = p_xyz.data[:, 1, 1] - p_xyz.data[:, 2, 2]
+    sqrt_q: np.ndarray = np.sqrt(p_12**2 + p_13**2 + p_23**2 + p_d**2 / 4)
     sqrt_q /= np.sqrt(p_perp**2 + 2 * p_perp * p_para)
     # Dimensionless (no UNITS)
     sqrt_q_ts: DataArray = ts_scalar(p_xyz.time.data, sqrt_q, {"UNITS": ""})

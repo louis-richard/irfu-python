@@ -104,6 +104,7 @@ Coordinate systems
    xyz_frame
    mva
    mva_gui
+   mva_nested
    mean
    eb_nrf
    lmn
@@ -182,6 +183,7 @@ Multi-spacecraft methods
    c_4_drifts_fluid
    jz
    c_4_v
+   c_4_v_gui
    c_4_v_xcorr
    mdd
    st_diff
@@ -200,6 +202,8 @@ Plasma parameters
    iplasma_calc
    plasma_beta
    dynamic_press
+   energy_to_speed
+   speed_to_energy
    e_vxb
    edb
    vht

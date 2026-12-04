@@ -6,7 +6,9 @@ import numpy as np
 import xarray as xr
 
 # Local imports
+from pyrfu._core.kinematics import _energy_to_speed
 from pyrfu.mms._internal.psd_units import (
+    _data_and_units,
     _factor,
     _is_relativistic,
     _mass_ratio,
@@ -14,7 +16,6 @@ from pyrfu.mms._internal.psd_units import (
 )
 from pyrfu.mms._internal.vdf_bins import (
     _band_solid_angles,
-    _energy_to_speed,
     _mass,
     _phi_edges,
     _speed_edges,
@@ -67,7 +68,7 @@ def _omni_frame(vdf, v_frame, energy, n_mc, random_state, sc_pot):
     # A non-relativistic phase-space density (FPI, HPCA, EIS) as the
     # relativistic one at the energies of its bins, back at the new energies
     convert = not _is_relativistic(vdf) and (
-        str(vdf.data.attrs.get("UNITS", "")).lower() in _PSD
+        str(_data_and_units(vdf)[1]).lower() in _PSD
     )
 
     if convert:
@@ -243,7 +244,10 @@ def vdf_omni(
     attrs = {**vdf.data.attrs, **vdf.attrs}
     attrs = {k: attrs[k] for k in sorted(attrs)}
 
-    out = ts_spectr(time, energy, omni, attrs=attrs)
+    # The energies in the units of those of vdf (eV), also for a new grid
+    out = ts_spectr(
+        time, energy, omni, attrs=attrs, coords_attrs={"energy": dict(vdf.energy.attrs)}
+    )
 
     # Time varying energies (alternating tables): units on the data variable
     # and the other attributes global, as for vdf

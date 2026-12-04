@@ -5,6 +5,9 @@
 import numpy as np
 import xarray as xr
 
+# Local imports
+from pyrfu._core.units import _attrs, _units
+
 # Pitch-angle bins of the four channels at 0 and 180 degrees, 11.25 degrees
 # wide: channel 1 the closest to 0 and to 180 degrees (irfu-matlab)
 _D_ANGLE = 180.0 / 16.0
@@ -102,7 +105,7 @@ def edi_amb_pad(amb, error: bool = False):
         "delta_pitchangle_minus": np.full(len(_CENTRES), 0.5 * _D_ANGLE),
         "delta_pitchangle_plus": np.full(len(_CENTRES), 0.5 * _D_ANGLE),
     }
-    out.data.attrs = {"UNITS": fluxes[0].attrs.get("UNITS")}
+    out.data.attrs = _attrs({}, _units(fluxes[0]))
     out.energy.attrs = {"UNITS": "eV"}
     out.theta.attrs = {"UNITS": "deg"}
 

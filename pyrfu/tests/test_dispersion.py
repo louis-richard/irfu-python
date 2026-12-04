@@ -165,6 +165,11 @@ class OneFluidDispersionTestCase(unittest.TestCase):
         self.assertIsInstance(result[1], xr.DataArray)
         self.assertIsInstance(result[2], xr.DataArray)
 
+        # Angular frequencies in rad/s, wavenumbers in 1/m
+        for w_vec in result:
+            self.assertEqual(w_vec.attrs["UNITS"], "rad/s")
+            self.assertEqual(w_vec.k.attrs["UNITS"], "1/m")
+
     @data(
         ({"n": 10e6, "t": 10.0, "gamma": 1.0}, {"n": 10e6, "t": 10.0, "gamma": 1.0}),
         (

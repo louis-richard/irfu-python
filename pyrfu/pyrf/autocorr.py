@@ -102,5 +102,6 @@ def autocorr(
         out_data = out_data[:, 0]
 
     out = xr.DataArray(out_data, coords=coords, dims=dims, attrs=_attrs({}, units))
+    out["lag"].attrs["UNITS"] = "s"
 
     return out

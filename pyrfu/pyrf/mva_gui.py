@@ -3,6 +3,9 @@
 
 """Contributed by Atlas Silverhult."""
 
+# Built-in imports
+from typing import Any
+
 # 3rd party imports
 import matplotlib.pyplot as plt
 import numpy as np
@@ -10,287 +13,247 @@ from matplotlib import dates, gridspec
 from matplotlib.widgets import Button, SpanSelector
 
 # Local imports
-from .mva import mva
+from .mva import _oriented, mva
 from .new_xyz import new_xyz
 from .norm import norm
-from .time_clip import time_clip
+from .time_clip import _time_interval, time_clip
 
 __all__ = ["mva_gui"]
 
+_LEGEND: dict[str, Any] = {
+    "ncol": 1,
+    "loc": "center left",
+    "frameon": True,
+    "framealpha": 1,
+    "bbox_to_anchor": (1, 0.5),
+}
 
-def mva_gui(inp):
-    r"""GUI to interactively perform minimum variance analysis (MVA) on
-    time series data by selecting the time interval to apply MVA on.
-    The return of this function is a callback to the GUI object
-    and class attributes like the minimum variance direction vector are accesable
-    through this callback by the method get_minvar().
 
+def _units_label(axis, inp):
+    r"""Units of inp as the label of the y axis, if it has any."""
+
+    if inp.attrs.get("UNITS"):
+        axis.set_ylabel(f"[{inp.attrs['UNITS']}]")
+
+
+def mva_gui(inp, *, flag: str = "mvar"):
+    r"""Interactive minimum variance analysis (MVA): select a time interval
+    with the mouse on the upper panel to compute its MVA frame.
 
     Parameters
     ----------
     inp : xarray.DataArray
-        Time series of the quantity to load into GUI and perform MVA on.
+        Time series of a vector (time, 3), e.g. the magnetic field.
+    flag : {"mvar", "<bn>=0", "td"}, Optional
+        Constraint of the MVA, see `pyrfu.pyrf.mva`. Default is "mvar".
 
     Returns
     -------
-    mva_callback :
-        Returns MvaGui object to access attributes. In order to keep
-        GUI responsive and interactive, a reference to this object is needed.
+    out : MvaGui
+        The GUI. Keep a reference to it while using it (the figure stops
+        responding otherwise). After a selection, its attributes tint (start
+        and end of the selection, numpy.datetime64), lamb (variances along L,
+        M and N) and lmn (L, M and N as the columns), and its method
+        get_minvar() (N), give the results; None (RuntimeError for
+        get_minvar()) before a selection or after Reset. Its method
+        select(tint) selects a time interval as with the mouse.
+
+    Notes
+    -----
+    The signs of the eigenvectors are arbitrary: L and M are taken with their
+    largest component positive, and N = L x M. A selection of less than 4
+    samples is ignored (the variance matrix of 3 samples, in a plane, has a
+    zero minimum variance). The middle panel shows the whole time series in the
+    LMN frame of the selection (shaded), the lower panels the hodograms of the
+    selection (+ at its start).
+
+    See Also
+    --------
+    pyrfu.pyrf.mva
+
+    Examples
+    --------
+    >>> from pyrfu import mms, pyrf
+
+    Magnetic field across the magnetopause
+
+    >>> tint = ["2015-10-16T13:05:30.000", "2015-10-16T13:06:00.000"]
+    >>> b_xyz = mms.get_data("b_gse_fgm_brst_l2", tint, 1)
+
+    Select the crossing on the upper panel, then get its normal
+
+    >>> gui = pyrf.mva_gui(b_xyz)
+    >>> normal = gui.get_minvar()
+
+    Or select it from the code
+
+    >>> gui.select(["2015-10-16T13:05:42.000", "2015-10-16T13:05:48.000"])
 
     """
 
-    mva_callback = MvaGui(inp)
+    out = MvaGui(inp, flag)
 
-    return mva_callback
+    return out
 
 
-class MvaGui:
-    r"""Class to display and update GUI elements of MVA."""
+# The widgets must stay referenced (they stop responding otherwise)
+class MvaGui:  # pylint: disable=too-many-instance-attributes
+    r"""Figure and results of `pyrfu.pyrf.mva_gui`."""
 
-    def __init__(self, b):
-        # Time series data
-        self.b = b
-        self.t = self.b.time.data
+    def __init__(self, inp, flag: str = "mvar"):
+        # Checks the input and the constraint
+        mva(inp, flag)
 
-        # Figure and GUI
-        self.fig = self.init_fig(self.b)
+        self.b = inp
+        self.t = inp.time.data
+        self.flag = flag
 
-        axreset = self.fig.add_axes([0.91, 0.66, 0.04, 0.03])
-        self.resetbutton = Button(axreset, "Reset", hovercolor="0.75")
-        self.resetbutton.on_clicked(self.reset_selection)
+        # Results of the selection
+        self.tint = None
+        self.lamb = None
+        self.lmn = None
 
-        self.span = SpanSelector(
-            self.fig.axes[0],
-            self.update_onselect,
-            "horizontal",
-            useblit=True,
-            props={"alpha": 0, "facecolor": "black"},
-            interactive=True,
-            minspan=0,
-            drag_from_anywhere=True,
+        self.fig = plt.figure(figsize=(10, 8))
+        grid = gridspec.GridSpec(
+            3, 3, top=0.9, left=0.07, right=0.88, hspace=0.35, wspace=0.4
         )
+        # Time series, LMN frame, hodograms (min/max and interm/max), results
+        for spec in [grid[0, :], grid[1, :], grid[2, 0], grid[2, 1], grid[2, 2]]:
+            self.fig.add_subplot(spec)
 
-        # Normal vec - to be calculated
-        self.minvar = None
-        self.errors = None
+        self.fig.axes[4].axis("off")
 
-    @staticmethod
-    def init_fig(b_xyz):
-        r"""Initialize figure window with time series. Returns figure object
-        to access the axes.
-        """
-
-        fig = plt.figure(figsize=(10, 8))
-        legend_options = {
-            "ncol": 1,
-            "loc": "center left",
-            "frameon": True,
-            "framealpha": 1,
-            "bbox_to_anchor": (1, 0.5),
-        }
-        gs = gridspec.GridSpec(
-            3, 3, top=0.9, left=0.05, right=0.9, hspace=0.3, wspace=0.35
-        )
-        # Time series data
-        ax1 = fig.add_subplot(gs[0, :])
-
-        # MVA transformed frame
-        fig.add_subplot(gs[1, :])
-
-        # Min/Max hodogram
-        fig.add_subplot(gs[2, 0])
-
-        # Interm/Max hodogram
-        fig.add_subplot(gs[2, 1])
-
-        # Text display
-        ax5 = fig.add_subplot(gs[2, 2])
-        ax5.axis("off")
-
-        # Plot b_xyz in the first axis
         # pyrfu.plot imports pyrfu.pyrf: imported here, not with pyrfu.pyrf
         from ..plot import plot_line  # pylint: disable=import-outside-toplevel
 
-        plot_line(ax1, b_xyz)
-        plot_line(ax1, norm(b_xyz), color="black")
-        ax1.set_ylabel("$B$ [nT]")
+        ax_inp = self.fig.axes[0]
+        plot_line(ax_inp, inp)
+        plot_line(ax_inp, norm(inp), color="black")
+        _units_label(ax_inp, inp)
+        ax_inp.set_title("Select the interval of the MVA")
+        ax_inp.legend(["x", "y", "z", "abs"], **_LEGEND)
 
-        ax1.set_title("Time series for magnetic field")
-        b_labels = ["$B_x$", "$B_y$", "$B_z$", "$|B|$"]
-        ax1.legend(b_labels, **legend_options)
-        return fig
+        axreset = self.fig.add_axes((0.9, 0.66, 0.06, 0.03))
+        self.resetbutton = Button(axreset, "Reset", hovercolor="0.75")
+        self.resetbutton.on_clicked(self.reset_selection)
+
+        # The handles of the span selector, at 0 (1970) until a selection,
+        # would extend the time axis
+        xlim = ax_inp.get_xlim()
+        self.span = SpanSelector(
+            ax_inp,
+            self.update_onselect,
+            "horizontal",
+            useblit=True,
+            props={"alpha": 0.2, "facecolor": "gold"},
+            interactive=True,
+            drag_from_anywhere=True,
+        )
+        ax_inp.set_xlim(xlim)
 
     def reset_selection(self, event=None):  # pylint: disable=unused-argument
-        r"""Resets MVA selection. Event is passed on from button click but has
-        no meaning or use here.
-        """
+        r"""Clears the selection and its results."""
 
-        ax3 = self.fig.axes[2]
-        ax4 = self.fig.axes[3]
-        ax5 = self.fig.axes[4]
         self.span.set_visible(False)
-        self.update_fig(self.b)
-        ax3.clear()
-        ax4.clear()
-        for txt in ax5.texts:
-            txt.set_visible(False)
 
-        # No selection, no normal
-        self.minvar = None
-        plt.draw()
+        for axis in self.fig.axes[1:5]:
+            axis.clear()
+
+        self.fig.axes[4].axis("off")
+        self.tint = None
+        self.lamb = None
+        self.lmn = None
+        self.fig.canvas.draw_idle()
+
+    def select(self, tint):
+        r"""Selects the time interval tint (str in ISO 8601 format or
+        numpy.datetime64), as with the mouse."""
+
+        t_num = dates.date2num(np.array(_time_interval(tint)))
+        self.span.extents = tuple(t_num)
+        self.span.set_visible(True)
+        self.update_onselect(*t_num)
 
     def update_onselect(self, tmin, tmax):
-        r"""This function is called when a span is selected with spanselector."""
+        r"""MVA of the selection from tmin to tmax (Matplotlib dates)."""
 
-        indmin, indmax = np.searchsorted(dates.date2num(self.t), (tmin, tmax))
-        indmax = min(len(self.t) - 1, indmax)
+        tint = [
+            np.datetime64(dates.num2date(tmin).replace(tzinfo=None), "ns"),
+            np.datetime64(dates.num2date(tmax).replace(tzinfo=None), "ns"),
+        ]
+        inp_clip = time_clip(self.b, tint)
 
-        region_t = self.t[indmin:indmax]
+        if len(inp_clip.time) < 4:
+            return
 
-        # convert times to datetime64
-        tmin = np.datetime64(dates.num2date(tmin).replace(tzinfo=None))
-        tmax = np.datetime64(dates.num2date(tmax).replace(tzinfo=None))
+        _, lamb, lmn = mva(inp_clip, self.flag)
 
-        b_xyz_clip = time_clip(self.b, [tmin, tmax])
-        if len(region_t) >= 2:
-            self.update_fig(b_xyz_clip)
-            self.fig.canvas.draw_idle()
+        self.tint = tint
+        self.lamb = lamb
+        self.lmn = _oriented(lmn)
+        self.update_fig(new_xyz(inp_clip, self.lmn, "lmn"))
+        self.fig.canvas.draw_idle()
 
-    @staticmethod
-    def force_positive(mva_frame, b_xyz):
-        r"""Force maximum variance direction to be positive."""
+    def update_fig(self, inp_lmn):
+        r"""Plots the time series in the LMN frame, the hodograms of the
+        selection inp_lmn and the results."""
 
-        frame = mva_frame[2]
-        frame[:, 0] *= np.sign(max(frame[:, 0], key=abs))
-
-        # Keep frame right-handed
-        frame[:, 2] = np.cross(frame[:, 0], frame[:, 1])
-        b_lmn = new_xyz(b_xyz, frame, "lmn")
-        return b_lmn, mva_frame[1], frame
-
-    def update_fig(self, b_xyz_clip):
-        r"""Update figure based on the clipped time series"""
-
-        legend_options = {
-            "ncol": 1,
-            "loc": "center left",
-            "frameon": True,
-            "framealpha": 1,
-            "bbox_to_anchor": (1, 0.5),
-        }
-
-        # Perform MVA on the clipped time series
-        b_lmn_clip, lamb_clip, frame_clip = self.force_positive(
-            mva(b_xyz_clip), b_xyz_clip
-        )
-
-        # Pick out time series for each component of the new magnetic field
-        b_1 = b_lmn_clip[:, 0]
-        b_2 = b_lmn_clip[:, 1]
-        b_3 = b_lmn_clip[:, 2]
-
-        # Pick out each eigenvector as the columns of frame_clip
-        v1 = frame_clip[:, 0]
-        v2 = frame_clip[:, 1]
-        v3 = frame_clip[:, 2]
-
-        # Define axse of figure
-        ax2 = self.fig.axes[1]
-        ax3 = self.fig.axes[2]
-        ax4 = self.fig.axes[3]
-        ax5 = self.fig.axes[4]
-
-        # Clear axis graphs from previous selection
-        ax2.clear()
-        ax3.clear()
-        ax4.clear()
-
-        # Plot b in MVA frame given by frame_clip
-        b_new = new_xyz(self.b, frame_clip, "lmn")
+        # pyrfu.plot imports pyrfu.pyrf: imported here, not with pyrfu.pyrf
         from ..plot import plot_line  # pylint: disable=import-outside-toplevel
 
-        plot_line(ax2, b_new)
-        plot_line(ax2, norm(b_new), color="black")
-        b2_labels = ["max", "interm", "min", "abs"]
-        ax2.legend(b2_labels, **legend_options)
-        ax2.set_ylabel("$B$ [nT]")
-        ax2.set_title("MVA frame")
+        ax_lmn, ax_min, ax_int, ax_txt = self.fig.axes[1:5]
 
-        # Update B3/B1 hodogram
-        ax3.axis("equal")
-        ax3.plot(b_3, b_1, c="black")
-        ax3.set_ylabel("max")
-        ax3.set_xlabel("min")
+        for axis in [ax_lmn, ax_min, ax_int, ax_txt]:
+            axis.clear()
 
-        # Update B2/B1 hodogram
-        ax4.axis("equal")
-        ax4.plot(b_2, b_1, c="black")
-        ax4.set_ylabel("max")
-        ax4.set_xlabel("interm")
+        b_lmn = new_xyz(self.b, self.lmn, "lmn")
+        plot_line(ax_lmn, b_lmn)
+        plot_line(ax_lmn, norm(b_lmn), color="black")
+        ax_lmn.axvspan(*dates.date2num(self.tint), color="gold", alpha=0.2)
+        ax_lmn.legend(["max", "interm", "min", "abs"], **_LEGEND)
+        _units_label(ax_lmn, self.b)
+        ax_lmn.set_title("MVA frame of the selection")
 
-        # Text
-        for txt in ax5.texts:
-            txt.set_visible(False)
+        for axis, i_x in [(ax_min, 2), (ax_int, 1)]:
+            axis.plot(inp_lmn.data[:, i_x], inp_lmn.data[:, 0], color="black")
+            axis.plot(inp_lmn.data[0, i_x], inp_lmn.data[0, 0], "k+", ms=10)
+            axis.set_xlabel(["max", "interm", "min"][i_x])
+            axis.set_ylabel("max")
+            axis.set_aspect("equal", adjustable="datalim")
 
-        val_textstring = (
-            f"$\\lambda_1$ = {np.round(lamb_clip[0], 2)}\n"
-            f"$\\lambda_2$ = {np.round(lamb_clip[1], 2)}\n"
-            f"$\\lambda_3$ = {np.round(lamb_clip[2], 2)}"
-        )
-        ratio_textstring = (
-            f"\n"
-            f"$\\lambda_1 / \\lambda_2$ ="
-            f" {np.round(lamb_clip[0] / lamb_clip[1], 1)}\n"
-            f"$\\lambda_2 / \\lambda_3$ = {np.round(lamb_clip[1] / lamb_clip[2], 1)}"
-        )
-        vec_textstring = (
-            f"\n"
-            f"$x_1$ = {np.round(v1, 2)}\n"
-            f"$x_2$ = {np.round(v2, 2)}\n"
-            f"$x_3$ = {np.round(v3, 2)}"
-        )
-        fontsize = "large"
-        ax5.text(
-            0,
-            1,
-            val_textstring,
-            fontsize=fontsize,
-            ha="left",
-            va="top",
-            transform=ax5.transAxes,
-        )
-        ax5.text(
-            0,
-            0.5,
-            ratio_textstring,
-            fontsize=fontsize,
-            ha="left",
-            va="center",
-            transform=ax5.transAxes,
-        )
-        ax5.text(
-            0,
-            0,
-            vec_textstring,
-            fontsize=fontsize,
-            ha="left",
-            va="center",
-            transform=ax5.transAxes,
+        lamb = self.lamb
+
+        # Ratios inf for a zero variance (e.g. a constant component)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratios = lamb[:2] / lamb[1:]
+
+        text = (
+            f"$\\lambda_1$ = {lamb[0]:.3g}\n"
+            f"$\\lambda_2$ = {lamb[1]:.3g}\n"
+            f"$\\lambda_3$ = {lamb[2]:.3g}\n\n"
+            f"$\\lambda_1 / \\lambda_2$ = {ratios[0]:.2g}\n"
+            f"$\\lambda_2 / \\lambda_3$ = {ratios[1]:.2g}\n\n"
         )
 
-        # Set minimum variance vector
-        self.minvar = v3
+        for i, name in enumerate(["L", "M", "N"]):
+            text += f"{name} = {np.array2string(self.lmn[:, i], precision=2)}\n"
 
-        return b_lmn_clip, lamb_clip, frame_clip
+        ax_txt.axis("off")
+        ax_txt.text(0, 1, text, ha="left", va="top", transform=ax_txt.transAxes)
 
     def get_minvar(self):
-        r"""Access the minimum varience direction vector from mva_gui_class object
-        via this method.
+        r"""Minimum variance direction N of the selection.
+
+        Raises
+        ------
+        RuntimeError
+            If no interval is selected.
+
         """
 
-        if self.minvar is not None:
-            out = self.minvar
-        else:
+        if self.lmn is None:
             raise RuntimeError("Normal has not been calculated yet")
+
+        out = self.lmn[:, 2].copy()
 
         return out

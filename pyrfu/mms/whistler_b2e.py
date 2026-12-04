@@ -61,8 +61,8 @@ def whistler_b2e(b2, freq, theta_k, b_mag, n_e):
     Returns
     -------
     e2 : ndarray or xarray.DataArray
-        Electric field power in (mV/m)^2 Hz^{-1}, with the shape (and for a
-        spectrogram the coordinates) of b2.
+        Electric field power in (mV/m)^2 Hz^{-1}, with the shape of b2 (and
+        its coordinates for a DataArray).
 
     Raises
     ------
@@ -85,8 +85,6 @@ def whistler_b2e(b2, freq, theta_k, b_mag, n_e):
         _check_units(inp, units, name)
 
     freq = np.asarray(freq, dtype=float)
-    is_spectrogram = isinstance(b2, xr.DataArray) and b2.ndim == 2
-
     if isinstance(b2, xr.DataArray):
         b2_data = b2.data
     else:
@@ -124,7 +122,7 @@ def whistler_b2e(b2, freq, theta_k, b_mag, n_e):
     e2 = (constants.speed_of_light**2 / n2) * e_temp1 / e_temp2 * b2_data
     e2 *= 1e-12
 
-    if is_spectrogram:
+    if isinstance(b2, xr.DataArray):
         e2 = xr.DataArray(
             e2, coords=b2.coords, dims=b2.dims, attrs={"UNITS": "(mV/m)^2/Hz"}
         )

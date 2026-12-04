@@ -6,12 +6,8 @@ import numpy as np
 import xarray as xr
 
 # Local imports
-from pyrfu.mms._internal.vdf_bins import (
-    _energy_to_speed,
-    _kinetic_energy,
-    _mass,
-    _sc_pot,
-)
+from pyrfu._core.kinematics import _energy_to_speed
+from pyrfu.mms._internal.vdf_bins import _kinetic_energy, _mass, _sc_pot
 from pyrfu.pyrf.resample import resample
 
 
@@ -35,6 +31,26 @@ def _rotation_matrices(rotation, time):
         return rotation
 
     raise ValueError("rotation must be a 3x3 matrix or (time, 3, 3) matrices")
+
+
+def _directions(vdf, rotation=None):
+    r"""Unit vectors of the particle velocities of the bins of a skymap (time,
+    1, phi, theta, 3), minus the look directions, rotated by `rotation`."""
+
+    n_t = len(vdf.time)
+    phi = np.deg2rad(np.broadcast_to(vdf.phi.data, (n_t, vdf.data.shape[2])))
+    theta = np.deg2rad(np.asarray(vdf.theta.data, dtype=np.float64))
+    phi = phi[:, np.newaxis, :, np.newaxis]
+    theta = theta[np.newaxis, np.newaxis, :]
+
+    # Particle velocity is minus the look direction
+    u_xyz = [
+        -np.sin(theta) * np.cos(phi),
+        -np.sin(theta) * np.sin(phi),
+        -np.cos(theta) * np.ones_like(phi),
+    ]
+    u_xyz = np.stack(np.broadcast_arrays(*u_xyz), axis=-1)
+    return np.einsum("tij,tepqj->tepqi", _rotation_matrices(rotation, vdf.time), u_xyz)
 
 
 def vdf_velocity(vdf, sc_pot=None, rotation=None):
@@ -88,27 +104,12 @@ def vdf_velocity(vdf, sc_pot=None, rotation=None):
 
     """
 
-    n_t = len(vdf.time)
     energy = np.broadcast_to(
         np.asarray(vdf.energy.data, dtype=np.float64), vdf.data.shape[:2]
     )
     energy = _kinetic_energy(vdf, energy, _sc_pot(vdf, sc_pot))
     speed = _energy_to_speed(energy, _mass(vdf)) / 1e3
-
-    phi = np.deg2rad(np.broadcast_to(vdf.phi.data, (n_t, vdf.data.shape[2])))
-    theta = np.deg2rad(np.asarray(vdf.theta.data, dtype=np.float64))
-    phi = phi[:, np.newaxis, :, np.newaxis]
-    theta = theta[np.newaxis, np.newaxis, :]
-
-    # Particle velocity is minus the look direction
-    speed = -speed[..., np.newaxis, np.newaxis]
-    v_xyz = [
-        speed * np.sin(theta) * np.cos(phi),
-        speed * np.sin(theta) * np.sin(phi),
-        speed * np.cos(theta) * np.ones_like(phi),
-    ]
-    v_xyz = np.stack(np.broadcast_arrays(*v_xyz), axis=-1)
-    v_xyz = np.einsum("tij,tepqj->tepqi", _rotation_matrices(rotation, vdf.time), v_xyz)
+    v_xyz = speed[..., np.newaxis, np.newaxis, np.newaxis] * _directions(vdf, rotation)
 
     out = xr.Dataset(
         {

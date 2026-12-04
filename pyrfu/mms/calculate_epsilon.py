@@ -6,8 +6,16 @@ import numpy as np
 from xarray import DataArray, Dataset
 
 # Local imports
+from pyrfu._core.kinematics import _energy_to_speed
+from pyrfu._core.units import _check_units
 from pyrfu.mms._internal.psd_units import _is_relativistic, _relativistic_factor
-from pyrfu.mms._internal.vdf_bins import _charge, _energy_to_speed, _mass
+from pyrfu.mms._internal.vdf_bins import (
+    _band_solid_angles,
+    _charge,
+    _energy_edges,
+    _mass,
+)
+from pyrfu.mms.vdf_convert import vdf_convert
 from pyrfu.pyrf.resample import resample
 from pyrfu.pyrf.ts_scalar import ts_scalar
 
@@ -28,14 +36,8 @@ def _get_si_vdf(vdf: Dataset) -> np.ndarray:
         Particle distribution in SI units (s^3 m^-6).
     """
 
-    if vdf.data.attrs["UNITS"] == "s^3/km^6":
-        out = vdf.data.data.copy() * 1e-18
-    elif vdf.data.attrs["UNITS"] == "s^3/m^6":
-        out = vdf.data.data.copy()
-    elif vdf.data.attrs["UNITS"] == "s^3/cm^6":
-        out = vdf.data.data.copy() * 1e12
-    else:
-        raise ValueError("Invalid units for vdf.")
+    # Any units of vdf_convert (ValueError for the others)
+    out = vdf_convert(vdf, "s^3/m^6").data.data
 
     if not _is_relativistic(vdf):
         out = out * _relativistic_factor(vdf, out)
@@ -54,17 +56,6 @@ def _same_bins(values_1, values_2) -> bool:
         return False
 
     return bool(np.array_equal(values_1, values_2))
-
-
-def _energy_bin_edges(energy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    r"""Upper/lower energy-bin edges for a single 1-D energy table."""
-    temp0 = 2 * energy[0] - energy[1]
-    tempend = 2 * energy[-1] - energy[-2]
-    energy_all = np.concatenate(([temp0], energy, [tempend]))
-    diff_en_all = np.diff(energy_all)
-    energy_upper = 10 ** (np.log10(energy + diff_en_all[1:] / 2))
-    energy_lower = 10 ** (np.log10(energy - diff_en_all[:-1] / 2))
-    return energy_upper, energy_lower
 
 
 def calculate_epsilon(
@@ -122,6 +113,19 @@ def calculate_epsilon(
     TypeError
         If en_channels is not a list.
 
+    Notes
+    -----
+    The integral is the sum over the bins of :math:`|f - f_{model}| v^2
+    \Delta v \, \Delta\Omega`: :math:`\Delta v` from the edges of the energy
+    channels (the ``delta_energy_minus/plus`` attributes, else the midpoints
+    between the channels) corrected for the spacecraft potential, and
+    :math:`\Delta\Omega = \Delta\phi \, \Delta(\cos\theta)` the solid angle
+    of each bin, from the ``delta_phi_minus/plus`` and
+    ``delta_theta_minus/plus`` attributes (degrees) when present (e.g. the
+    uneven polar rings of the FEEPS skymaps), else half the spacing of the
+    grid. irfu-matlab weights the bins by :math:`\sin\theta \, \Delta\theta
+    \, \Delta\phi` at their centres, 0.16 % more on the 11.25 degree FPI
+    grid.
 
     Examples
     --------
@@ -130,6 +134,10 @@ def calculate_epsilon(
     >>> eps = mms.calculate_epsilon(vdf, model_vdf, n_s, sc_pot, **options)
 
     """
+
+    # The density in cm^-3 and the potential in V (the factors below)
+    _check_units(n_s, "cm^-3", "n_s")
+    _check_units(sc_pot, "V", "sc_pot")
 
     # Resample sc_pot
     sc_pot = resample(sc_pot, n_s)
@@ -163,8 +171,6 @@ def calculate_epsilon(
     model_vdf_data = _get_si_vdf(model_vdf)
 
     energy = vdf.energy.data.astype(np.float64)
-    phi = vdf.phi.data
-    theta = vdf.theta.data
 
     # NaNs (e.g., fill values) don't contribute to the integral
     vdf_diff = np.abs(vdf_data - model_vdf_data)
@@ -187,32 +193,8 @@ def calculate_epsilon(
 
     int_energies = np.arange(energy_range[0], energy_range[1])
 
-    flag_same_e = np.sum(np.abs(vdf.attrs["energy0"] - vdf.attrs["energy1"])) < 1e-4
-
-    # Energy widths may be missing, or set to None (e.g., by get_dist)
-    energy_minus = vdf.attrs.get("delta_energy_minus")
-    energy_plus = vdf.attrs.get("delta_energy_plus")
-    flag_delta_e = energy_minus is not None and energy_plus is not None
-
-    # Upper and lower energy edges of the channels
-    if flag_delta_e:
-        energy_upper = energy + energy_plus
-        energy_lower = energy - energy_minus
-    elif flag_same_e:
-        # extrapolate one bin before the first and after the last energy column
-        temp0 = 2 * energy[:, 0] - energy[:, 1]
-        tempend = 2 * energy[:, -1] - energy[:, -2]
-        diff_en_all = np.diff(np.column_stack([temp0, energy, tempend]), axis=1)
-        energy_upper = 10 ** (np.log10(energy + diff_en_all[:, 1:] / 2))
-        energy_lower = 10 ** (np.log10(energy - diff_en_all[:, :-1] / 2))
-    else:
-        energy_upper0, energy_lower0 = _energy_bin_edges(np.ravel(vdf.attrs["energy0"]))
-        energy_upper1, energy_lower1 = _energy_bin_edges(np.ravel(vdf.attrs["energy1"]))
-
-        # esteptable flags which table (0 or 1) applies at each time step
-        step_table = np.ravel(vdf.attrs["esteptable"])[:, None] == 1
-        energy_upper = np.where(step_table, energy_upper1, energy_upper0)
-        energy_lower = np.where(step_table, energy_lower1, energy_lower0)
+    # Lower and upper energy edges of the channels (eV)
+    energy_lower, energy_upper = _energy_edges(vdf)
 
     def _speed_corrected(energy_):
         # Relativistic speed after correction for the spacecraft potential;
@@ -225,13 +207,11 @@ def calculate_epsilon(
     delta_v = _speed_corrected(energy_upper) - _speed_corrected(energy_lower)
 
     # Weights of the integral over velocity space: v^2 dv (time, energy) and
-    # sin(theta) dphi dtheta (theta); phi as (time, phi) or (phi,)
-    delta_ang = np.deg2rad(np.median(np.diff(np.atleast_2d(phi)[0, :])))
-    delta_ang *= np.deg2rad(np.median(np.diff(theta)))
+    # the solid angle of each bin (time, phi, theta)
     w_v = (velocity**2 * delta_v)[:, int_energies]
-    w_ang = np.sin(np.deg2rad(theta)) * delta_ang
+    w_ang = _band_solid_angles(vdf)
 
-    epsilon = np.einsum("tepk,te,k->t", vdf_diff[:, int_energies, ...], w_v, w_ang)
+    epsilon = np.einsum("tepk,te,tpk->t", vdf_diff[:, int_energies, ...], w_v, w_ang)
 
     # Times without data in the channels used: NaN, not 0
     epsilon[~np.any(finite[:, int_energies], axis=(1, 2, 3))] = np.nan

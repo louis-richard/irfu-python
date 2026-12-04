@@ -41,6 +41,7 @@ from botocore.exceptions import (
     ResponseStreamingError,
 )
 from ddt import data, ddt, idata, unpack
+from s3transfer.exceptions import RetriesExceededError
 from scipy import constants
 from scipy.special import gammainc
 
@@ -391,6 +392,20 @@ class CalcEpsilonTestCase(unittest.TestCase):
         eps = mms.calculate_epsilon(vdf, model, n_s, sc_pot)
         np.testing.assert_allclose(eps.data, 0.5, rtol=0.01)
 
+    def test_calc_epsilon_feeps_rings(self):
+        # Uneven polar bins (the four FEEPS rings, 0-35, 35-90, 90-145 and
+        # 145-180 deg): the solid angles of the delta_theta widths, so that a
+        # zero model gives 1/2 with the density of psd_moments
+        sky = mms.feeps_skymap(_feeps_skymap_case("brst", 256))
+        sky = pyrf.time_clip(sky, [sky.time.data[0], sky.time.data[0]])
+        sc_pot = pyrf.ts_scalar(sky.time.data, np.zeros(1), {"UNITS": "V"})
+        n_s = mms.psd_moments(sky, sc_pot)[0]
+        model = sky.copy(deep=True)
+        model.data.data[...] = 0.0
+
+        eps = mms.calculate_epsilon(sky, model, n_s, sc_pot)
+        np.testing.assert_allclose(eps.data, 0.5, rtol=1e-10)
+
     def test_calc_epsilon_no_data(self):
         # A time without data: NaN, not 0
         vdf, n_s = self._maxwellian("attrs", False)
@@ -420,16 +435,21 @@ class CalcEpsilonTestCase(unittest.TestCase):
         self.assertGreater(np.max(np.abs(eps(1, 10.0) - eps(1, 5.0))), 1e-6)
 
     def test_calc_epsilon_units_and_channels(self):
-        # The same in any units of phase-space density (ValueError for
-        # others); fewer channels, less difference; a relativistic phase-space
-        # density as it is (FPI ones converted: 1e-4 for 1 keV protons)
+        # The same in any units of vdf_convert (ValueError for others), e.g.
+        # the HPCA spelling or a differential energy flux; fewer channels,
+        # less difference; a relativistic phase-space density as it is (FPI
+        # ones converted: 1e-4 for 1 keV protons)
         vdf, n_s = self._maxwellian()
         sc_pot = pyrf.ts_scalar(vdf.time.data, np.zeros(4))
         model = vdf.copy(deep=True)
         model.data.data[...] = 0.0
         expected = mms.calculate_epsilon(vdf, model, n_s, sc_pot).data
 
-        for units, scale in [("s^3/m^6", 1e12), ("s^3/km^6", 1e30)]:
+        vdf_def = mms.vdf_convert(vdf, "keV/(cm^2 s sr keV)")
+        eps = mms.calculate_epsilon(vdf_def, model, n_s, sc_pot)
+        np.testing.assert_allclose(eps.data, expected, rtol=1e-12)
+
+        for units, scale in [("s^3/m^6", 1e12), ("s^3/km^6", 1e30), ("cm^-6 s^3", 1)]:
             vdf_u = vdf.copy(deep=True)
             model_u = model.copy(deep=True)
             vdf_u.data.data[...] *= scale
@@ -438,8 +458,8 @@ class CalcEpsilonTestCase(unittest.TestCase):
             eps = mms.calculate_epsilon(vdf_u, model_u, n_s, sc_pot)
             np.testing.assert_allclose(eps.data, expected, rtol=1e-12)
 
-        model.data.attrs["UNITS"] = "keV/(cm^2 s sr keV)"
-        with self.assertRaisesRegex(ValueError, "units"):
+        model.data.attrs["UNITS"] = "counts"
+        with self.assertRaisesRegex(ValueError, "Units not supported"):
             mms.calculate_epsilon(vdf, model, n_s, sc_pot)
         model.data.attrs["UNITS"] = "s^3/cm^6"
 
@@ -453,6 +473,33 @@ class CalcEpsilonTestCase(unittest.TestCase):
         eps = mms.calculate_epsilon(vdf, model, n_s, sc_pot)
         self.assertFalse(np.allclose(eps.data, expected, rtol=1e-6, atol=0.0))
         np.testing.assert_allclose(eps.data, expected, rtol=1e-3)
+
+    def test_calc_epsilon_units(self):
+        # The moments and the potential in the units of the factors of
+        # make_model_kappa and calculate_epsilon: others warn
+        vdf, n_s = self._maxwellian()
+        time = vdf.time.data
+        v_xyz = pyrf.ts_vec_xyz(time, np.tile([200.0, 0.0, 0.0], (4, 1)))
+        t_s = pyrf.ts_scalar(time, np.full(4, 1000.0))
+        sc_pot = pyrf.ts_scalar(time, np.full(4, 8.0))
+        model = mms.make_model_kappa(vdf, n_s, v_xyz, t_s, 30.0, sc_pot=sc_pot)
+
+        for inp, name, units in [
+            (n_s, "n_s", "m^-3"),
+            (sc_pot, "sc_pot", "mV"),
+            (v_xyz, "v_xyz_s", "m/s"),
+            (t_s, "t_s", "K"),
+        ]:
+            inp.attrs["UNITS"] = units
+
+            with self.assertWarnsRegex(UserWarning, f"{name} is assumed"):
+                mms.make_model_kappa(vdf, n_s, v_xyz, t_s, 30.0, sc_pot=sc_pot)
+
+            if name in ["n_s", "sc_pot"]:
+                with self.assertWarnsRegex(UserWarning, f"{name} is assumed"):
+                    mms.calculate_epsilon(vdf, model, n_s, sc_pot)
+
+            del inp.attrs["UNITS"]
 
     def test_calc_epsilon_corrected_grid(self):
         # The energies of vdf are corrected for sc_pot (E + q V), then checked
@@ -519,7 +566,10 @@ class CalcEpsilonTestCase(unittest.TestCase):
             return _rel_speed(np.clip(e_kin - 25.0, 0.0, None))
 
         w_v = speed(energy) ** 2 * (speed(energy + e_plus) - speed(energy - e_minus))
-        w_ang = np.sin(np.deg2rad(vdf.theta.data)) * np.deg2rad(11.25) ** 2
+        # Solid angles of the 11.25 deg bins, dphi dcos(theta)
+        theta = np.deg2rad(vdf.theta.data)
+        half = np.deg2rad(11.25) / 2
+        w_ang = np.deg2rad(11.25) * (np.cos(theta - half) - np.cos(theta + half))
         # The classical phase-space density, as relativistic (speeds and volumes)
         f_si = vdf.data.data[0] * 1e12 * _rel_factor(energy)[:, None, None]
         expected = np.sum(f_si * w_v[:, None, None] * w_ang[None, None, :]) / 2e6
@@ -2039,6 +2089,11 @@ class EisCombineProtonSpecTestCase(unittest.TestCase):
             {"Mission_group": "MMS", "Data_version": ["v4.6.100", "v4.6.101"]},
         )
 
+        # A telescope labelled as a flux and the others without UNITS
+        phx.t0.attrs["UNITS"] = "1/(cm^2 s sr keV)"
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            mms.eis_combine_proton_spec(phx, ext)
+
     def test_eis_combine_proton_spec_array_attrs(self):
         # Array attributes compared as arrays: kept when equal, both when not
         e_phx = np.array([11.9, 17.1, 23.4, 30.7, 40.5, 53.0, 68.4])
@@ -2187,10 +2242,11 @@ class EisMomentsTestCase(unittest.TestCase):
             mms.eis_moments(flux)
 
     def test_eis_moments_units(self):
-        # Fluxes only
+        # Differential particle fluxes per keV only (not counts, count rates,
+        # energy fluxes or fluxes per eV), with the energies in keV
         flux = self._maxwellian_flux(constants.proton_mass)
 
-        for units in ["1/s", " "]:
+        for units in ["1/s", " ", "keV/(cm^2 s sr keV)", "1/(cm^2 s sr eV)"]:
             flux.attrs["UNITS"] = units
 
             with self.subTest(units=units), self.assertRaisesRegex(ValueError, "flux"):
@@ -2198,6 +2254,11 @@ class EisMomentsTestCase(unittest.TestCase):
 
         flux.attrs["UNITS"] = "1/(cm^2 s sr keV)"
         np.testing.assert_allclose(mms.eis_moments(flux)[0].data, 1.0, rtol=1e-4)
+
+        flux.energy.attrs["UNITS"] = "eV"
+
+        with self.assertWarnsRegex(UserWarning, "energy is assumed in keV"):
+            mms.eis_moments(flux)
 
     def test_eis_moments_channel_sum(self):
         # Sums over the channels and their widths (Simpson's rule between the
@@ -2548,6 +2609,14 @@ class EisSkymapTestCase(unittest.TestCase):
         out.energy.attrs = {"UNITS": "keV"}
         return out
 
+    def test_eis_skymap_energy_units(self):
+        # The energies are assumed in keV (made eV): others warn
+        ang_ang = self._ang_ang([0.0])
+        ang_ang.energy.attrs["UNITS"] = "eV"
+
+        with self.assertWarnsRegex(UserWarning, "energy is assumed in keV"):
+            mms.eis_skymap(ang_ang, to_psd=False)
+
     def test_eis_skymap_units(self):
         # Energies and widths in eV; a single time
         result = mms.eis_skymap(self._ang_ang([0.0]), to_psd=False)
@@ -2765,6 +2834,7 @@ class EisSpecCombineScTestCase(unittest.TestCase):
             dims=["time", "energy"],
             attrs={"delta_energy_plus": energies / 10, "UNITS": "1/(cm^2 s sr keV)"},
         )
+        out.energy.attrs = {"UNITS": "keV"}
 
         if spin_avg:
             return out
@@ -2798,6 +2868,7 @@ class EisSpecCombineScTestCase(unittest.TestCase):
                 self.assertDictEqual(result.attrs["GLOBAL"], {"Project": "STP>MMS"})
                 self.assertEqual(result.attrs["UNITS"], omnis[0].attrs["UNITS"])
                 self.assertEqual(result.attrs["species"], "proton")
+                self.assertEqual(result.energy.attrs["UNITS"], "keV")
 
         # Names that differ by more than the spacecraft: none
         omnis[0].attrs["FIELDNAM"] = "mms2_epd_eis_brst_l2_extof_proton_P4_flux_omni"
@@ -2951,6 +3022,21 @@ class EisPadTestCase(unittest.TestCase):
         np.testing.assert_allclose(result.data[:, 11, :], 0.0)
         self.assertTrue(np.all(np.isnan(result.data[:, 3, :])))
 
+    def test_eis_pad_range_in_channel(self):
+        # An energy range inside a channel (90-110 keV around 100 keV): that
+        # channel, as for a range across its lower edge
+        look = np.array(
+            [[0, 0, -1], [0, 0, -1], [0, 0, 1], [1, 0, 0], [1, 0, 0], [1, 0, 0]]
+        )
+        flux = np.zeros((6, 3, 2))
+        flux[0], flux[3] = 4.0, 6.0
+        eis = self._eis(flux, look, np.array([100.0, 200.0]), 10.0, 10.0)
+        result = mms.eis_pad(eis, [0, 0, 1], energy=[95.0, 105.0])
+        expected = mms.eis_pad(eis, [0, 0, 1], energy=[85.0, 105.0])
+
+        np.testing.assert_array_equal(result.energy.data, [100.0])
+        np.testing.assert_array_equal(result.data, expected.data)
+
     def test_eis_pad_parallel(self):
         # Telescopes looking along -B and +B are at 0 and 180 degrees, even
         # when the cosine rounds beyond 1
@@ -3079,6 +3165,8 @@ class EisPadSpinAvgTestCase(unittest.TestCase):
         eis_pad = mms.eis_pad(eis, [0, 0, 1])
         result = mms.eis_pad_spin_avg(eis_pad, eis.spin)
         self.assertIsInstance(result, xr.DataArray)
+        self.assertEqual(result.theta.attrs["UNITS"], "deg")
+        self.assertDictEqual(result.energy.attrs, eis_pad.energy.attrs)
 
 
 @ddt
@@ -3429,6 +3517,19 @@ class LoadBrstSegmentsTestCase(unittest.TestCase):
 
 @ddt
 class MakeModelVDFTestCase(unittest.TestCase):
+    def test_make_model_vdf_units(self):
+        # The moments and the potential in the units of the factors: others
+        # warn (the field gives only the directions)
+        vdf = generate_vdf(64.0, 100, (32, 16, 16), species="ions")
+        names = [(1, "sc_pot", "mV"), (2, "n_s", "m^-3"), (3, "v_xyz", "m/s")]
+
+        for i, name, units in names + [(4, "t_xyz", "K")]:
+            inps = [generate_ts(64.0, 100, tensor_order=k) for k in [1, 0, 0, 1, 2]]
+            inps[i].attrs["UNITS"] = units
+
+            with self.assertWarnsRegex(UserWarning, f"{name} is assumed"):
+                mms.make_model_vdf(vdf, *inps)
+
     @data(
         (generate_vdf(64.0, 100, (32, 16, 16), species="ions"), False),
         (generate_vdf(64.0, 100, (32, 16, 16), species="electrons"), False),
@@ -3868,6 +3969,18 @@ class GetGyrophaseDistTestCase(unittest.TestCase):
 
 
 class GetPitchAngleDistTestCase(unittest.TestCase):
+    def test_get_pitch_angle_dist_angles_types(self):
+        # A NumPy number of bins and a tuple of edges, as an int and a list
+        vdf = generate_vdf(64.0, 4, [32, 32, 16])
+        b_xyz = generate_ts(64.0, 4, tensor_order=1)
+
+        for angles, same in [(np.int64(12), 12), ((0.0, 90.0, 180.0), [0, 90, 180])]:
+            with self.subTest(angles=angles):
+                xr.testing.assert_identical(
+                    mms.get_pitch_angle_dist(vdf, b_xyz, angles=angles),
+                    mms.get_pitch_angle_dist(vdf, b_xyz, angles=same),
+                )
+
     def setUp(self):
         # f = (i_energy + 1) (i_theta + 1) on FPI-like angles with B along z:
         # the velocity (minus the look direction) has pitch angle 180 - theta
@@ -4071,15 +4184,14 @@ class HpcaPadTestCase(unittest.TestCase):
         return mms.hpca_pad(*args, elevation=np.full(self.N_PO, 90.0), **kwargs)
 
     @data(True, False)
-    def test_hpca_pad_look_direction_and_pairing(self, centred):
-        # Looking along -x (azimuth 180) with B along +x: particles along B,
-        # pitch angle 0; looking along +x (azimuth 0): 180. The look direction
-        # alternates with the azimuth step in half-spin 0 and is +x in half-spin
-        # 1, so each sample must get the azimuths of its own half-spin and step.
-        # (360, not 0: a half-spin with zero azimuths has none, as IDL SPEDAS.)
-        aze_deg = np.zeros((2, self.N_AZ))
-        aze_deg[0, ::2] = 180.0
-        aze_deg[1] = 360.0
+    def test_hpca_pad_particle_direction_and_pairing(self, centred):
+        # Particles along +x (azimuth 360) with B along +x: pitch angle 0;
+        # along -x (azimuth 180): 180. The direction alternates with the
+        # azimuth step in half-spin 0 and is -x in half-spin 1, so each sample
+        # must get the azimuths of its own half-spin and step. (360, not 0: a
+        # half-spin with zero azimuths has none, as IDL SPEDAS.)
+        aze_deg = np.full((2, self.N_AZ), 180.0)
+        aze_deg[0, ::2] = 360.0
         vdf, saz, aze, b_xyz = self._inputs(aze_deg, centred=centred)
         vdf.attrs["UNITS"] = "cm^-6 s^3"
         pad = self._pad(vdf, saz, aze, b_xyz)
@@ -4124,10 +4236,34 @@ class HpcaPadTestCase(unittest.TestCase):
         np.testing.assert_array_equal(pad.data[~is_par, -1], 1.0)
         self.assertTrue(np.all(np.isnan(pad.data[~is_par, :-1])))
 
+    def test_hpca_pad_as_hpca_skymap(self):
+        # One bin with particles (azimuth 63.75 deg, polar angle 56.25 deg,
+        # pitch angle 68.5 deg with B along +x): the same pitch angle bin with
+        # hpca_pad and with get_pitch_angle_dist of hpca_skymap, the angles of
+        # the files being the particle directions in both. Two fans 180 deg
+        # apart with the same 8 polar angles (the second in reverse order)
+        polar = np.arange(11.25, 180.0, 22.5)
+        polar = np.hstack([polar, polar[::-1]])
+        vdf, saz, aze, b_xyz = self._inputs(
+            30.0 + 11.25 * np.tile(np.arange(self.N_AZ), (2, 1))
+        )
+        aze.data[:, :, 8:] = (aze.data[:, :, 8:] + 180.0) % 360.0
+        vdf.data[...] = 0.0
+        vdf.data[3, 2] = 1.0
+        vdf.attrs.update({"FIELDNAM": "Hydrogen+ Flux", "UNITS": "1/(cm^2 s sr eV)"})
+
+        pad = mms.hpca_pad(vdf, saz, aze, b_xyz, elevation=polar)
+        np.testing.assert_array_equal(np.flatnonzero(pad.data[3] > 0), [4])
+
+        skymap = mms.hpca_skymap(vdf, aze, elevation=polar, to_psd=False)
+        pad_skymap = mms.get_pitch_angle_dist(skymap, b_xyz, verbose=False)
+        pad_skymap = np.nansum(pad_skymap.data.data[0], axis=0)
+        np.testing.assert_array_equal(np.flatnonzero(pad_skymap > 0), [4])
+
     def test_hpca_pad_b_coverage(self):
         # No pitch angle (NaN) after the end of B, as feeps_pitch_angles;
         # before as with B to the end
-        aze_deg = np.full((2, self.N_AZ), 180.0)
+        aze_deg = np.full((2, self.N_AZ), 360.0)
         vdf, saz, aze, b_xyz = self._inputs(aze_deg)
         expected = self._pad(vdf, saz, aze, b_xyz)
 
@@ -4143,8 +4279,8 @@ class HpcaPadTestCase(unittest.TestCase):
     @data((0.0, 1.0, 0), (180.0, 1.0, -1), (0.0, -1.0, -1))
     @unpack
     def test_hpca_pad_polar_angle(self, polar, b_z, pa_bin):
-        # The elevations are the polar angles of the particle velocities (not
-        # flipped as the azimuths): polar 0 with B along +z is pitch angle 0
+        # The elevations are the polar angles of the particle velocities, as
+        # the azimuths their azimuths: polar 0 with B along +z is pitch angle 0
         def b_dir(t_s):
             return np.stack([0 * t_s, 0 * t_s, b_z + 0 * t_s], axis=1)
 
@@ -4154,13 +4290,13 @@ class HpcaPadTestCase(unittest.TestCase):
         np.testing.assert_array_equal(pad.data[:, pa_bin], 1.0)
 
     def test_hpca_pad_b_time(self):
-        # B along +x in half-spin 0 and -x in half-spin 1, looking along -x:
+        # B along +x in half-spin 0 and -x in half-spin 1, particles along +x:
         # pitch angle 0 then 180
         def b_dir(t_s):
             sign = np.where(t_s < 16 * self.D_T, 1.0, -1.0)
             return np.stack([sign, np.zeros_like(t_s), np.zeros_like(t_s)], axis=1)
 
-        aze_deg = np.full((2, self.N_AZ), 180.0)
+        aze_deg = np.full((2, self.N_AZ), 360.0)
         pad = self._pad(*self._inputs(aze_deg, b_dir=b_dir))
 
         np.testing.assert_array_equal(pad.data[1:15, 0], 1.0)
@@ -4169,14 +4305,14 @@ class HpcaPadTestCase(unittest.TestCase):
 
     def test_hpca_pad_energy_range(self):
         # Both ends of elim are included
-        vdf, saz, aze, b_xyz = self._inputs(np.full((2, self.N_AZ), 180.0))
+        vdf, saz, aze, b_xyz = self._inputs(np.full((2, self.N_AZ), 360.0))
         vdf.data[...] = vdf.ccomp.data  # value = energy
         pad = self._pad(vdf, saz, aze, b_xyz, elim=[2.0, 3.0])
 
         np.testing.assert_allclose(pad.data[:, 0], 2.5)
 
     def test_hpca_pad_mismatch(self):
-        vdf, saz, aze, b_xyz = self._inputs(np.full((2, self.N_AZ), 180.0))
+        vdf, saz, aze, b_xyz = self._inputs(np.full((2, self.N_AZ), 360.0))
 
         # aze shifted by 3 samples: not the start nor the centre of a half-spin
         aze_shifted = aze.assign_coords(
@@ -4203,14 +4339,14 @@ class HpcaPadTestCase(unittest.TestCase):
 
     @data(True, False)
     def test_hpca_pad_half_spins_by_time(self, centred):
-        # Looking along -x with B along +x: pitch angle 0 (bin 0). Each
+        # Particles along +x with B along +x: pitch angle 0 (bin 0). Each
         # half-spin is matched with its samples by time, as get_hpca_dist:
         # - half-spin 1 without azimuths (zeros): NaN, as IDL SPEDAS;
         # - aze record 1 missing: half-spin 1 NaN, half-spin 2 with its own
         #   record;
         # - a gap in vdf (3 samples of half-spin 1): half-spin 1 NaN
-        aze_deg = np.full((3, self.N_AZ), 180.0)
-        aze_deg[2] = 360.0  # half-spin 2 looks along +x: bin 11
+        aze_deg = np.full((3, self.N_AZ), 360.0)
+        aze_deg[2] = 180.0  # half-spin 2 particles along -x: bin 11
         vdf, saz, aze, b_xyz = self._inputs(aze_deg, n_spins=3, centred=centred)
 
         zeros = aze.copy()
@@ -4236,7 +4372,7 @@ class HpcaPadTestCase(unittest.TestCase):
         # mms?_hpca_centroid_elevation_angle read from the dataset of vdf (by
         # _hpca_elevations, in mms._internal.epd)
         module = importlib.import_module("pyrfu.mms._internal.epd")
-        vdf, saz, aze, b_xyz = self._inputs(np.full((2, self.N_AZ), 180.0))
+        vdf, saz, aze, b_xyz = self._inputs(np.full((2, self.N_AZ), 360.0))
         vdf.attrs["GLOBAL"] = {"Logical_source": "mms1_hpca_brst_l2_ion"}
         elevation = xr.DataArray(np.full((1, self.N_PO), 90.0), dims=["x", "y"])
 
@@ -4279,7 +4415,7 @@ class GetHpcaDistTestCase(unittest.TestCase):
             100.0 * sample + 10 * anode + energy,
             coords=[t_vdf, np.arange(self.N_PO), [1.0, 2.0]],
             dims=["time", "rcomp", "ccomp"],
-            attrs={"FIELDNAM": "Hydrogen+ Phase Space Density"},
+            attrs={"FIELDNAM": "Hydrogen+ Phase Space Density", "UNITS": "cm^-6 s^3"},
         )
 
         # Half-spin centres (1.5 samples after the first one) or starts
@@ -4411,6 +4547,17 @@ class HpcaSkymapTestCase(unittest.TestCase):
         )
 
         return vdf, aze
+
+    def test_hpca_skymap_units(self):
+        # A flux per unit E/q (divided by the charge): a phase-space density
+        # (the "cm^-6 s^3" of the files) or no UNITS raise ValueError
+        vdf, aze = self._inputs()
+
+        for units in ["cm^-6 s^3", None]:
+            vdf.attrs["UNITS"] = units
+
+            with self.assertRaisesRegex(ValueError, "differential particle flux"):
+                mms.hpca_skymap(vdf, aze, elevation=self.ELEVATION, to_psd=False)
 
     def test_hpca_skymap_bins(self):
         # Look directions (opposite to the particles), 8 azimuths and 2 polar
@@ -4691,6 +4838,41 @@ class Mms4DisplacementTestCase(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"e\[1\] \(GSM\)"):
             mms.fk_power_spectrum_4sc(e_mms, [r_mms[0]] * 4, b_mms, tint)
 
+    def test_mms4_displacement_units(self):
+        # The separations in the units of the positions (they were labelled
+        # km); positions or fields of the spacecraft in different units
+        # refused (as fk_power_spectrum_4sc)
+        time = generate_timeline(16.0, 32)
+        b_mms = [self._constant(time, [0.0, 0.0, 20.0]) for _ in range(4)]
+        r_m = [self._constant(time, 1e3 * np.asarray(o)) for o in self.offsets]
+
+        for r_xyz in r_m:
+            r_xyz.attrs["UNITS"] = "m"
+
+        r_par, r_perp, _ = mms.mms4_displacement(b_mms, r_m)
+        self.assertEqual(r_par.attrs["UNITS"], "m")
+        self.assertEqual(r_perp.attrs["UNITS"], "m")
+
+        r_mixed = [*r_m[:3], r_m[3].assign_attrs(UNITS="km")]
+        tint = [str(time[0]), str(time[-1])]
+
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            mms.mms4_displacement(b_mms, r_mixed)
+
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            mms.fk_power_spectrum_4sc(b_mms, r_mixed, b_mms, tint)
+
+        e_mms = [b_xyz.assign_attrs(UNITS="mV/m") for b_xyz in b_mms]
+        e_mms[1] = e_mms[1].assign_attrs(UNITS="V/m")
+
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            mms.fk_power_spectrum_4sc(e_mms, [r_mixed[3]] * 4, b_mms, tint)
+
+        b_pt = [*b_mms[:3], b_mms[3].assign_attrs(UNITS="pT")]
+
+        with self.assertRaisesRegex(ValueError, "different UNITS"):
+            mms.mms4_displacement(b_pt, r_m)
+
     def test_mms4_displacement_resamples_to_mms1_field(self):
         # Positions at 1 Hz drifting along z at 2 km/s, B at 16 Hz: R is
         # interpolated to the B times of MMS1
@@ -4808,6 +4990,15 @@ class EdiAmbPadTestCase(unittest.TestCase):
             mms.pad_palim(pad, [0.0, 50.0]).data.data[0, 0], [10, 20, 30, 40]
         )
 
+    def test_edi_amb_pad_no_units(self):
+        # Fluxes without UNITS: no UNITS (not None)
+        amb = _edi_amb()
+
+        for name in amb.data_vars:
+            amb[name].attrs.pop("UNITS", None)
+
+        self.assertNotIn("UNITS", mms.edi_amb_pad(amb).data.attrs)
+
     def test_edi_amb_pad_missing(self):
         # Without the four channels, their errors or the energy: ValueError
         amb = _edi_amb()
@@ -4913,6 +5104,15 @@ class ProbeFieldsTestCase(unittest.TestCase):
         self.assertEqual(out.e_probe.attrs["UNITS"], "mV/m")
         self.assertEqual((out.l_spin, out.l_axial), (120.0, 29.2))
         self.assertAlmostEqual(out.d_diag, 60.0 * np.sqrt(2))
+
+    def test_probe_fields_units(self):
+        # The probe potentials are assumed in V: others warn
+        pot = np.random.default_rng(1).normal(size=(20, 6))
+        v6 = self._v6(generate_timeline(8192.0, 20), pot)
+        v6.attrs["UNITS"] = "mV"
+
+        with self.assertWarnsRegex(UserWarning, "v6 is assumed in V"):
+            mms.probe_fields(v6, timing=None)
 
     def test_probe_fields_boom_shortening(self):
         # Effective lengths 96 m and 14.5 m (Pedersen et al. 1998)
@@ -5314,7 +5514,7 @@ class PsdMomentsTestCase(unittest.TestCase):
         # Relativistic speed of a kinetic energy and back, from 1 meV to 1 GeV
         # (beta from 2e-7 to 1 for electrons); 0 eV is at rest; at 1 eV the
         # non-relativistic speed sqrt(2 E / m)
-        vdf_bins = sys.modules["pyrfu.mms._internal.vdf_bins"]
+        vdf_bins = sys.modules["pyrfu._core.kinematics"]
         energy = np.logspace(-3, 9, 49)
 
         for mass in [constants.electron_mass, constants.proton_mass]:
@@ -5378,7 +5578,7 @@ class PsdMomentsTestCase(unittest.TestCase):
             energy0=energy0,
             energy1=energy1,
             esteptable=step_table,
-            attrs={"FIELDNAM": "MMS1 FPI/DIS brstSkyMap dist"},
+            attrs={"FIELDNAM": "MMS1 FPI/DIS brstSkyMap dist", "UNITS": "s^3/cm^6"},
             glob_attrs={
                 "species": "ions",
                 "delta_energy_plus": energy * (np.sqrt(ratio) - 1),
@@ -5386,6 +5586,34 @@ class PsdMomentsTestCase(unittest.TestCase):
             },
         )
         return vdf, pyrf.ts_scalar(time, np.zeros(n_t))
+
+    def test_psd_moments_model_two_tables(self):
+        # A model at the energies at infinity E + q V (make_model_vdf), with
+        # 0 V, gives the moments of the same values at the measured energies
+        # with V: the edges of the channels follow their energies, also with
+        # two energy tables (energy0 and energy1 stay the measured ones); to
+        # 1e-6, the relativistic factor 2 gamma^5 / (gamma + 1) of the
+        # density being taken at the energies of each (gamma - 1 ~ 1e-7)
+        energy1 = 10.0 * (3e4 / 10.0) ** ((np.arange(32) + 0.5) / 31)
+        vdf, _ = self._drifting_maxwellian(1.0, 100.0, [0.0, 0.0, 0.0], 4, energy1)
+        time = vdf.time.data
+        sc_pot = pyrf.ts_scalar(time, np.full(4, 10.0), {"UNITS": "V"})
+        t_xyz = np.tile(100 * np.eye(3), (4, 1, 1))
+        model = mms.make_model_vdf(
+            vdf,
+            pyrf.ts_vec_xyz(time, np.tile([0.0, 0.0, 10.0], (4, 1)), {"UNITS": "nT"}),
+            sc_pot,
+            pyrf.ts_scalar(time, np.ones(4), {"UNITS": "cm^-3"}),
+            pyrf.ts_vec_xyz(time, np.zeros((4, 3)), {"UNITS": "km/s"}),
+            pyrf.ts_tensor_xyz(time, t_xyz, {"UNITS": "eV"}),
+        )
+        measured = model.assign(energy=vdf.energy)
+
+        result = mms.psd_moments(model, sc_pot * 0)
+        expected = mms.psd_moments(measured, sc_pot)
+
+        for res, exp in zip(result, expected):
+            np.testing.assert_allclose(res.data, exp.data, rtol=1e-6, atol=1e-12)
 
     def test_psd_moments_drifting_maxwellian(self):
         v_kms = [200.0, 150.0, -250.0]
@@ -5471,25 +5699,52 @@ class PsdMomentsTestCase(unittest.TestCase):
             self.assertTrue(np.all(np.isfinite(moment.data[0])))
             self.assertTrue(np.all(np.isnan(moment.data[1])))
 
-    @data(("s^3/cm^6", 1.0), ("s^3/m^6", 1e12), ("S^3/KM^6", 1e30), (None, 1.0))
+    @data(("s^3/cm^6", 1.0), ("s^3/m^6", 1e12), ("S^3/KM^6", 1e30))
     @unpack
     def test_psd_moments_units(self, units, scale):
-        # The same Maxwellian in other units, or without UNITS (s^3/cm^6, as
-        # FPI), gives the same moments
+        # The same Maxwellian in other units gives the same moments
         vdf, sc_pot = self._drifting_maxwellian(1.0, 1000.0, [200.0, 150.0, -250.0])
         expected = mms.psd_moments(vdf, sc_pot)
 
         vdf.data.data *= scale
-        vdf.data.attrs.pop("UNITS", None)
-
-        if units is not None:
-            vdf.data.attrs["UNITS"] = units
+        vdf.data.attrs["UNITS"] = units
 
         for result, reference in zip(mms.psd_moments(vdf, sc_pot), expected):
             atol = 1e-10 * np.max(np.abs(reference.data))
             np.testing.assert_allclose(
                 result.data, reference.data, rtol=1e-10, atol=atol
             )
+
+    def test_psd_moments_no_units(self):
+        # Without UNITS: ValueError (it was taken in s^3/cm^6)
+        vdf, sc_pot = self._drifting_maxwellian(1.0, 1000.0, [0.0, 0.0, 0.0])
+        del vdf.data.attrs["UNITS"]
+
+        with self.assertRaisesRegex(ValueError, "no UNITS"):
+            mms.psd_moments(vdf, sc_pot)
+
+    def test_psd_moments_sc_pot_units(self):
+        # The potential is assumed in V: other units warn, in psd_moments,
+        # psd_moments_err (and psd_anisotropy), reduce and the routines of
+        # the bins (vdf_velocity, vdf_flux, ...)
+        vdf, sc_pot = self._drifting_maxwellian(1.0, 1000.0, [0.0, 0.0, 0.0])
+        sc_pot.attrs["UNITS"] = "mV"
+        calls = [
+            (mms.psd_moments, (vdf, sc_pot), {}),
+            (mms.psd_moments_err, (vdf, vdf, sc_pot), {}),
+            (mms.reduce, (vdf, np.eye(3), "1d", "pol"), {"sc_pot": sc_pot}),
+            (mms.vdf_velocity, (vdf,), {"sc_pot": sc_pot}),
+        ]
+
+        for func, args, kwargs in calls:
+            with self.assertWarnsRegex(UserWarning, "sc_pot is assumed in V"):
+                func(*args, **kwargs)
+
+        sc_pot.attrs["UNITS"] = "V"
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            mms.psd_moments(vdf, sc_pot)
 
     @data("keV/(cm^2 s sr keV)", "1/(cm^2 s sr eV)")
     def test_psd_moments_units_flux(self, units):
@@ -5528,20 +5783,21 @@ class PsdMomentsTestCase(unittest.TestCase):
             np.trace(t.data, axis1=1, axis2=2) / 3, 800.0, rtol=0.01
         )
 
-    def test_psd_moments_tables_differ_in_some_channels(self):
-        # Tables that differ in all but one channel use the alternating-table
-        # speed widths (which don't use delta_energy_*): zero delta_energy
-        # widths do not give n = 0
+    def test_psd_moments_alternating_widths(self):
+        # The speed widths from the delta_energy_* widths with alternating
+        # tables too (as vdf_d3v): each time has the moments of the same
+        # distribution on one table
         ratio = (3e4 / 10.0) ** (1 / 31)
         energy1 = 10.0 * ratio ** (np.arange(32) + 0.5)
-        energy1[0] = 10.0
-        vdf, sc_pot = self._drifting_maxwellian(
-            1.0, 1000.0, [200.0, 150.0, -250.0], n_t=4, energy1=energy1
+        v_kms = [200.0, 150.0, -250.0]
+        vdf_alt, sc_pot = self._drifting_maxwellian(
+            1.0, 1000.0, v_kms, n_t=2, energy1=energy1
         )
-        vdf.attrs["delta_energy_plus"] = np.zeros_like(vdf.attrs["delta_energy_plus"])
-        vdf.attrs["delta_energy_minus"] = np.zeros_like(vdf.attrs["delta_energy_minus"])
-        n, _, _, _, _, _ = mms.psd_moments(vdf, sc_pot)
-        np.testing.assert_allclose(n.data, 1.0, rtol=0.01)
+        vdf_one, _ = self._drifting_maxwellian(1.0, 1000.0, v_kms, n_t=2)
+
+        result = [res[0] for res in self._moments(vdf_alt, sc_pot)]
+        expected = [exp[0] for exp in self._moments(vdf_one, sc_pot)]
+        self._assert_moments_equal(result, expected)
 
     def test_psd_moments_non_contiguous(self):
         # get_dist returns the data as a transposed float32 view (not
@@ -5567,9 +5823,8 @@ class PsdMomentsTestCase(unittest.TestCase):
     def test_psd_moments_clipped_tables(self):
         # Fewer than 32 channels (vdf_elim output), also with alternating
         # tables and in fast mode. The clipped VDF gives the same moments as
-        # the same channels of the full one: to rounding with one table
-        # (delta_energy widths), to 1 % with alternating tables (the widths
-        # of the end channels are extrapolated linearly, as in irfu-matlab).
+        # the same channels of the full one, to rounding (the delta_energy
+        # widths, clipped with the channels).
         ratio = (3e4 / 10.0) ** (1 / 31)
         energy1 = 10.0 * ratio ** (np.arange(32) + 0.5)
         vdf_alt, sc_pot_alt = self._drifting_maxwellian(
@@ -5581,7 +5836,7 @@ class PsdMomentsTestCase(unittest.TestCase):
         vdf_fast.data.attrs["FIELDNAM"] = "MMS1 FPI/DIS fastSkyMap dist"
 
         for vdf, sc_pot, e_int, rtol in [
-            (vdf_alt, sc_pot_alt, [120.0, 7000.0], 1e-2),
+            (vdf_alt, sc_pot_alt, [120.0, 7000.0], 1e-10),
             (vdf_fast, sc_pot_fast, [120.0, 1500.0], 1e-10),
         ]:
             tables = np.vstack([vdf.attrs["energy0"], vdf.attrs["energy1"]])
@@ -5690,7 +5945,7 @@ class PsdMomentsTestCase(unittest.TestCase):
             energy0=energy0,
             energy1=energy1,
             esteptable=step_table.astype(np.uint8),
-            attrs={"FIELDNAM": f"MMS1 FPI/DES {rate}SkyMap dist"},
+            attrs={"FIELDNAM": f"MMS1 FPI/DES {rate}SkyMap dist", "UNITS": "s^3/cm^6"},
             glob_attrs={
                 "species": "electrons",
                 "delta_energy_plus": energy * (np.sqrt(ratio) - 1),
@@ -6462,6 +6717,7 @@ def _feeps_omni_4sc(values, energies=None):
         else:
             energy = energies[i]
 
+        energy = xr.DataArray(energy, dims="energy", attrs={"UNITS": "keV"})
         out.append(
             xr.DataArray(
                 np.full((4, 3), value),
@@ -6506,6 +6762,9 @@ class FeepsAvg4scTestCase(unittest.TestCase):
 
         # A time with one spacecraft less
         np.testing.assert_allclose(mms.feeps_avg_4sc(omni, method="sum").data[2], 6.0)
+
+        # The energies in keV, as those of the spacecraft
+        self.assertEqual(result.energy.attrs["UNITS"], "keV")
 
         # Default from the units of the first spacecraft
         omni[0].attrs["units_name"] = "counts"
@@ -6956,6 +7215,18 @@ class FeepsPadTestCase(unittest.TestCase):
 
         self.assertTrue(np.isnan(result.data).all())
 
+    def test_feeps_pad_missing_eye(self):
+        # An active eye missing from the dataset is left out, as an eye
+        # without data
+        feeps_alle = _feeps_split("brst", "electron", 1)
+        b_xyz = generate_ts(64.0, 100, tensor_order=1)
+        without = feeps_alle.drop_vars("top-2")
+        feeps_alle["top-2"] = feeps_alle["top-2"] * np.nan
+
+        xr.testing.assert_identical(
+            mms.feeps_pad(without, b_xyz), mms.feeps_pad(feeps_alle, b_xyz)
+        )
+
     def test_feeps_pad_input_unchanged(self):
         feeps_alle = generate_feeps(64.0, 100, "brst", "electron", "l2", "flux", 1)
         feeps_alle, _ = mms.feeps_split_integral_ch(feeps_alle)
@@ -7174,6 +7445,7 @@ class FeepsPadSpinAvgTestCase(unittest.TestCase):
         feeps_pad = mms.feeps_pad(feeps_alle, generate_ts(64.0, 100, tensor_order=1))
         result = mms.feeps_pad_spin_avg(feeps_pad, feeps_alle.spinsectnum)
         self.assertIsInstance(result, xr.DataArray)
+        self.assertEqual(result.theta.attrs["UNITS"], "deg")
 
     def test_feeps_pad_spin_avg_input_types(self):
         feeps_alle = _feeps_split("srvy", "electron", 1)
@@ -7917,6 +8189,7 @@ class FeepsSkymapTestCase(unittest.TestCase):
 
         # One-count level of each bin: intensity skymap / counts skymap
         counts = mms.feeps_skymap(flux, to_psd=False, method="sum")
+        counts.data.attrs["UNITS"] = "counts"
         one = mms.vdf_one_count(mms.feeps_skymap(flux, to_psd=False), counts)
         np.testing.assert_allclose(one.data.data, 1.0 / n_samples)
 
@@ -7970,6 +8243,7 @@ class FeepsSpinAvgTestCase(unittest.TestCase):
 
         result = mms.feeps_spin_avg(feeps_omni, feeps_alle.spinsectnum)
         self.assertIsInstance(result, xr.DataArray)
+        self.assertEqual(result.energy.attrs["UNITS"], "keV")
 
     def test_feeps_spin_avg_method(self):
         # Mean, sum or quadrature of the samples of a spin, by default from the
@@ -8471,7 +8745,9 @@ class FkPowerSpectrum4scTestCase(unittest.TestCase):
 
         # The wave numbers assume positions in km
         r_m = [r.copy() for r in r_mms]
-        r_m[0].attrs["UNITS"] = "m"
+
+        for r_xyz in r_m:
+            r_xyz.attrs["UNITS"] = "m"
         with self.assertWarnsRegex(UserWarning, "r is assumed in km"):
             mms.fk_power_spectrum_4sc(e_mms, r_m, b_mms, tint, f_range=[3, 5])
 
@@ -8503,6 +8779,21 @@ class FkPowerSpectrum4scTestCase(unittest.TestCase):
                 width = d_k
 
             self.assertLessEqual(abs(result[name].data[i_k] - value / 1e3), width / 2)
+
+    def test_fk_power_spectrum_4sc_odd_length(self):
+        # An odd number of samples (the wavelet transform leaves the last
+        # out) and an interval of an even number of times ending on the last:
+        # the spectrum of the interval ending a sample earlier
+        k_vec = np.array([0.04, -0.02, 0.03])
+        e_mms, r_mms, b_mms, _ = self._plane_wave(k_vec, n_pts=1023)
+        time = e_mms[0].time.data
+        result = mms.fk_power_spectrum_4sc(
+            e_mms, r_mms, b_mms, [str(time[257]), str(time[-1])], f_range=[3, 5]
+        )
+        expected = mms.fk_power_spectrum_4sc(
+            e_mms, r_mms, b_mms, [str(time[257]), str(time[-2])], f_range=[3, 5]
+        )
+        xr.testing.assert_identical(result, expected)
 
     def test_fk_power_spectrum_4sc_vector(self):
         # Vector input: the first component is used
@@ -8641,7 +8932,7 @@ class GetDataDownloadTestCase(unittest.TestCase):
     def test_get_file_content_aws_error(self):
         # S3 errors are raised
         s3_object = mock.Mock(key="mms1/file.cdf")
-        s3_object.get.side_effect = ClientError(
+        s3_object.download_fileobj.side_effect = ClientError(
             {"Error": {"Code": "InternalError", "Message": "We encountered an error"}},
             "GetObject",
         )
@@ -8649,25 +8940,41 @@ class GetDataDownloadTestCase(unittest.TestCase):
         with self.assertLogs("pyrfu", level="ERROR"), self.assertRaises(ClientError):
             self.module._get_file_content_sources("aws", s3_object)
 
-        s3_object.get.assert_called_once()  # not retried
+        s3_object.download_fileobj.assert_called_once()  # not retried
 
     @staticmethod
     def _s3_object(reads):
-        # S3 object whose successive responses read the given contents, or
-        # raise the given errors
+        # S3 object whose successive downloads write the given contents to the
+        # buffer, or raise the given errors
         s3_object = mock.Mock(key="mms1/file.cdf")
-        responses = []
-        for read in reads:
-            body = mock.Mock()
-            body.read.side_effect = [read]
-            responses.append({"Body": body})
-        s3_object.get.side_effect = responses
+        reads = iter(reads)
+
+        def download_fileobj(buffer):
+            read = next(reads)
+            if isinstance(read, Exception):
+                raise read
+            buffer.write(read)
+
+        s3_object.download_fileobj.side_effect = download_fileobj
         return s3_object
+
+    def test_get_file_content_aws_parts(self):
+        # Downloaded with the boto3 transfer manager (ranged parts, several at
+        # a time), not as one stream of get()
+        s3_object = self._s3_object([b"cdfdata"])
+
+        content = self.module._get_file_content_sources("aws", s3_object)
+
+        self.assertEqual(content, b"cdfdata")
+        s3_object.download_fileobj.assert_called_once()
+        s3_object.get.assert_not_called()
 
     _READ_ERRORS = [
         ResponseStreamingError(error=ConnectionResetError("Connection reset by peer")),
         ReadTimeoutError(endpoint_url="https://s3", error="timed out"),
         IncompleteReadError(actual_bytes=1, expected_bytes=7),
+        # a part still failing after the retries of the transfer manager
+        RetriesExceededError(ReadTimeoutError(endpoint_url="https://s3", error="t")),
     ]
 
     @idata(_READ_ERRORS)
@@ -8683,13 +8990,13 @@ class GetDataDownloadTestCase(unittest.TestCase):
             content = self.module._get_file_content_sources("aws", s3_object)
 
         self.assertEqual(content, b"cdfdata")
-        self.assertEqual(s3_object.get.call_count, 2)
+        self.assertEqual(s3_object.download_fileobj.call_count, 2)
         sleep.assert_called_once_with(1)
         self.assertIn("mms1/file.cdf", logs.output[0])
 
     def test_get_file_content_aws_retry_exhausted(self):
         # Raised after three attempts, 1 s then 2 s apart
-        s3_object = self._s3_object(self._READ_ERRORS)
+        s3_object = self._s3_object(self._READ_ERRORS[:3])
 
         with (
             mock.patch.object(self.module.time, "sleep") as sleep,
@@ -8698,7 +9005,7 @@ class GetDataDownloadTestCase(unittest.TestCase):
             with self.assertRaises(IncompleteReadError):
                 self.module._get_file_content_sources("aws", s3_object)
 
-        self.assertEqual(s3_object.get.call_count, 3)
+        self.assertEqual(s3_object.download_fileobj.call_count, 3)
         self.assertListEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
         self.assertTrue(logs.output[-1].startswith("ERROR"))
 
@@ -8736,11 +9043,21 @@ class GetDataDownloadTestCase(unittest.TestCase):
         self.assertIsNotNone(timeout)
         self.assertTrue(all(0 < t_ < np.inf for t_ in np.atleast_1d(timeout)))
 
+    def test_get_file_content_sdc_web_page(self):
+        # A web page instead of the file (an error page with status 200) is
+        # refused, as for the ancillary files
+        session = mock.Mock()
+        session.get.return_value = mock.Mock(content=b"<!DOCTYPE html><html></html>")
+
+        with self.assertRaisesRegex(ValueError, "web page"):
+            self.module._get_file_content_sources("sdc", "url", session, {})
+
     @data(
-        [],  # no file
-        ["url"],  # download error
+        ([], FileNotFoundError, "No files found"),  # no file
+        (["url"], requests.ConnectionError, "connection reset"),  # download error
     )
-    def test_get_data_keeps_sdc_session(self, file_names):
+    @unpack
+    def test_get_data_keeps_sdc_session(self, file_names, error, message):
         session = mock.Mock()
         session.get.side_effect = requests.ConnectionError("connection reset")
         sources = (file_names, session, {})
@@ -8749,7 +9066,7 @@ class GetDataDownloadTestCase(unittest.TestCase):
         with mock.patch.object(
             self.module, "_list_files_sources", return_value=sources
         ):
-            with self.assertRaises((FileNotFoundError, requests.ConnectionError)):
+            with self.assertRaisesRegex(error, message):
                 with (
                     self.assertLogs("pyrfu", level="ERROR")
                     if file_names
@@ -8854,6 +9171,21 @@ class GetDataDownloadTestCase(unittest.TestCase):
             result = self.module._list_files_sources("sdc", TEST_TINT, "1", {})
 
         self.assertEqual(result, (["url_0", "url_1"], session, {"a": "b"}))
+
+    def test_list_files_sources_aws(self):
+        # Without the cache: the S3 objects of the summaries of the listing,
+        # which can be downloaded (a summary has no download_fileobj)
+        resource = list_files_aws_module._s3_resource()
+        files = [{"s3_obj": resource.ObjectSummary("bucket", "mms1/file.cdf")}]
+        with mock.patch.object(self.module, "list_files_aws", return_value=files):
+            result = self.module._list_files_sources("aws", TEST_TINT, "1", {})
+
+        (s3_object,), sdc_session, headers = result
+        self.assertTrue(hasattr(s3_object, "download_fileobj"))
+        self.assertEqual(
+            (s3_object.bucket_name, s3_object.key), ("bucket", "mms1/file.cdf")
+        )
+        self.assertEqual((sdc_session, headers), (None, {}))
 
     def test_list_files_sources_local(self):
         with mock.patch.object(
@@ -8999,6 +9331,39 @@ class CopyFilesTestCase(unittest.TestCase):
     def test_copy_files_ancillary(self):
         mms.copy_files_ancillary("defatt", self._TINT, 1, self.target, self.source)
         self._check(self._ANC)
+
+    def test_copy_files_interrupted(self):
+        # An interrupted copy leaves no file under the final name (list_files
+        # would take it for data) and no temporary file
+        def half_copy(src, dst, **_):
+            with open(src, "rb") as file_in, open(dst, "wb") as file_out:
+                file_out.write(file_in.read()[:3])
+            raise KeyboardInterrupt
+
+        var = {"inst": "fgm", "tmmode": "srvy", "lev": "l2", "dtype": ""}
+
+        for name, call in [
+            (
+                "copy_files",
+                lambda: mms.copy_files(var, self._TINT, 1, self.target, self.source),
+            ),
+            (
+                "copy_files_ancillary",
+                lambda: mms.copy_files_ancillary(
+                    "defatt", self._TINT, 1, self.target, self.source
+                ),
+            ),
+        ]:
+            with (
+                self.subTest(name=name),
+                mock.patch("shutil.copy", half_copy),
+                mock.patch("shutil.copy2", half_copy),
+            ):
+                with self.assertRaises(KeyboardInterrupt):
+                    call()
+
+                written = [f for _, _, files in os.walk(self.target) for f in files]
+                self.assertListEqual(written, [])
 
     def test_copy_files_ancillary_defq(self):
         # One file for the four spacecraft, in ancillary/mms/defq
@@ -10242,11 +10607,13 @@ class GetTsRecordVaryingTableTestCase(unittest.TestCase):
         self.assertEqual(os.path.basename(future[0].filename), "test_mms.py")
 
     @staticmethod
-    def _cdf_edi_amb(t_start, names, n_records=4, energy=None):
+    def _cdf_edi_amb(t_start, names, n_records=4, energy=None, units=None):
         # In-memory EDI ambient file with the given (name, time base) data
         # variables of 4 records (a time base per name), their errors (support
-        # data), a variable without VAR_TYPE, and optionally the energy of the
-        # GDUs on a time base of its own (epoch_timetag, 2 records)
+        # data), a variable without VAR_TYPE, optionally the UNITS of the data
+        # variables ({name: units}) and the energy of the GDUs on a time base
+        # of its own (epoch_timetag, 2 records)
+        units = units or {}
         cdf = pycdfpp.CDF()
         t_0 = np.datetime64(t_start, "ns")
         for base in sorted({base for _, base in names}):
@@ -10264,6 +10631,8 @@ class GetTsRecordVaryingTableTestCase(unittest.TestCase):
                 cdf.add_variable(full, values=scale * (np.arange(n_records) + i))
                 cdf[full].add_attribute("DEPEND_0", base)
                 cdf[full].add_attribute("VAR_TYPE", var_type)
+            if name in units:
+                cdf[f"mms1_edi_{name}_srvy_l2"].add_attribute("UNITS", units[name])
         cdf.add_variable("mms1_edi_label", values=np.ones(n_records))
         if energy is not None:
             time = t_0 + np.arange(2) * np.timedelta64(500, "ms")
@@ -10316,6 +10685,18 @@ class GetTsRecordVaryingTableTestCase(unittest.TestCase):
         other = self._cdf_edi_amb("2019-09-14T07:54:20", [("flux1_180", "Epoch")])
         with self.assertRaisesRegex(ValueError, "variables change between files"):
             self._get_data_local("flux-amb_edi_srvy_l2", [content, other], tint)
+
+    def test_get_data_edi_q0_trajectories(self):
+        # The q0 trajectories of GDU2 are in degrees, as those of GDU1,
+        # although their UNITS say rad: read as deg
+        tint = ["2019-09-14T07:54:00", "2019-09-14T07:55:00"]
+        names = [("traj_gse_gdu1", "Epoch_gdu1"), ("traj_gse_gdu2", "Epoch_gdu2")]
+        units = {"traj_gse_gdu1": "deg", "traj_gse_gdu2": "rad"}
+        content = self._cdf_edi_amb("2019-09-14T07:54:00", names, units=units)
+        result = self._get_data_local("counts-q0_edi_srvy_l2", [content], tint)
+
+        for gdu in [1, 2]:
+            self.assertEqual(result[f"traj_gse_gdu{gdu:d}"].attrs["UNITS"], "deg")
 
     def test_get_ts_append_empty_file(self):
         # As get_data: a file without records, before or after a file with
@@ -10891,7 +11272,7 @@ class GetEisAlltTestCase(unittest.TestCase):
         content = _cdf_eis(
             "mms1_epd_eis_extof", ["proton", "alpha"], 2, "2021-07-11T00:10:00"
         )
-        with self.assertRaisesRegex(ValueError, r"reprocessed \(v\*\.100\)"):
+        with self.assertRaisesRegex(ValueError, r"\(v\*\.100\).*source='sdc'"):
             self._get_eis_allt("flux_extof_proton_srvy_l2", [content])
 
     def test_get_eis_allt_species(self):
@@ -11071,6 +11452,20 @@ class ListFilesAwsTestCase(unittest.TestCase):
         out, _, _ = self._list(keys, tint, self.FGM_BRST, prefix, mms_id="1")
 
         self.assertListEqual([f["full_name"] for f in out], [keys[3]])
+
+    def test_list_files_aws_eis_reprocessed(self):
+        # EIS: the reprocessed file (v2.1.100) before the old v3.0.0 one, which
+        # get_eis_allt refuses, as both are on the CDAWeb copy of the archive
+        directory = f"{self.HELIO}/mms1/epd-eis/brst/l2/extof/2015/10"
+        stem = f"{directory}/mms1_epd-eis_brst_l2_extof_20151016130524"
+        keys = [f"{stem}_v2.1.100.cdf", f"{stem}_v3.0.0.cdf"]
+        var = {"inst": "epd-eis", "tmmode": "brst", "lev": "l2", "dtype": "extof"}
+        tint = ["2015-10-16T13:05:30", "2015-10-16T13:06:00"]
+        prefix = f"{self.BUCKET}/{self.HELIO}"
+
+        out, _, _ = self._list(keys, tint, var, prefix, mms_id=1)
+
+        self.assertListEqual([f["full_name"] for f in out], [keys[0]])
 
     def test_list_files_aws_brst_day_directory(self):
         # SDC layout: burst files in a day directory, looked at only if there is
@@ -11326,18 +11721,74 @@ class ReduceTestCase(unittest.TestCase):
         self.assertIsInstance(result, xr.DataArray)
 
     @data(
-        ("ions", "s^3/m^6", np.array([1, 0, 0]), "1d", "pol", {}),
-        ("ions", "s^3/m^6", np.eye(2), "1d", "pol", {}),
-        ("I AM GROOT", "s^3/m^6", np.eye(3), "1d", "pol", {}),
-        ("ions", "bazinga", np.eye(3), "1d", "pol", {}),
-        ("ions", "s^3/m^6", np.eye(3), "3d", "pol", {}),
-        ("ions", "s^3/m^6", np.eye(3), "1d", "pol", {"lower_e_lim": generate_data(42)}),
+        (
+            "ions",
+            "s^3/m^6",
+            np.array([1, 0, 0]),
+            "1d",
+            "pol",
+            {},
+            TypeError,
+            "Invalid type for xyz",
+        ),
+        (
+            "ions",
+            "s^3/m^6",
+            np.eye(2),
+            "1d",
+            "pol",
+            {},
+            ValueError,
+            "transformation matrix",
+        ),
+        (
+            "I AM GROOT",
+            "s^3/m^6",
+            np.eye(3),
+            "1d",
+            "pol",
+            {},
+            ValueError,
+            "Invalid species",
+        ),
+        (
+            "ions",
+            "bazinga",
+            np.eye(3),
+            "1d",
+            "pol",
+            {},
+            ValueError,
+            "Units not supported",
+        ),
+        (
+            "ions",
+            "s^3/m^6",
+            np.eye(3),
+            "3d",
+            "pol",
+            {},
+            NotImplementedError,
+            "not ready yet",
+        ),
+        (
+            "ions",
+            "s^3/m^6",
+            np.eye(3),
+            "1d",
+            "pol",
+            {"lower_e_lim": generate_data(42)},
+            TypeError,
+            "Invalid lower_e_lim",
+        ),
     )
     @unpack
-    def test_reduce_input(self, species, units, xyz, dim, base, options):
+    def test_reduce_input(
+        self, species, units, xyz, dim, base, options, error, message
+    ):
         vdf = generate_vdf(64.0, 42, [32, 32, 16], energy01=True, species=species)
         vdf.data.attrs["UNITS"] = units
-        with self.assertRaises((TypeError, ValueError, NotImplementedError)):
+        with self.assertRaisesRegex(error, message):
             mms.reduce(vdf, xyz, dim, base, **options)
 
     def test_reduce_polar_2d(self):
@@ -11424,6 +11875,26 @@ class ReduceTestCase(unittest.TestCase):
 
         result = mms.reduce(vdf, np.eye(3), n_mc=2, verbose=False)
         np.testing.assert_array_equal(result.time.data, times)
+
+    def test_reduce_energy_edges(self):
+        # Without the delta_energy_* widths, the speed bins are edged at the
+        # energy edges of vdf_d3v (midpoints between the channels): the same
+        # as with these widths
+        vdf, _ = PsdMomentsTestCase._drifting_maxwellian(1.0, 1000.0, [200.0, 0, 0])
+        for key in ["delta_energy_minus", "delta_energy_plus"]:
+            del vdf.attrs[key]
+        lower, upper = sys.modules["pyrfu.mms._internal.vdf_bins"]._energy_edges(vdf)
+        widths = vdf.assign_attrs(
+            delta_energy_minus=vdf.energy.data - lower,
+            delta_energy_plus=upper - vdf.energy.data,
+        )
+
+        for dim, base in [("1d", "pol"), ("1d", "cart")]:
+            options = {"n_mc": 20, "seed": 3, "verbose": False}
+            result = mms.reduce(vdf, np.eye(3), dim, base, **options)
+            expected = mms.reduce(widths, np.eye(3), dim, base, **options)
+            np.testing.assert_allclose(result.data, expected.data, rtol=1e-10)
+            np.testing.assert_allclose(result.vx.data, expected.vx.data, rtol=1e-10)
 
     def test_reduce_seed(self):
         # The same seed gives the same result, bit for bit, with a different
@@ -11679,19 +12150,19 @@ class ReduceTestCase(unittest.TestCase):
 
     def test_reduce_cart_without_energy_widths(self):
         # Without the energy widths, the default Cartesian grid extends to the
-        # upper edge of the inferred speed bins: the top channel speed
-        # extrapolated by half a channel in log space (relativistic speeds)
+        # upper energy edge of the top channel of vdf_d3v: half the spacing of
+        # the last two channels above it (relativistic speeds)
         vdf, _ = PsdMomentsTestCase._drifting_maxwellian(1.0, 1000.0, [0.0] * 3)
         vdf.data.attrs["UNITS"] = "s^3/cm^6"
         del vdf.attrs["delta_energy_minus"], vdf.attrs["delta_energy_plus"]
 
         result = mms.reduce(vdf, np.eye(3), "2d", "cart", n_mc=1)
 
-        gamma = 1 + constants.electron_volt * vdf.energy.data[0, -2:] / (
+        e_max = 1.5 * vdf.energy.data[0, -1] - 0.5 * vdf.energy.data[0, -2]
+        gamma = 1 + constants.electron_volt * e_max / (
             constants.proton_mass * constants.speed_of_light**2
         )
-        speed = constants.speed_of_light * np.sqrt(1 - 1 / gamma**2)
-        v_max = speed[1] * np.sqrt(speed[1] / speed[0])
+        v_max = constants.speed_of_light * np.sqrt(1 - 1 / gamma**2)
         np.testing.assert_allclose(result.vx.data[[0, -1]] * 1e3, [-v_max, v_max])
         np.testing.assert_allclose(result.vy.data[[0, -1]] * 1e3, [-v_max, v_max])
 
@@ -11921,6 +12392,30 @@ class RemoveEdistBackgroundTestCase(unittest.TestCase):
             self.assertEqual(get_data.call_args.kwargs["source"], "aws")
             self.assertEqual(load_model.call_args.args[1], "aws")
 
+    def test_remove_edist_background_units(self):
+        # The model is a phase-space density (s^3/cm^6): a distribution in
+        # other units gives the same result, in its units; without UNITS,
+        # ValueError
+        vdf, n_e, startdelphi, model = self._inputs()
+        vdf = vdf.assign(energy=(vdf.energy + 1.0) * 10.0)
+        (psd_new, psd_bkg, _), _ = self._run(vdf, n_e, startdelphi, model)
+
+        flux = mms.vdf_convert(vdf, "keV/(cm^2 s sr keV)")
+        (flux_new, flux_bkg, _), _ = self._run(flux, n_e, startdelphi, model)
+
+        for result, expected in [(flux_new, psd_new), (flux_bkg, psd_bkg)]:
+            self.assertEqual(result.data.attrs["UNITS"], "keV/(cm^2 s sr keV)")
+            np.testing.assert_allclose(
+                mms.vdf_convert(result, "s^3/cm^6").data.data,
+                expected.data.data,
+                rtol=1e-5,
+            )
+
+        del vdf.data.attrs["UNITS"]
+
+        with self.assertRaisesRegex(ValueError, "no UNITS"):
+            self._run(vdf, n_e, startdelphi, model)
+
     def test_remove_edist_background_n_art(self):
         # n_art = 0 removes no photoelectrons
         vdf, n_e, startdelphi, model = self._inputs()
@@ -11970,7 +12465,9 @@ class RemoveIdistBackgroundTestCase(unittest.TestCase):
         vdf = generate_vdf(64.0, 10, [32, 32, 16], species="ions")
         vdf.data.data[...] = 1e-23
         vdf_in = vdf.data.data.copy()
-        def_bg = pyrf.ts_scalar(vdf.time.data, np.full(10, 1e3))
+        def_bg = pyrf.ts_scalar(
+            vdf.time.data, np.full(10, 1e3), {"UNITS": "keV/(cm^2 s sr keV)"}
+        )
 
         result = mms.remove_idist_background(vdf, def_bg)
 
@@ -11985,6 +12482,23 @@ class RemoveIdistBackgroundTestCase(unittest.TestCase):
         self.assertTrue(np.any(expected > 0) and np.any(expected == 0))
         np.testing.assert_allclose(result.data.data, expected, rtol=1e-5, atol=1e-30)
         np.testing.assert_array_equal(vdf.data.data, vdf_in)
+
+    def test_remove_idist_background_no_units(self):
+        # The distribution and the background without UNITS: ValueError (the
+        # distribution was taken in s^3/cm^6, the background in
+        # keV/(cm^2 s sr keV))
+        vdf = generate_vdf(64.0, 4, [32, 32, 16], species="ions")
+        def_bg = pyrf.ts_scalar(
+            vdf.time.data, np.full(4, 1e3), {"UNITS": "keV/(cm^2 s sr keV)"}
+        )
+
+        for inp in [vdf.data, def_bg]:
+            units = inp.attrs.pop("UNITS")
+
+            with self.assertRaisesRegex(ValueError, "no UNITS"):
+                mms.remove_idist_background(vdf, def_bg)
+
+            inp.attrs["UNITS"] = units
 
     def test_remove_idist_background_units(self):
         # The same background in any units of vdf, in the convention of
@@ -12084,6 +12598,26 @@ class RemoveImomsBackgroundTestCase(unittest.TestCase):
             p_i.data, np.tile(expected[2], (len(time), 1, 1)), atol=1e-12
         )
         self.assertEqual(p_i.attrs["UNITS"], "nPa")
+
+    def test_remove_imoms_background_units(self):
+        # The corrected density keeps the attributes of n_i, also when xarray
+        # arithmetic drops them (keep_attrs False, as xarray 2024.10); moments
+        # in other units warn
+        time, measured, _, (n_bg, p_bg) = self._measured()
+        measured[0].attrs["UNITS"] = "cm^-3"
+        backgrounds = [
+            pyrf.ts_scalar(time, np.full(len(time), value)) for value in [n_bg, p_bg]
+        ]
+
+        with xr.set_options(keep_attrs=False):
+            n_i = mms.remove_imoms_background(*measured, *backgrounds)[0]
+
+        self.assertEqual(n_i.attrs["UNITS"], "cm^-3")
+
+        measured[0].attrs["UNITS"] = "m^-3"
+
+        with self.assertWarnsRegex(UserWarning, "n_i is assumed in cm"):
+            mms.remove_imoms_background(*measured, *backgrounds)
 
     def test_remove_imoms_background_time_alignment(self):
         # Background moments on another time line are resampled first
@@ -12404,10 +12938,36 @@ class UnitsMomentsTestCase(unittest.TestCase):
         self.assertNotIn("new", spectr.attrs)
 
     def test_units_vdf_find_low_counts(self):
-        vdf = generate_vdf(64.0, 10, [32, 32, 16], False, "ions", "s^3/cm^6")
+        vdf = generate_vdf(64.0, 10, [32, 32, 16], False, "ions", "counts")
         mask = mms.vdf_find_low_counts(vdf, 5, output="mat")
 
         self.assertEqual(mask.attrs["UNITS"], "")
+
+    def test_units_counts(self):
+        # The counts of vdf_counts and FEEPS ("counts") or of the EIS files
+        # (" "): others warn, e.g. a phase-space density given as counts
+        vdf = _movmean_skymap()
+        counts = vdf.copy(deep=True)
+        calls = [
+            (mms.vdf_error, [vdf, counts]),
+            (mms.vdf_one_count, [vdf, counts]),
+            (mms.vdf_remove_noise, [vdf, counts, [1, 1, 1, 1], 1]),
+            (mms.vdf_movmean, [vdf, 3, counts]),
+            (mms.vdf_find_low_counts, [counts, 5]),
+        ]
+
+        for func, args in calls:
+            counts.data.attrs["UNITS"] = "s^3/cm^6"
+
+            with self.assertWarnsRegex(UserWarning, "counts is assumed in counts"):
+                func(*args)
+
+            for units in ["counts", " "]:
+                counts.data.attrs["UNITS"] = units
+
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error")
+                    func(*args)
 
 
 @ddt
@@ -12420,6 +12980,19 @@ class SpectrToDatasetTestCase(unittest.TestCase):
 
 @ddt
 class Scpot2NeTestCase(unittest.TestCase):
+    def test_scpot2ne_units(self):
+        # The inputs in the units of the factors: others warn
+        inps = [generate_ts(64.0, 100, tensor_order=k) for k in [0, 0, 2, 0]]
+        names = [("sc_pot", "mV"), ("n_e", "m^-3"), ("t_e", "K"), ("i_aspoc", "A")]
+
+        for inp, (name, units) in zip(inps, names):
+            inp.attrs["UNITS"] = units
+
+            with self.assertWarnsRegex(UserWarning, f"{name} is assumed"):
+                mms.scpot2ne(*inps)
+
+            del inp.attrs["UNITS"]
+
     @data(None, generate_ts(64.0, 100, tensor_order=0))
     def test_scpot2ne_output(self, i_aspoc):
         result = mms.scpot2ne(
@@ -12465,6 +13038,27 @@ class Scpot2NeTestCase(unittest.TestCase):
         n_esc, *params = mms.scpot2ne(sc_pot, n_e, t_e)
         np.testing.assert_allclose(params, i_ph, rtol=1e-4)
         np.testing.assert_allclose(n_esc.data, n_e.data, rtol=1e-4)
+
+    def test_scpot2ne_aspoc(self):
+        # Photoelectron current = electron + ASPOC currents (0.5 muA): the
+        # density from the potential is the density, NaN where the ASPOC
+        # current (5 muA, no density measured) exceeds the photoelectron one
+        i_ph, sc_pot, n_e, t_e = self._case()
+        v_sc = sc_pot.data
+        current = i_ph[0] * np.exp(-v_sc / i_ph[1]) + i_ph[2] * np.exp(-v_sc / i_ph[3])
+        i_aspoc = np.full(len(v_sc), 0.5)
+        i_aspoc[-20:] = 5.0
+        n_e.data *= 1 - i_aspoc / current
+        n_e.data[-20:] = np.nan
+        i_aspoc = pyrf.ts_scalar(sc_pot.time.data, i_aspoc, {"UNITS": "uA"})
+
+        with self.assertLogs("pyrfu.mms.scpot2ne", "WARNING") as logs:
+            n_esc, *params = mms.scpot2ne(sc_pot, n_e, t_e, i_aspoc)
+
+        np.testing.assert_allclose(params, i_ph, rtol=1e-4)
+        np.testing.assert_allclose(n_esc.data[:-20], n_e.data[:-20], rtol=1e-4)
+        self.assertTrue(np.all(np.isnan(n_esc.data[-20:])))
+        self.assertIn("20 of 400", logs.output[0])
 
     def test_scpot2ne_scalar_temperature(self):
         # A scalar temperature gives the result of the tensor with that trace
@@ -12531,6 +13125,14 @@ class VdfReduceDeprecationTestCase(unittest.TestCase):
 
         self.assertEqual(context.filename, __file__)
 
+    def test_vdf_frame_transformation_units(self):
+        # The bulk velocity in m/s (the speeds of the skymap): the km/s of the
+        # MMS moments warn
+        v_gse = generate_ts(64.0, 42, tensor_order=1, attrs={"UNITS": "km/s"})
+
+        with self.assertWarnsRegex(UserWarning, "v_gse is assumed in m/s"):
+            mms.vdf_frame_transformation(self.vdf, v_gse)
+
     def test_vdf_reduce_options(self):
         # Velocity range, z direction and 2d (deprecated function); ValueError
         # for another dimension
@@ -12559,6 +13161,13 @@ class VdfReduceDeprecationTestCase(unittest.TestCase):
 
 
 class VdfToE64TestCase(unittest.TestCase):
+    def test_vdf_to_e64_one_distribution(self):
+        # A pair of distributions (one of each table) is needed
+        vdf = generate_vdf(64.0, 1, [32, 32, 16], energy01=True)
+
+        with self.assertRaisesRegex(ValueError, "two distributions"):
+            mms.vdf_to_e64(vdf)
+
     def test_vdf_to_e64_energy_widths_per_channel(self):
         # Energy widths per channel (energy,), as average_vdf keeps them: the
         # outer edges as with the same widths at every time
@@ -12618,6 +13227,23 @@ class VdfToE64TestCase(unittest.TestCase):
 
         tint = list(pyrf.datetime642iso8601(sub.time.data[[2, 5]]))
         self.assertEqual(mms.vdf_projection(sub, tint)[2].shape, (32, 30))
+
+    def test_vdf_to_e64_flags(self):
+        # The compression indicator and the quality flags of each pair of
+        # samples combined (lossy if one is, bitwise or), the odd last sample
+        # left out, so that the moments accept the output
+        vdf = generate_vdf(64.0, 5, [32, 32, 16], energy01=True, species="ions")
+        vdf.attrs["compressionloss"] = np.array([0, 1, 0, 0, 1], dtype=np.uint8)
+        vdf.attrs["errorflags"] = np.array([1, 0, 0, 2, 4], dtype=np.uint32)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # zero energy channel
+            result = mms.vdf_to_e64(vdf)
+
+        np.testing.assert_array_equal(result.attrs["compressionloss"], [1, 0])
+        np.testing.assert_array_equal(result.attrs["errorflags"], [1, 2])
+        sc_pot = pyrf.ts_scalar(result.time.data, np.zeros(2), attrs={"UNITS": "V"})
+        self.assertEqual(mms.psd_moments(result, sc_pot)[0].shape, (2,))
 
     def test_vdf_to_e64_one_table(self):
         # energy0 equal to energy1: returned unchanged (a copy), as irfu-matlab
@@ -12752,6 +13378,16 @@ class VdfOmniTestCase(unittest.TestCase):
     def test_vdf_omni_output(self, method):
         result = mms.vdf_omni(generate_vdf(64.0, 100, (32, 32, 16)), method)
         self.assertIsInstance(result, xr.DataArray)
+
+    def test_vdf_omni_energy_units(self):
+        # The energies with the attributes (units) of those of vdf, for one
+        # energy table (coordinate) and alternating tables (variable)
+        for energy01, kind in [(False, xr.DataArray), (True, xr.Dataset)]:
+            vdf = generate_vdf(64.0, 10, (32, 32, 16), energy01=energy01)
+            vdf.energy.attrs = {"UNITS": "eV"}
+            result = mms.vdf_omni(vdf)
+            self.assertIsInstance(result, kind)
+            self.assertDictEqual(result.energy.attrs, {"UNITS": "eV"})
 
     @staticmethod
     def _vdf(energy01=False):
@@ -12955,6 +13591,28 @@ class VdfOmniTestCase(unittest.TestCase):
 
 @ddt
 class VdfConvertTestCase(unittest.TestCase):
+    def test_vdf_convert_no_units(self):
+        # Without UNITS (or None): ValueError, not KeyError; the phase-space
+        # density of the HPCA files, "cm^-6 s^3", is s^3/cm^6
+        vdf = generate_vdf(64.0, 4, (32, 32, 16), False, "ions", "s^3/cm^6")
+        hpca = vdf.copy()
+        hpca["data"] = vdf.data.copy()
+        hpca.data.attrs["UNITS"] = "cm^-6 s^3"
+        np.testing.assert_array_equal(
+            mms.vdf_convert(hpca, "s^3/m^6").data.data,
+            mms.vdf_convert(vdf, "s^3/m^6").data.data,
+        )
+
+        vdf.data.attrs["UNITS"] = None
+
+        with self.assertRaisesRegex(ValueError, "no UNITS"):
+            mms.vdf_convert(vdf, "s^3/m^6")
+
+        del vdf.data.attrs["UNITS"]
+
+        with self.assertRaisesRegex(ValueError, "no UNITS"):
+            mms.vdf_convert(vdf, "s^3/m^6")
+
     def test_vdf_convert_round_trips(self):
         vdf = generate_vdf(64.0, 4, (32, 32, 16), False, "ions", "s^3/cm^6")
         vdf = vdf.assign(energy=(vdf.energy + 1.0) * 10.0)
@@ -13253,6 +13911,7 @@ class VdfMovmeanTestCase(unittest.TestCase):
         # a window without data NaN
         vdf = _movmean_skymap()
         counts = vdf.copy(deep=True)
+        counts.data.attrs["UNITS"] = "counts"
         counts.data.data[:] = 0.0
         counts.data.data[2, 0] = 1.0
         counts.data.data[2:4, 1] = 1.0
@@ -13280,6 +13939,11 @@ class VdfMovmeanTestCase(unittest.TestCase):
                 with self.assertRaises(error):
                     mms.vdf_movmean(*args)
 
+        # Distributions on different energies (alternating tables) in a window
+        vdf = generate_vdf(64.0, 6, [32, 32, 16], energy01=True)
+        with self.assertRaisesRegex(ValueError, "vdf_einterp"):
+            mms.vdf_movmean(vdf, 3)
+
 
 class VdfRemoveNoiseTestCase(unittest.TestCase):
     def test_vdf_remove_noise(self):
@@ -13289,6 +13953,7 @@ class VdfRemoveNoiseTestCase(unittest.TestCase):
         vdf = _movmean_skymap(n_t=6)
         vdf.data.data[:] = 1.0
         counts = vdf.copy(deep=True)
+        counts.data.attrs["UNITS"] = "counts"
         counts.data.data[:] = 0.0
         counts.data.data[0, 0, 1, 0] = 1.0
         counts.data.data[3, 1:3, 1, :] = 1.0
@@ -13312,6 +13977,7 @@ class VdfRemoveNoiseTestCase(unittest.TestCase):
         vdf.data.data[:] = 1.0
         vdf.data.data[2, 0, 0, 0] = np.nan
         counts = vdf.copy(deep=True)
+        counts.data.attrs["UNITS"] = "counts"
         counts.data.data[:] = np.nan
         out = mms.vdf_remove_noise(vdf, counts, [1, 1, 1, 1], 0.5).data.data
         self.assertTrue(np.isnan(out[2, 0, 0, 0]))
@@ -13319,16 +13985,19 @@ class VdfRemoveNoiseTestCase(unittest.TestCase):
 
     def test_vdf_remove_noise_errors(self):
         vdf = _movmean_skymap(n_t=6)
+        n_vdf = vdf.copy()
+        n_vdf["data"] = vdf.data.copy()
+        n_vdf.data.attrs["UNITS"] = "counts"
 
         with self.assertRaises(TypeError):
-            mms.vdf_remove_noise(vdf.data, vdf, [1, 1, 1, 1], 1)
+            mms.vdf_remove_noise(vdf.data, n_vdf, [1, 1, 1, 1], 1)
 
         for inp, counts, n_pts in [
             (_spectr_pad(), _spectr_pad(), [1, 1, 1, 1]),
-            (vdf, vdf.isel(time=slice(0, 5)), [1, 1, 1, 1]),
-            (vdf, vdf, [1, 2, 1, 1]),
-            (vdf, vdf, [1, 1, 1]),
-            (vdf, vdf, [1.0, 1.0, 1.0, 1.0]),
+            (vdf, n_vdf.isel(time=slice(0, 5)), [1, 1, 1, 1]),
+            (vdf, n_vdf, [1, 2, 1, 1]),
+            (vdf, n_vdf, [1, 1, 1]),
+            (vdf, n_vdf, [1.0, 1.0, 1.0, 1.0]),
         ]:
             with self.subTest(n_pts=n_pts):
                 with self.assertRaises(ValueError):
@@ -13527,8 +14196,8 @@ def _spectr_pad(n_t=3, n_pitch=12, alternating=False):
     return xr.Dataset(
         {
             "data": (["time", "idx0", "idx1"], data, {"UNITS": "s^3/cm^6"}),
-            "energy": (["time", "idx0"], energy),
-            "theta": (["time", "idx1"], np.tile(pitch, (n_t, 1))),
+            "energy": (["time", "idx0"], energy, {"UNITS": "eV"}),
+            "theta": (["time", "idx1"], np.tile(pitch, (n_t, 1)), {"UNITS": "deg"}),
             "time": time,
             "idx0": np.arange(32),
             "idx1": np.arange(n_pitch),
@@ -13555,6 +14224,7 @@ class VdfSpectrTestCase(unittest.TestCase):
         spec = mms.vdf_spectr(pad, "energy", indices=[0, 11])
         np.testing.assert_allclose(spec.data[1], np.arange(32.0) + 0.055)
         self.assertTupleEqual(spec.dims, ("time", "energy"))
+        self.assertEqual(spec.energy.attrs["UNITS"], "eV")
 
         # One pitch angle: the energy spectrogram by default; alternating
         # tables: a Dataset with the energies of each time
@@ -13660,6 +14330,7 @@ class VdfD3vTestCase(unittest.TestCase):
 
         for units, unit_volume, factor in [
             ("s^3/km^6", "km^3/s^3", 1e-9),
+            ("cm^-6 s^3", "cm^3/s^3", 1e6),
             ("s^3/m^6", "m^3/s^3", 1.0),
             ("1/(cm^2 s sr keV)", "m^3/s^3", 1.0),
         ]:
@@ -13727,6 +14398,23 @@ class VdfPartialDensityTestCase(unittest.TestCase):
         np.testing.assert_allclose(
             mms.vdf_partial_density(dpf).data.data, d_n.data.data, rtol=1e-12
         )
+
+    def test_vdf_partial_density_flux_bins(self):
+        # The particle flux of a bin is the integral of f v^3 dv over its
+        # channel (as vdf_flux) along the direction of the bin, also with a
+        # spacecraft potential
+        vdf, _ = PsdMomentsTestCase._drifting_maxwellian(1.0, 1000.0, [200.0, 0, 0])
+        vdf.data.attrs["UNITS"] = "s^3/cm^6"
+
+        for sc_pot in [None, 20.0]:
+            flux = mms.vdf_flux(vdf, sc_pot, per_sr=False).data.data
+            v_xyz = mms.vdf_velocity(vdf, sc_pot)
+            speed = np.sqrt(sum(v_xyz[f"v{c}"].data ** 2 for c in "xyz"))
+
+            for comp in "xyz":
+                d_j = mms.vdf_partial_density(vdf, comp, sc_pot).data.data
+                expected = flux * v_xyz[f"v{comp}"].data / speed
+                _assert_close_to_scale(d_j, expected, 1e-12)
 
     def test_vdf_partial_density_charge(self):
         # With a spacecraft potential, the sums are the psd_moments density for
@@ -14224,6 +14912,16 @@ class VdfShiftTestCase(unittest.TestCase):
         np.testing.assert_allclose(
             result.data.data[:, 1:-1], vdf.data.data[:, 1:-1], rtol=1e-9
         )
+
+    def test_vdf_shift_v_frame_units(self):
+        # The frame velocity is assumed in km/s: other units warn
+        vdf, _ = self._vdf([0.0, 0.0, 0.0])
+        v_frame = pyrf.ts_vec_xyz(
+            vdf.time.data, np.zeros((len(vdf.time), 3)), {"UNITS": "m/s"}
+        )
+
+        with self.assertWarnsRegex(UserWarning, "v_frame is assumed in km/s"):
+            mms.vdf_shift(vdf, v_frame, n_mc=2, random_state=0)
 
     def test_vdf_shift_sc_pot(self):
         # With the spacecraft potential (no sc_pot option), the grid in the
@@ -14982,6 +15680,27 @@ class ListFilesTestCase(unittest.TestCase):
             ["mms1_fgm_srvy_l2_20190914_v5.211.0.cdf"],
         )
 
+    def test_list_files_eis_reprocessed(self):
+        # EIS: the reprocessed files first, then the latest version
+        with tempfile.TemporaryDirectory() as root:
+            self._touch(
+                root,
+                "mms1/epd-eis/srvy/l2/extof/2015/10",
+                [
+                    "mms1_epd-eis_srvy_l2_extof_20151016_v2.1.100.cdf",
+                    "mms1_epd-eis_srvy_l2_extof_20151016_v3.0.0.cdf",
+                    "mms1_epd-eis_srvy_l2_extof_20151016_v2.1.101.cdf",
+                ],
+            )
+            var = {"inst": "epd-eis", "tmmode": "srvy", "lev": "l2", "dtype": "extof"}
+            tint = ["2015-10-16T13:00:00", "2015-10-16T14:00:00"]
+            result = mms.list_files(tint, 1, var, root)
+
+        self.assertListEqual(
+            [os.path.basename(f) for f in result],
+            ["mms1_epd-eis_srvy_l2_extof_20151016_v2.1.101.cdf"],
+        )
+
     def test_list_files_brst_segments(self):
         # Segments starting in the interval and the one covering its start,
         # latest versions only, in time order
@@ -15267,7 +15986,8 @@ class ListFilesSdcTestCase(unittest.TestCase):
             f"mms2_fgm_brst_l2_20190914{t}_v5.215.0.cdf"
             for t in ["080023", "074523", "075523", "075223"]
         ]
-        files = [_sdc_science_file(n) for n in names + ["readme.txt"]]
+        others = ["readme.txt", f"{names[0]}.part"]
+        files = [_sdc_science_file(n) for n in names + others]
         result, _ = self._list(
             ["2019-09-14T07:54:00", "2019-09-14T08:11:00"],
             2,
@@ -15330,6 +16050,22 @@ class ListFilesSdcTestCase(unittest.TestCase):
             self.assertEqual(query["start_date"], "2019-09-14")
             self.assertEqual(query["end_date"], end_date)
 
+    def test_list_files_sdc_unsafe_names(self):
+        # A name from the SDC with a separator (/ or \) would be written
+        # outside the data folder: refused
+        for name in [
+            "mms2_fgm/../../../x_20190914075223_v5.215.0.cdf",
+            r"mms2_fgm\..\..\..\x_20190914075223_v5.215.0.cdf",
+        ]:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "Invalid file name"):
+                    self._list(
+                        ["2019-09-14T07:54:00", "2019-09-14T08:11:00"],
+                        2,
+                        "b_gse_fgm_brst_l2",
+                        [_sdc_science_file(name)],
+                    )
+
     def test_list_files_sdc_http_error(self):
         with self.assertRaises(requests.exceptions.HTTPError):
             self._list(
@@ -15372,6 +16108,28 @@ class ListFilesAncillarySdcTestCase(unittest.TestCase):
             result,
             [{"file_name": name, "url": f"{_SDC_URL}download/ancillary?file={name}"}],
         )
+
+    def test_list_files_ancillary_sdc_unsafe_names(self):
+        # A name with a separator, a drive (Windows) or ".." would be written
+        # outside the data folder: refused
+        module = importlib.import_module("pyrfu.mms.list_files_ancillary_sdc")
+        for name in [
+            "../MMS3_DEFEPH_2019257_2019258.V01",
+            r"..\MMS3_DEFEPH_2019257_2019258.V01",
+            "C:MMS3_DEFEPH_2019257_2019258.V01",
+            "..",
+        ]:
+            session = _FakeSdcSession([{"file_name": name}])
+            with (
+                self.subTest(name=name),
+                mock.patch.object(
+                    module, "_login_lasp", return_value=(session, {}, _SDC_URL)
+                ),
+                self.assertRaisesRegex(ValueError, "Invalid file name"),
+            ):
+                module.list_files_ancillary_sdc(
+                    ["2019-09-14T07:54:00", "2019-09-14T08:11:00"], 3, "defeph"
+                )
 
     def test_list_files_ancillary_sdc_tint_forms(self):
         # The forms of time_clip: the same query
@@ -15813,6 +16571,16 @@ class LoadAncillaryTestCase(unittest.TestCase):
             ),
         ]:
             self.assertListEqual(module._list_files_sdc(tint, 1, "defatt"), expected)
+
+    def test_load_ancillary_sdc_web_page(self):
+        # A web page instead of the file (an error page with status 200) is
+        # refused, not read as a file without rows
+        files, _ = self._defatt_files()
+        page = "\n<!DOCTYPE html>\n<html><body>Maintenance</body></html>\n"
+        self._sdc(files, [page] * 3)
+
+        with self.assertRaisesRegex(ValueError, "web page"):
+            mms.load_ancillary("defatt", self.tint, 1, False, source="sdc")
 
     def test_load_ancillary_sdc_file_from_the_day_before(self):
         # Early DEFATT files cover about 16:00 to 16:00 (MMS1 2015361_2015362:
@@ -16447,6 +17215,7 @@ class HpcaSpinSumTestCase(unittest.TestCase):
             dims=["time", "polar", "energy"],
             attrs={"UNITS": "cm^-2 s^-1 sr^-1 eV^-1"},
         )
+        inp.energy.attrs = {"UNITS": "eV"}
         return inp, pyrf.ts_scalar(time, np.asarray(start_az, dtype=float))
 
     def test_hpca_spin_sum(self):
@@ -16464,6 +17233,7 @@ class HpcaSpinSumTestCase(unittest.TestCase):
             np.testing.assert_array_equal(result.time.data, saz.time.data[[0, 16, 32]])
             self.assertEqual(result.dims, inp.dims)
             self.assertDictEqual(result.attrs, inp.attrs)
+            self.assertDictEqual(result.energy.attrs, {"UNITS": "eV"})
 
     def test_hpca_spin_sum_nan(self):
         # The samples without data are left out; a spin without data is NaN
@@ -16519,6 +17289,20 @@ class WhistlerB2ETestCase(unittest.TestCase):
     f_ce = constants.e * 1e-9 * b_mag / constants.m_e / (2 * np.pi)
     f_pe = np.sqrt(1e6 * n_e * constants.e**2 / (constants.m_e * constants.epsilon_0))
     f_pe /= 2 * np.pi
+
+    def test_whistler_b2e_dataarray(self):
+        # A spectrum as a DataArray gives a DataArray, in (mV/m)^2/Hz
+        freq = np.array([0.1, 0.3, 0.5]) * self.f_ce
+        b2 = xr.DataArray(
+            [1.0, 2.0, 3.0], coords=[freq], dims=["f"], attrs={"UNITS": "nT^2/Hz"}
+        )
+        result = mms.whistler_b2e(b2, freq, 0.0, self.b_mag, self.n_e)
+
+        self.assertIsInstance(result, xr.DataArray)
+        self.assertEqual(result.attrs["UNITS"], "(mV/m)^2/Hz")
+        np.testing.assert_array_equal(
+            result.data, mms.whistler_b2e(b2.data, freq, 0.0, self.b_mag, self.n_e)
+        )
 
     def test_whistler_b2e_parallel(self):
         # theta_k = 0: n^2 = R and E^2 = (c^2 / R) B^2, with 1e-12 from nT^2 to

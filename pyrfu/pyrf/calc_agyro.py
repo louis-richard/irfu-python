@@ -6,6 +6,7 @@ import xarray as xr
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frame_is
 from pyrfu.pyrf.ts_scalar import ts_scalar
 
 
@@ -14,14 +15,22 @@ def calc_agyro(p_xyz: DataArray) -> DataArray:
 
     .. math::
 
-        A\Phi = \frac{|P_{\perp 1} - P_{\perp 2}|}{P_{\perp 1}
-        + P_{\perp 2}}
+        \frac{A\Phi}{2} = \frac{|P_{\perp 1} - P_{\perp 2}|}{P_{\perp 1}
+        + P_{\perp 2}} = \frac{\sqrt{(P_{22} - P_{33})^2 + 4 P_{23}^2}}
+        {P_{22} + P_{33}}
 
+    where :math:`P_{\perp 1}` and :math:`P_{\perp 2}` are the eigenvalues of
+    the perpendicular block of the pressure tensor in field-aligned
+    coordinates, its diagonal terms with :math:`P_{23} = 0` ("qq" of
+    :func:`pyrfu.mms.rotate_tensor`). It does not depend on the choice of the
+    perpendicular axes. It is half the :math:`A\Phi` of [1]_.
 
     Parameters
     ----------
     p_xyz : DataArray
-        Time series of the pressure tensor
+        Time series of the pressure tensor in field-aligned coordinates, the
+        parallel direction first (e.g., mms.rotate_tensor(p, "fac", b)), any
+        perpendicular axes.
 
     Returns
     -------
@@ -33,7 +42,15 @@ def calc_agyro(p_xyz: DataArray) -> DataArray:
     TypeError
         If input is not a xarray.DataArray.
     ValueError
-        If input is not a time series of a tensor (n_time, 3, 3).
+        If input is not a time series of a tensor (n_time, 3, 3), or if its
+        ``COORDINATE_SYSTEM`` is not field-aligned (FAC).
+
+    References
+    ----------
+    .. [1] Scudder, J., and W. Daughton (2008), "Illuminating" electron
+           diffusion regions of collisionless magnetic reconnection using
+           electron agyrotropy, J. Geophys. Res., 113, A06222,
+           doi: https://doi.org/10.1029/2008JA013035.
 
     Examples
     --------
@@ -70,10 +87,15 @@ def calc_agyro(p_xyz: DataArray) -> DataArray:
     if p_xyz.data.ndim != 3 or p_xyz.shape[1] != 3 or p_xyz.shape[2] != 3:
         raise ValueError("p_xyz must be a time series of a tensor")
 
-    # Parallel and perpendicular components
-    p_perp_1, p_perp_2 = [p_xyz.data[:, 1, 1], p_xyz.data[:, 2, 2]]
+    # Field-aligned coordinates, the parallel direction first
+    _check_frame_is(p_xyz, ["fac"], "p_xyz")
 
-    agyrotropy = np.abs(p_perp_1 - p_perp_2) / (p_perp_1 + p_perp_2)
+    # Difference of the eigenvalues of the perpendicular block over their sum
+    p_22 = p_xyz.data[:, 1, 1]
+    p_33 = p_xyz.data[:, 2, 2]
+    p_23 = p_xyz.data[:, 1, 2]
+    agyrotropy = np.sqrt((p_22 - p_33) ** 2 + 4 * p_23**2) / (p_22 + p_33)
+
     # Dimensionless (no UNITS)
     agyrotropy = ts_scalar(p_xyz.time.data, agyrotropy, {"UNITS": ""})
 

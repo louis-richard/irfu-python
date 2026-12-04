@@ -229,6 +229,7 @@ def eis_spec_combine_sc(omni_vars, method: str = "mean"):
         dims=["time", "energy"],
         attrs=_combined_attrs(omni_vars, method.lower()),
     )
+    omni_spec.energy.attrs = dict(ener_refprobe.energy.attrs)
 
     for key in ["spin", "sector"]:
         if key in time_refprobe.coords:

@@ -335,8 +335,9 @@ def fk_power_spectrum_ampere(
     w_j = wavelet(j_xyz, **cwt_options)
     w_b = wavelet(b_xyz, **cwt_options)
 
-    # Times of the interval, an even number of them (as irf_wavelet)
-    times = time_clip(j_xyz.time, tint)
+    # Times of the interval with coefficients (the wavelet transform leaves
+    # the last sample of an odd number out), an even number of them
+    times = time_clip(w_j.time, tint)
 
     if len(times) % 2:
         times = times[:-1]

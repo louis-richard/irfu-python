@@ -8,6 +8,9 @@ import logging
 import numpy as np
 from scipy.optimize import fminbound
 
+# Local imports
+from pyrfu._core.units import _check_units
+
 logger = logging.getLogger(__name__)
 
 
@@ -47,7 +50,8 @@ def magnetopause_normal(
     Parameters
     ----------
     r_gsm : array_like
-        GSM position in Re.
+        GSM position in Earth radii (R_E): a time series of positions in km
+        (MEC) must be divided by `pyrfu.constants.R_E` first.
     b_z_imf : float
         IMF Bz in nT.
     p_sw : float
@@ -96,6 +100,17 @@ def magnetopause_normal(
     """
 
     model = model.lower()
+
+    # The position in R_E, the field in nT and the pressure in nPa (the
+    # coefficients of the models)
+    for inp, units, name in [
+        (r_gsm, "R_E", "r_gsm"),
+        (b_z_imf, "nT", "b_z_imf"),
+        (p_sw, "nPa", "p_sw"),
+    ]:
+        _check_units(inp, units, name)
+
+    r_gsm = np.asarray(r_gsm, dtype=np.float64)
 
     # p_sw > 0 (r0 scales as p_sw^(-1/6.6)) and, for the bow shock, M_A > 1
     # (the standoff of Farris and Russell diverges at M_A = 1)

@@ -8,6 +8,7 @@ from scipy import constants, interpolate
 
 # Local imports
 from pyrfu._core.deprecation import deprecated
+from pyrfu._core.units import _check_units
 from pyrfu.pyrf.cart2sph import cart2sph
 from pyrfu.pyrf.resample import resample
 from pyrfu.pyrf.sph2cart import sph2cart
@@ -159,7 +160,8 @@ def vdf_frame_transformation(vdf, v_gse):
     vdf : xarray.Dataset
         Skymap distribution in the initial frame.
     v_gse : xarray.DataArray
-        Time series of the bulk velocity to shift.
+        Time series of the bulk velocity to shift, in m/s (not the km/s of
+        the MMS moments).
 
     Returns
     -------
@@ -177,6 +179,9 @@ def vdf_frame_transformation(vdf, v_gse):
     _interp_skymap_cart.py, _interp_skymap_sphe.py
 
     """
+
+    # The speeds of the skymap in m/s
+    _check_units(v_gse, "m/s", "v_gse")
 
     v_gse = resample(v_gse, vdf.time)
     theta = vdf.theta.data

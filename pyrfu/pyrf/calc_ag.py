@@ -7,6 +7,7 @@ import xarray as xr
 from xarray import DataArray
 
 # Local imports
+from pyrfu._core.frames import _check_frame_is
 from pyrfu.pyrf.ts_scalar import ts_scalar
 
 
@@ -45,7 +46,8 @@ def calc_ag(p_xyz: DataArray) -> DataArray:
     TypeError
         If input is not a xarray.DataArray.
     ValueError
-        If input is not a time series of a tensor (n_time, 3, 3).
+        If input is not a time series of a tensor (n_time, 3, 3), or if its
+        ``COORDINATE_SYSTEM`` is not field-aligned (FAC).
 
     References
     ----------
@@ -89,6 +91,9 @@ def calc_ag(p_xyz: DataArray) -> DataArray:
     # Check input shape
     if p_xyz.data.ndim != 3 or p_xyz.shape[1] != 3 or p_xyz.shape[2] != 3:
         raise ValueError("p_xyz must be a time series of a tensor (n_time, 3, 3)")
+
+    # Field-aligned coordinates, the parallel direction first
+    _check_frame_is(p_xyz, ["fac"], "p_xyz")
 
     # Determinant of the pressure tensor and of its gyrotropic part
     p_11, p_22, p_33 = [p_xyz.data[:, 0, 0], p_xyz.data[:, 1, 1], p_xyz.data[:, 2, 2]]

@@ -35,7 +35,7 @@ def _eis_names(cdf, pref, specie, data_unit, file_name):
     if not any(name.startswith(f"{pref}_") for name in names):
         raise ValueError(
             f"{file_name} uses the old EIS variable names: use the reprocessed "
-            "(v*.100) files"
+            "(v*.100) files, on the SDC (source='sdc') where AWS has none"
         )
 
     pattern = re.compile(rf"^{pref}_{specie}_P(\d+)_{data_unit}_t0$")
@@ -130,8 +130,9 @@ def get_eis_allt(
         If the data unit is not one of flux, counts and cps, if the files don't
         have the specie (e.g., helium in PHxTOF) or its energy table (oxygen in
         PHxTOF, a single channel), if they are not reprocessed
-        (v3.0.0, 2015-2016) or if the energy table changes in the time
-        interval (split the time interval).
+        (v3.0.0, 2015-2016; the listings prefer the reprocessed v*.100 files,
+        which only the SDC has for some days) or if the energy table changes
+        in the time interval (split the time interval).
 
     Notes
     -----

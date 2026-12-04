@@ -3,6 +3,7 @@
 
 # Built-in imports
 import fnmatch
+import io
 import logging
 import os
 import posixpath
@@ -12,7 +13,6 @@ from numbers import Integral
 from typing import Any, cast, overload
 
 # 3rd party imports
-import requests
 from botocore.exceptions import (
     ClientError,
     IncompleteReadError,
@@ -30,7 +30,7 @@ from pyrfu.mms.get_dist import get_dist
 from pyrfu.mms.get_ts import get_ts
 from pyrfu.mms.list_files import list_files
 from pyrfu.mms.list_files_aws import _s3_resource, list_files_aws
-from pyrfu.mms.list_files_sdc import SDC_TIMEOUT, _login_lasp, list_files_sdc
+from pyrfu.mms.list_files_sdc import _login_lasp, _sdc_get, list_files_sdc
 from pyrfu.mms.tokenize import _tokenize, _warn_deprecated_key
 from pyrfu.pyrf.dist_append import dist_append
 from pyrfu.pyrf.time_clip import _time_interval
@@ -38,9 +38,9 @@ from pyrfu.pyrf.ts_append import ts_append
 
 logger = logging.getLogger(__name__)
 
-# Attempts to read a file from S3: the reads of the body of the response (a
-# connection reset or timed out while the file is received) are not retried by
-# botocore, which retries the requests only
+# Attempts to read a file from S3: the parts of a download are retried by the
+# boto3 transfer manager, the whole file again here if one still fails (a
+# connection reset or timed out while the file is received)
 _AWS_READ_ATTEMPTS = 3
 _AWS_READ_ERRORS = (IncompleteReadError, ReadTimeoutError, ResponseStreamingError)
 
@@ -130,6 +130,11 @@ def _read_variables(file_content, cdf_name, tint: list | None = None):
 
     for name in names:
         data = get_ts(file_content, name, tint)
+
+        # The q0 trajectories of GDU2 are in degrees, as those of GDU1,
+        # although their UNITS say rad
+        if "_traj_" in name and data.attrs.get("UNITS") == "rad":
+            data.attrs["UNITS"] = "deg"
 
         if len(data_bases) > 1 or bases[name] not in data_bases:
             base = bases[name].split("_", 1)[-1].lower()
@@ -265,7 +270,9 @@ def _list_files_sources(
         file_names = [file.get("url") for file in list_files_sdc(tint, mms_id, var)]
         sdc_session, headers, _ = _login_lasp()
     elif source == "aws":
-        file_names = [file.get("s3_obj") for file in list_files_aws(tint, mms_id, var)]
+        # Objects of the summaries of the listing, which have no download_fileobj
+        files = list_files_aws(tint, mms_id, var)
+        file_names = [file["s3_obj"].Object() for file in files]
         sdc_session = None
         headers = {}
     else:
@@ -310,16 +317,8 @@ def _get_file_content_sources(
         with open(file_path, "rb") as file:
             file_content = file.read()
     elif source == "sdc":
-        try:
-            # The SDC session of _list_files_sources
-            response = cast(Session, sdc_session).get(
-                file_name, timeout=SDC_TIMEOUT, headers=headers
-            )
-            response.raise_for_status()  # Raise an HTTPError for bad responses
-            file_content = response.content
-        except requests.RequestException:
-            logger.error("Error retrieving file from %s", file_name)
-            raise
+        # The SDC session of _list_files_sources
+        file_content = _sdc_get(cast(Session, sdc_session), file_name, headers)
     elif source == "aws":
         file_content = _read_s3_object(file_name)
     else:
@@ -329,9 +328,14 @@ def _get_file_content_sources(
 
 
 def _get_s3_body(s3_object, label: str) -> bytes:
-    r"""Content of an S3 object (S3 errors logged and raised)."""
+    r"""Content of an S3 object (S3 errors logged and raised), downloaded in
+    ranged parts of 8 MB, several at a time, each retried on its own by the
+    boto3 transfer manager: 2.4 to 3.5 times faster than one stream on a
+    72 MB file, and a stalled part does not hold up the whole file."""
+    buffer = io.BytesIO()
+
     try:
-        return s3_object.get()["Body"].read()
+        s3_object.download_fileobj(buffer)
     except ClientError as err:
         error = err.response.get("Error", {})
         response_meta = err.response.get("ResponseMetadata", {})
@@ -345,17 +349,24 @@ def _get_s3_body(s3_object, label: str) -> bytes:
         )
         raise
 
+    return buffer.getvalue()
+
 
 def _read_s3_object(s3_object) -> bytes:
     r"""Content of an S3 object, the request made again (after 1 s, then 2 s)
     if the connection is reset or times out while the file is received."""
 
+    # s3transfer imported here, with boto3 when the files are listed (0.26 s)
+    # pylint: disable=import-outside-toplevel
+    from s3transfer.exceptions import RetriesExceededError
+
+    read_errors = _AWS_READ_ERRORS + (RetriesExceededError,)
     label = getattr(s3_object, "key", s3_object)
 
     for attempt in range(1, _AWS_READ_ATTEMPTS):
         try:
             return _get_s3_body(s3_object, label)
-        except _AWS_READ_ERRORS as err:
+        except read_errors as err:
             logger.warning(
                 "Reading %s from S3 failed (%s), trying again (%d/%d)",
                 label,
@@ -367,7 +378,7 @@ def _read_s3_object(s3_object) -> bytes:
 
     try:
         return _get_s3_body(s3_object, label)
-    except _AWS_READ_ERRORS as err:
+    except read_errors as err:
         logger.error("Error reading %s from S3: %s", label, err)
         raise
 
@@ -739,8 +750,8 @@ def get_data(
     (CMAD pp. 344-357). In the files with several time bases (amb-alt: 0 and
     180 degrees, 90 degrees; q0: each GDU) the time dimension of each variable
     is named after its base, e.g. ``time_0_180`` and ``time_90``. The q0
-    trajectories of GDU2 are in degrees, as those of GDU1, although their UNITS
-    say rad.
+    trajectories of GDU2 are in degrees, as those of GDU1: their UNITS "rad"
+    in the files are replaced by "deg".
 
     The MEC variables of a field model are in the files of each model (T89
     with Kp, T89 quiet, TS04 dynamic): their keys end with the model, e.g.

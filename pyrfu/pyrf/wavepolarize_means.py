@@ -97,9 +97,15 @@ def wavepolarize_means(
     b_bgd : xarray.DataArray
         Time series of the magnetic field from Flux Gate Magnetometer (FGM).
     min_psd : float, Optional
-        Threshold for the analysis (e.g 1.0e-7). Below this value, the SVD
-        analysis is meaningless if min_psd is not given, SVD analysis will
-        be done for all waves. Default ``min_psd`` = 1e-25.
+        Threshold of the power spectral density `b_psd` (the trace of the
+        spectral matrix: the sum of the powers of the three components), in
+        the units of b_wave squared per Hz. Where `b_psd` is below it, the wave
+        normal angle, the degree of polarization, the ellipticity and the
+        helicity are NaN; `b_psd` is kept. A meaningful threshold is the noise
+        level of the magnetometer, three times that of one component (e.g.
+        1e-7 nT^2/Hz). Default is 1e-25, far below the noise of any
+        magnetometer in nT: in practice no threshold, the polarization is
+        computed at all frequencies.
     nop_fft : int, Optional
         Number of points in FFT. Default is 256.
 
@@ -257,7 +263,13 @@ def wavepolarize_means(
 
     # Save as DataArrays
     b_psd, wave_angle, deg_pol, ellipticity, helicity = [
-        ts_spectr(time_line, freq_line, out, "frequency")
+        ts_spectr(
+            time_line,
+            freq_line,
+            out,
+            "frequency",
+            coords_attrs={"frequency": {"UNITS": "Hz"}},
+        )
         for out in [
             power_spec,
             np.rad2deg(wave_angle),

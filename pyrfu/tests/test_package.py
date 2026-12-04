@@ -306,6 +306,22 @@ class UserConfigTestCase(unittest.TestCase):
                 with open(path, encoding="utf-8") as file:
                     self.assertEqual(file.read(), '{"a": 1}')
 
+    def test_write_config_not_in_package(self):
+        """The configuration files of the package (read when the user
+        directory cannot be written) are never written: PermissionError and
+        no file, e.g. no local path or user name in a git checkout."""
+        path = os.path.join(os.path.dirname(_user_config.__file__), "_c.json")
+
+        def remove():
+            if os.path.exists(path):
+                os.remove(path)
+
+        self.addCleanup(remove)
+
+        with self.assertRaisesRegex(PermissionError, "configuration of the pyrfu"):
+            _user_config.write_config(path, {"local": "x"})
+        self.assertFalse(os.path.exists(path))
+
     def test_display_path(self):
         """The home directory written ~ in the paths of the messages, and only
         a whole directory of it."""

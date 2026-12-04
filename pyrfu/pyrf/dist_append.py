@@ -6,6 +6,9 @@ import numpy as np
 import xarray as xr
 
 # Local imports
+from pyrfu._core.time_attrs import _append_attrs
+from pyrfu._core.units import _check_same_units
+
 from .ts_skymap import ts_skymap
 
 
@@ -28,16 +31,16 @@ def dist_append(inp0, inp1):
     ------
     TypeError
         If inp1, or inp0 when given, is not a xarray.Dataset.
+    ValueError
+        If the distributions have different units (``UNITS``).
 
     Notes
     -----
-    The time series have to be in the correct time order. The energy widths
-    (``delta_energy_plus``, ``delta_energy_minus``), the half widths of the
-    accumulations (``delta_time_minus``, ``delta_time_plus``), the FPI
-    compression indicator (``compressionloss``) and quality flags
-    (``errorflags``) are joined when both inputs have them, and left out
-    otherwise (``mms.get_dist`` gives None energy widths for files without
-    them).
+    The time series have to be in the correct time order. The attributes
+    with one value or row per time (e.g. the energy and azimuthal widths, the
+    half widths of the accumulations, the FPI compression indicator and
+    quality flags, the FEEPS coverage) are joined when both inputs have them,
+    and left out otherwise; the others are those of `inp0`.
 
     """
 
@@ -51,6 +54,8 @@ def dist_append(inp0, inp1):
     if not isinstance(inp0, xr.Dataset):
         raise TypeError("inp0 must be a xarray.Dataset")
 
+    _check_same_units([inp0, inp1], "distributions")
+
     # A skymap without records has no data nor energy tables: keep the other
     # one
     if inp0.sizes["time"] == 0:
@@ -58,10 +63,6 @@ def dist_append(inp0, inp1):
 
     if inp1.sizes["time"] == 0:
         return inp0
-
-    # Global attributes (copy: the stacked delta energies must not overwrite
-    # the caller's)
-    glob_attrs = dict(inp0.attrs)
 
     # Stack coordinates
     # time
@@ -80,23 +81,10 @@ def dist_append(inp0, inp1):
     data = np.vstack([inp0.data, inp1.data])
     data_attrs = dict(inp0.data.attrs)
 
-    # Energy widths (time, energy), half widths of the accumulations (time,)
-    # and compression indicator (time,), joined when both have them, left out
-    # otherwise
-    for key in [
-        "delta_energy_plus",
-        "delta_energy_minus",
-        "delta_time_minus",
-        "delta_time_plus",
-        "compressionloss",
-        "errorflags",
-    ]:
-        values = [inp0.attrs.get(key), inp1.attrs.get(key)]
-
-        if all(value is not None for value in values):
-            glob_attrs[key] = np.concatenate([np.asarray(v) for v in values])
-        else:
-            glob_attrs.pop(key, None)
+    # Per-time attributes of both joined, the others those of inp0
+    glob_attrs = _append_attrs(
+        inp0.attrs, inp1.attrs, inp0.sizes["time"], inp1.sizes["time"]
+    )
 
     step_table = np.hstack(
         [inp0.attrs["esteptable"], inp1.attrs["esteptable"]],

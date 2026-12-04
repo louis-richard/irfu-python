@@ -12,7 +12,13 @@ import xarray as xr
 from scipy import constants
 
 # Local imports
-from pyrfu.mms._internal.vdf_bins import _charge, _charge_sign, _mass
+from pyrfu._core.units import _check_units
+from pyrfu.mms._internal.vdf_bins import (
+    _charge,
+    _charge_sign,
+    _check_same_bins,
+    _mass,
+)
 from pyrfu.mms.psd_moments import (
     _angular_kernels,
     _angular_widths,
@@ -229,25 +235,14 @@ def _check_error_skymap(vdf, vdf_err):
         if not isinstance(inp, xr.Dataset):
             raise TypeError(f"{label} must be a xarray.Dataset")
 
-    if vdf_err.data.shape != vdf.data.shape:
-        raise ValueError(
-            f"vdf_err must have the shape of vdf {vdf.data.shape}, "
-            f"not {vdf_err.data.shape}"
-        )
-
-    if not np.array_equal(vdf_err.time.data, vdf.time.data):
-        raise ValueError("vdf_err must have the times of vdf")
-
-    units_vdf, units_err = (inp.data.attrs.get("UNITS") for inp in [vdf, vdf_err])
-
-    if units_vdf != units_err:
-        raise ValueError(f"vdf_err must have the units of vdf ({units_vdf!r})")
+    _check_same_bins(vdf, vdf_err, "vdf_err", units=True)
 
 
 def _sc_pot_energy(vdf, sc_pot):
     # Potential energy (eV) removed from the energies of the channels, at the
     # times of vdf: the electrons lose e V and the ions of charge q gain q V,
     # as psd_moments.
+    _check_units(sc_pot, "V", "sc_pot")
     sc_pot = resample(sc_pot, vdf.time).data
 
     if _charge_sign(vdf) < 0.0:

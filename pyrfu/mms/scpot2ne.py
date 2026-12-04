@@ -1,16 +1,23 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
+# Built-in imports
+import logging
+
 # 3rd party imports
 import numpy as np
 import xarray as xr
 from scipy import constants, optimize
 
 # Local imports
+from pyrfu._core.units import _check_units
+
 from ..pyrf.resample import resample
 from ..pyrf.trace import trace
 from ..pyrf.ts_scalar import ts_scalar
 from ..pyrf.ts_tensor_xyz import ts_tensor_xyz
+
+logger = logging.getLogger(__name__)
 
 
 def _f_one_pop(x, *args):
@@ -37,22 +44,23 @@ def scpot2ne(sc_pot, n_e, t_e, i_aspoc: xr.DataArray | None = None):
     Parameters
     ----------
     sc_pot : xarray.DataArray
-        Time series of the spacecraft potential.
+        Time series of the spacecraft potential (V).
     n_e : xarray.DataArray
-        Time series of the electron number density.
+        Time series of the electron number density (cm^-3).
     t_e : xarray.DataArray
-        Time series of the electron temperature. Function accepts scalar
+        Time series of the electron temperature (eV). Function accepts scalar
         temperature or tensor (scalar temperature is used in either case),
         resampled to the times of `n_e` for the fit.
     i_aspoc : xarray.DataArray, Optional
-        Time series of the ASPOC current in :math:`\\mu` A.
-
+        Time series of the ion current of ASPOC (:math:`\\mu` A), the sum of
+        its emitters, e.g. ``ionc_aspoc_srvy_l2``.
 
     Returns
     -------
     n_esc : xarray.DataArray
         Time series of the number density estimated from SCpot, at the same
-        resolution as ``sc_pot``.
+        resolution as ``sc_pot``; NaN where the ASPOC current is at least the
+        photoelectron current.
     i_ph0 : float
         Value of the photoelectron currents ( :math:`\\mu` A) of the first
         population.
@@ -71,23 +79,57 @@ def scpot2ne(sc_pot, n_e, t_e, i_aspoc: xr.DataArray | None = None):
 
     Notes
     -----
-    As irfu-matlab mms.scpot2ne.
+    The photoelectron current balances the thermal electron current and the
+    ion current of ASPOC, :math:`I_{ph}(V) = I_e + I_{ASPOC}`, and the density
+    follows from :math:`I_e = I_{ph}(V) - I_{ASPOC}` (eq. 7 of [1]_);
+    irfu-matlab mms.scpot2ne leaves the ASPOC current out of the density (not
+    of the fit), which multiplies it by :math:`1 + I_{ASPOC} / I_e`.
     Usual assumptions are made for thermal and photoelectron current, vis.,
     planar geometry for photoelectrons and spherical geometry for thermal
     electrons.
     Currently the calculation neglects the ion thermal current, secondary
     electrons, and other sources of current.
-    ASPOC on does not work very well.
+    With ASPOC on, the ASPOC current can be much larger than the electron
+    current in a tenuous plasma, so that the density is a small difference of
+    two currents and follows the errors of the fit and of the ASPOC current
+    ([2]_, [3]_).
     The currents are computed in double precision (FPI moments are single
     precision): the two-population fit is loosely constrained, and single
     precision moves its result, e.g. the photoelectron current by 50 %.
 
+    References
+    ----------
+    .. [1] Torkar, K., et al. (2019), Improved determination of plasma density
+           based on spacecraft potential of the Magnetospheric Multiscale
+           mission under active potential control, IEEE Trans. Plasma Sci.,
+           47(8), 3636-3647, doi: 10.1109/TPS.2019.2911425.
+    .. [2] Andriopoulou, M., et al. (2018), Plasma density estimates from
+           spacecraft potential using MMS observations in the dayside
+           magnetosphere, J. Geophys. Res. Space Physics, 123, 2620-2629,
+           doi: 10.1002/2017JA025086.
+    .. [3] Laakso, H., et al. (2026), Derivation of ambient electron density
+           using spacecraft potential measurements from the MMS and Van Allen
+           satellites: Application to the plasmasphere, J. Geophys. Res. Space
+           Physics, 131, e2025JA034700, doi: 10.1029/2025JA034700.
+
     """
 
+    # The inputs in the units of the factors below
+    for inp, units, name in [
+        (sc_pot, "V", "sc_pot"),
+        (n_e, "cm^-3", "n_e"),
+        (t_e, "eV", "t_e"),
+        (i_aspoc, "uA", "i_aspoc"),
+    ]:
+        _check_units(inp, units, name)
+
+    # The ASPOC current at the times of the density (fit) and the potential
     if i_aspoc is not None:
         i_aspoc_data = resample(i_aspoc, n_e).data.astype(np.float64)
+        i_aspoc_sc = resample(i_aspoc, sc_pot).data.astype(np.float64)
     else:
         i_aspoc_data = np.zeros(len(n_e))
+        i_aspoc_sc = np.zeros(len(sc_pot))
 
     # Scalar electron temperature, from the trace of a tensor
     t_e = t_e.astype(np.float64)
@@ -135,8 +177,22 @@ def scpot2ne(sc_pot, n_e, t_e, i_aspoc: xr.DataArray | None = None):
     t_e = resample(t_e, sc_pot).data
     v_sc = sc_pot.data.astype(np.float64)
     v_eth = np.sqrt(2 * q_e * t_e / m_e)
-    n_esc = i_ph0 * np.exp(-v_sc / t_ph0) + i_ph1 * np.exp(-v_sc / t_ph1)
-    n_esc /= s_surf * q_e * v_eth * (1 + v_sc / t_e)
+
+    # Electron current of the balance, no density where it is not positive
+    i_e_sc = i_ph0 * np.exp(-v_sc / t_ph0) + i_ph1 * np.exp(-v_sc / t_ph1)
+    i_e_sc -= i_aspoc_sc
+    no_current = i_e_sc <= 0
+
+    if np.any(no_current):
+        logger.warning(
+            "Electron current of the balance (photoelectron - ASPOC) not "
+            "positive at %d of %d times: density set to NaN",
+            np.sum(no_current),
+            len(i_e_sc),
+        )
+        i_e_sc[no_current] = np.nan
+
+    n_esc = i_e_sc / (s_surf * q_e * v_eth * (1 + v_sc / t_e))
     n_esc *= 2 * np.sqrt(np.pi) * 1e-12
     n_esc = ts_scalar(sc_pot.time.data, n_esc, {"UNITS": "cm^-3"})
 

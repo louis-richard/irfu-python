@@ -11,12 +11,14 @@ import xarray as xr
 from scipy import constants
 
 # Local imports
+from pyrfu._core.kinematics import _energy_to_speed
+from pyrfu._core.units import _check_units
 from pyrfu.mms._internal.vdf_bins import (
     _bin_pitch_angles,
     _charge,
     _charge_sign,
     _check_time_attrs,
-    _energy_to_speed,
+    _energy_edges,
     _mass,
     _phi_edges,
     _theta_edges,
@@ -124,43 +126,6 @@ def _exact_kernels(
     return np.ascontiguousarray(np.stack(kernels, axis=1), dtype=np.float64)
 
 
-def _energy_edges(vdf, energy, energy0, energy1, step_table, flag_same_e):
-    # Upper and lower energy edges of the channels (time, energy), as in
-    # irfu-matlab mms.psd_moments: the delta_energy_plus/minus attributes
-    # when there is one table, the linear midpoints between the channels of
-    # each table otherwise (extrapolated linearly at both ends).
-    energy_plus = vdf.attrs.get("delta_energy_plus")
-    energy_minus = vdf.attrs.get("delta_energy_minus")
-
-    if flag_same_e and energy_plus is not None and energy_minus is not None:
-        energy_upper = np.broadcast_to(energy + energy_plus, energy.shape)
-        energy_lower = np.broadcast_to(energy - energy_minus, energy.shape)
-        return energy_upper, energy_lower
-
-    def _midpoints(table):
-        table = np.asarray(table, dtype=np.float64)
-        table_all = np.concatenate(
-            [
-                2 * table[..., :1] - table[..., 1:2],
-                table,
-                2 * table[..., -1:] - table[..., -2:-1],
-            ],
-            axis=-1,
-        )
-        diff_table = np.diff(table_all, axis=-1)
-        return table + diff_table[..., 1:] / 2, table - diff_table[..., :-1] / 2
-
-    if flag_same_e:
-        return _midpoints(energy)
-
-    energy0_upper, energy0_lower = _midpoints(energy0)
-    energy1_upper, energy1_lower = _midpoints(energy1)
-    is_table1 = np.asarray(step_table)[:, np.newaxis] == 1
-    energy_upper = np.where(is_table1, energy1_upper, energy0_upper)
-    energy_lower = np.where(is_table1, energy1_lower, energy0_lower)
-    return energy_upper, energy_lower
-
-
 def _first_channel_mask(vdf, n_e, first_channel):
     r"""Channels from a time series of first channels (e.g. the recommended
     energy index of the FPI partial moments) to the last, as a boolean (time,
@@ -251,14 +216,9 @@ _N_SUB = 8
 def _psd_si(vdf):
     r"""Relativistic phase-space density in s^3/m^6, as a new C-contiguous
     float64 array (get_dist returns a transposed view; the NaN are set to 0
-    in place), from the units of `vdf` (``UNITS``, s^3/cm^6 if
-    missing; differential fluxes as irfu-matlab PDist.convertto): that of the
-    FPI, HPCA and EIS files times 2 gamma^5 / (gamma + 1)."""
-
-    if "UNITS" not in vdf.data.attrs:
-        vdf = vdf.copy()
-        vdf["data"] = vdf.data.copy()
-        vdf.data.attrs["UNITS"] = "s^3/cm^6"
+    in place), from the units of `vdf` (``UNITS``; differential fluxes as
+    irfu-matlab PDist.convertto): that of the FPI, HPCA and EIS files times
+    2 gamma^5 / (gamma + 1)."""
 
     return np.array(_relativistic_psd(vdf), dtype=np.float64, order="C")
 
@@ -490,19 +450,10 @@ def _channel_weights(vdf, sc_pot, selection, p_mass):
     (the electrons lose e V, the ions of charge q gain q V)."""
 
     energy = vdf.energy.data
-    energy0 = vdf.attrs["energy0"]
-    energy1 = vdf.attrs["energy1"]
-    energy_upper, energy_lower = _energy_edges(
-        vdf,
-        energy,
-        energy0,
-        energy1,
-        vdf.attrs["esteptable"],
-        np.all(energy1 - energy0 == 0),
-    )
+    energy_lower, energy_upper = _energy_edges(vdf)
 
-    # Speed widths of the channels from their edges, corrected for the
-    # potential energy (as irfu-matlab mms.psd_moments)
+    # Speed widths of the channels from their edges (those of vdf_d3v),
+    # corrected for the potential energy
     sc_pot = sc_pot[:, np.newaxis]
     v_upper, v_lower = [
         _energy_to_speed(np.clip(edge - sc_pot, 0.0, None), p_mass)
@@ -551,16 +502,16 @@ def psd_moments(
         optional attributes `delta_phi_minus`/`delta_phi_plus` (time, phi) and
         `delta_theta_minus`/`delta_theta_plus` (theta), in degrees, or else
         from the spacing of the phi and theta grids. The data are in the
-        units of their ``UNITS`` attribute (s^3/cm^6, as FPI, if missing): a
-        phase-space density or a differential energy or particle flux, see
+        units of their ``UNITS`` attribute (required): a phase-space
+        density or a differential energy or particle flux, see
         `vdf_convert`. The ``species`` attribute gives the mass (e.g. "ions",
         "electrons", "oxygen+", "helium++") and the optional ``charge``
         attribute the charge of the ions (by default that of the species, 2
         for the alphas, e.g. the HPCA He++ skymaps, and O++, 1 for the other
         ions).
     sc_pot : xarray.DataArray
-        Time series of the spacecraft potential. The ions gain q V and the
-        electrons lose e V (the energies at infinity, see Notes).
+        Time series of the spacecraft potential (V). The ions gain q V and
+        the electrons lose e V (the energies at infinity, see Notes).
 
     Returns
     -------
@@ -652,7 +603,8 @@ def psd_moments(
         both energy_range and en_channels are given, if angle_integration
         is not "midpoint" or "exact", or if pitch_angle_range is given without
         b_xyz, is not [min, max] within [0, 180], pitch_angle_weight is not
-        "centre" or "fraction", the units of `vdf` are not supported,
+        "centre" or "fraction", the units of `vdf` (``UNITS``) are missing or
+        not supported,
         en_channels as a time series is not of channel indices, or
         partial_moments is not a binary array of the shape of vdf.data (at
         the times of vdf for a DataArray).
@@ -672,11 +624,18 @@ def psd_moments(
     moments of a time without data in the channels of the energy range are
     NaN, not 0 (see :ref:`api-mms-vdf-nan`).
 
-    The speed widths of the energy channels follow irfu-matlab
-    `mms.psd_moments`: the channel edges are E + delta_energy_plus and
-    E - delta_energy_minus (attributes) when there is one energy table, and
-    the midpoints between the channels of each table otherwise. The
-    spacecraft potential is subtracted from the edges (the uncorrected edges
+    The energy channels are edged as in :func:`pyrfu.mms.vdf_d3v`: at
+    E - delta_energy_minus and E + delta_energy_plus (attributes), else at the
+    midpoints between the channels of each time (those at E + q V for a model
+    of :func:`pyrfu.mms.make_model_vdf`). With two alternating energy tables
+    (early-mission FPI burst data), irfu-matlab `mms.psd_moments` takes the
+    midpoints instead of the widths: its densities are about 1 % higher. Each
+    channel adds f v^k at its energy times its speed width (the midpoint
+    rule), whereas `vdf_d3v` integrates v^2 exactly over the speed shell: the
+    sum of :func:`pyrfu.mms.vdf_partial_density` differs from n by about
+    0.5 % (DES) to 1-2 % (DIS) on the FPI burst grids, and the midpoint rule
+    is the closer to the density of a Maxwellian. The spacecraft potential
+    is subtracted from the edges (the uncorrected edges
     underestimate the density of cold electrons, by 10-30 % for 10-20 eV and
     10 V). The phase-space density is not corrected
     for spacecraft photoelectrons, unlike the FPI moments: use
@@ -758,7 +717,9 @@ def psd_moments(
     # species: the relativistic phase-space density in SI units (s^3/m^6)
     vdf_data = _psd_si(vdf)
 
-    # resample sc_pot to same resolution as particle distributions
+    # The potential in V (eV per elementary charge below), resampled to the
+    # times of the distributions
+    _check_units(sc_pot, "V", "sc_pot")
     sc_pot = resample(sc_pot, vdf.time).data
 
     if no_sc_pot:
