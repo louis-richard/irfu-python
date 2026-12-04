@@ -6715,6 +6715,16 @@ class IPlasmaCalcTestCase(unittest.TestCase):
 
         self.assertAlmostEqual(result["p_mag"], 1e-18 / (2 * constants.mu_0))
 
+        # Electrons in the Debye sphere, (4 pi / 3) n l_d^3, and the Spitzer
+        # resistivity with the Coulomb logarithm ln(8 pi n l_d^3)
+        n_e = 1e6
+        n_d = 4 * np.pi / 3 * n_e * result["l_d"] ** 3
+        self.assertAlmostEqual(result["n_d"] / n_d, 1.0, places=12)
+        eta = np.pi * q_e**2 * np.sqrt(m_e)
+        eta /= (4 * np.pi * ep0) ** 2 * (100.0 * q_e) ** 1.5
+        eta *= np.log(8 * np.pi * n_e * result["l_d"] ** 3)
+        self.assertAlmostEqual(result["eta"] / eta, 1.0, places=12)
+
 
 @ddt
 class Iso86012DatetimeTestCase(unittest.TestCase):
@@ -8466,6 +8476,22 @@ class PlasmaCalcTestCase(unittest.TestCase):
             generate_ts(64.0, 100, tensor_order=0),
         )
         self.assertIsInstance(result, xr.Dataset)
+
+    def test_plasma_calc_debye(self):
+        # Debye length sqrt(eps0 k T_e / (n e^2)) and the number of electrons
+        # in the Debye sphere (4 pi / 3) n l_d^3 (magnetosheath: 1.9e11)
+        time = generate_timeline(1.0, 3)
+        b_xyz = pyrf.ts_vec_xyz(time, np.tile([0.0, 0.0, 30.0], (3, 1)))
+        b_xyz.attrs["UNITS"] = "nT"
+        t_s = pyrf.ts_scalar(time, np.full(3, 50.0), {"UNITS": "eV"})
+        n_s = pyrf.ts_scalar(time, np.full(3, 10.0), {"UNITS": "cm^-3"})
+        result = pyrf.plasma_calc(b_xyz, t_s, t_s, n_s, n_s)
+
+        # Relativistic thermal speed: 1 - 3 T / (4 m c^2) = 1 - 7e-5 at 50 eV
+        l_d = np.sqrt(constants.epsilon_0 * 50.0 / (1e7 * constants.e))
+        np.testing.assert_allclose(result.l_d.data, l_d, rtol=1e-4)
+        n_d = 4 * np.pi / 3 * 1e7 * result.l_d.data**3
+        np.testing.assert_allclose(result.n_d.data, n_d, rtol=1e-12)
 
 
 def _repeated_times():
