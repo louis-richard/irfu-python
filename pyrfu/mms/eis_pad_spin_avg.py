@@ -29,10 +29,11 @@ def eis_pad_spin_avg(inp, spin_nums, method: Literal["mean", "sum"] | None = Non
     spin_nums : xarray.DataArray
         Spin #s associated with each measurement.
     method : {"mean", "sum"}, Optional
-        Average over each spin, or sum (counts). Default is the ``method``
-        attribute of `inp` (that of :func:`pyrfu.mms.eis_pad`: "sum" for
-        counts), "mean" without it. The samples without data (NaN) are left
-        out; a pitch-angle bin without data during the whole spin is NaN.
+        Average over each spin, or sum (counts). Default is "sum" for a PAD
+        of counts (``method`` attribute "sum" of :func:`pyrfu.mms.eis_pad`),
+        "mean" otherwise (also for its "integral" PADs). The samples without
+        data (NaN) are left out; a pitch-angle bin without data during the
+        whole spin is NaN.
 
     Returns
     -------
@@ -57,8 +58,12 @@ def eis_pad_spin_avg(inp, spin_nums, method: Literal["mean", "sum"] | None = Non
 
     """
 
+    # Sum for counts, mean otherwise (also for the integral PADs)
     if method is None:
-        method = inp.attrs.get("method", "mean")
+        method = "mean"
+
+        if inp.attrs.get("method") == "sum":
+            method = "sum"
 
     if method not in ["mean", "sum"]:
         raise ValueError(f"method must be 'mean' or 'sum', not {method!r}")

@@ -10,7 +10,7 @@ import numpy as np
 import xarray as xr
 
 # Local imports
-from pyrfu.mms._internal.epd import _nan_reduce
+from pyrfu.mms._internal.epd import _energy_integral_units, _nan_reduce
 
 from .feeps_active_eyes import feeps_active_eyes
 from .feeps_omni import _DEFAULT_METHODS
@@ -83,7 +83,7 @@ def _dpa_dflux(inp_dataset, pitch_angles, pa_data_map, energy, d_type, mms_id, c
             # same samples, but the counts kept (a zero count is a measurement)
             data = inp_dataset[var_name].data.astype(float)
 
-            if combine != "sum":
+            if combine not in ["sum", "integral"]:
                 data = np.where(data == 0, np.nan, data)
 
             # energy indices to use:
@@ -91,7 +91,10 @@ def _dpa_dflux(inp_dataset, pitch_angles, pa_data_map, energy, d_type, mms_id, c
                 np.logical_and(energies >= energy[0], energies <= energy[1]),
             )[0]
 
-            dflux[:, pa_map[isen]] = _nan_reduce(data[:, idx], 1, combine)
+            if combine == "integral":
+                dflux[:, pa_map[isen]] = _eye_integral(inp_dataset[var_name], idx)
+            else:
+                dflux[:, pa_map[isen]] = _nan_reduce(data[:, idx], 1, combine)
 
             dpa[:, pa_map[isen]] = pa_data[:, pa_map[isen]]
 
@@ -101,6 +104,25 @@ def _dpa_dflux(inp_dataset, pitch_angles, pa_data_map, energy, d_type, mms_id, c
     dpa[dpa == 0] = "nan"
 
     return dpa, dflux
+
+
+def _eye_integral(eye, idx):
+    r"""Integral of the flux of an eye over its channels idx: the sum of the
+    flux times the channel widths, from the energy bounds of the eye; NaN
+    with a NaN channel or without channel."""
+
+    bounds = [f"energy_{side}_bound_{eye.name}" for side in ["lower", "upper"]]
+
+    if not all(bound in eye.coords for bound in bounds):
+        raise ValueError(
+            f"method='integral' needs the energy bounds of the eyes ({bounds[0]}, "
+            f"{bounds[1]})"
+        )
+
+    width = eye[bounds[1]].data - eye[bounds[0]].data
+    integral = np.sum(eye.data[:, idx] * width[idx], axis=1)
+
+    return np.where(idx.size > 0, integral, np.nan)
 
 
 def _pa_flux(pa_times, pa_bins, pa_labels, dpa, dflux, d_type, combine):
@@ -120,9 +142,10 @@ def _pa_flux(pa_times, pa_bins, pa_labels, dpa, dflux, d_type, combine):
             ind = (dpa + dangresp >= pa_labels[ipa] - delta_pa) & (
                 dpa - dangresp < pa_labels[ipa] + delta_pa
             )
+        # Integrals of the eyes averaged as "mean" (the default of _nan_reduce)
         pa_flux[:, ipa] = _nan_reduce(np.where(ind, dflux, np.nan), 1, combine)
 
-    if combine != "sum":
+    if combine not in ["sum", "integral"]:
         pa_flux[pa_flux == 0] = "nan"  # fill any missed bins with NAN
 
     return pa_flux
@@ -135,7 +158,7 @@ def feeps_pad(
     energy: list | None = None,
     angles_from_bfield: bool = False,
     *,
-    method: Literal["mean", "sum", "quadrature"] | None = None,
+    method: Literal["mean", "sum", "quadrature", "integral"] | None = None,
 ):
     r"""Compute pitch angle distribution using FEEPS data.
 
@@ -160,25 +183,31 @@ def feeps_pad(
     angles_from_bfield : bool, Optional
         For burst data, compute the pitch angles from `b_bcs` instead of using
         the pitch angles of the CDF (``pitch_angle``). Default is False.
-    method : {"mean", "sum", "quadrature"}, Optional
+    method : {"mean", "sum", "quadrature", "integral"}, Optional
         Combination of the energy channels of each eye, then of the eyes in
         each pitch angle bin: the mean (intensities, count rates), the sum
-        (counts) or the square root of the sum of the squares divided by the
-        number of values (errors of the mean). Default is from the units of
-        `inp_dataset` (``units_name`` of `pyrfu.mms.get_feeps_alleyes`): "sum"
-        for "counts", "quadrature" for "fluxerr", "mean" otherwise.
+        (counts), the square root of the sum of the squares divided by the
+        number of values (errors of the mean), or the integral over the
+        channels then the mean of the eyes (intensities, see Notes). Default
+        is from the units of `inp_dataset` (``units_name`` of
+        `pyrfu.mms.get_feeps_alleyes`): "sum" for "counts", "quadrature" for
+        "fluxerr", "mean" otherwise.
 
     Returns
     -------
     pad : xarray.DataArray
-        Time series of the pitch angle distribution.
+        Time series of the pitch angle distribution, in the units of the eyes
+        (times keV with ``method="integral"``: ``1/(cm^2 s sr)`` for
+        ``1/(cm^2 s sr keV)``).
 
     Raises
     ------
     ValueError
         If the integral channel of the eyes is not split (16 channels), the
         energy range starts below 32 keV, the data rate or species is not
-        supported, or `method` is not one of the above.
+        supported, `method` is not one of the above, or, with
+        ``method="integral"``, the units of the eyes are not per keV or the
+        eyes have no energy bounds.
 
     Warns
     -----
@@ -204,6 +233,44 @@ def feeps_pad(
     no count is 0, and the intensity per count of the PAD (intensity PAD /
     counts PAD) is that of the samples with counts.
 
+    ``method="integral"`` sums the intensity times the width of each channel
+    (``energy_upper_bound - energy_lower_bound`` of the eye) over the
+    channels whose centre is in `energy`, whole channels, and averages these
+    integrals over the eyes of each bin. The zeros count (no particles in a
+    channel adds 0); an eye with a NaN channel has a NaN integral, left out
+    of the mean. The gaps between the channels (0.5 to 6 % of their energy
+    on the survey L2 data of 2017-07-23) are not covered.
+
+    See Also
+    --------
+    pyrfu.mms.feeps_split_integral_ch, pyrfu.pyrf.movmean
+
+    Examples
+    --------
+    >>> from pyrfu import mms, pyrf
+
+    Define spacecraft index and time interval
+
+    >>> tint = ["2017-07-23T16:00:00", "2017-07-23T18:00:00"]
+    >>> ic = 2
+
+    Load the FEEPS ion intensities of all the eyes, split the integral
+    channel, and load the magnetic field in BCS
+
+    >>> feeps_alle = mms.get_feeps_alleyes("fluxi_srvy_l2", tint, ic)
+    >>> feeps_alle, _ = mms.feeps_split_integral_ch(feeps_alle)
+    >>> b_bcs = mms.get_data("b_bcs_fgm_srvy_l2", tint, ic)
+
+    Pitch-angle distribution of the mean intensity, and of the integral
+    intensity from 70 to 600 keV
+
+    >>> pad = mms.feeps_pad(feeps_alle, b_bcs)
+    >>> pad_int = mms.feeps_pad(feeps_alle, b_bcs, method="integral")
+
+    Average over 1 minute
+
+    >>> pad_1min = pyrf.movmean(pad, int(60 * pyrf.calc_fs(pad)))
+
     """
 
     eye_names = list(filter(lambda x: x.startswith(("top", "bottom")), inp_dataset))
@@ -219,8 +286,15 @@ def feeps_pad(
         inp_dataset.attrs.get("units_name"), "mean"
     )
 
-    if combine not in ["mean", "sum", "quadrature"]:
-        raise ValueError(f"method must be mean, sum or quadrature, not {combine!r}")
+    if combine not in ["mean", "sum", "quadrature", "integral"]:
+        raise ValueError(
+            f"method must be mean, sum, quadrature or integral, not {combine!r}"
+        )
+
+    units = inp_dataset[eye_names[0]].attrs.get("UNITS")
+
+    if combine == "integral":
+        units = _energy_integral_units(units)
 
     if energy is None:
         energy = [70.0, 600.0]
@@ -292,8 +366,8 @@ def feeps_pad(
     )
 
     # Units of the eyes (intensity, count rate, ...), if any; angles in deg
-    if "UNITS" in inp_dataset[eye_names[0]].attrs:
-        pad.attrs["UNITS"] = inp_dataset[eye_names[0]].attrs["UNITS"]
+    if units is not None:
+        pad.attrs["UNITS"] = units
 
     pad.theta.attrs["UNITS"] = "deg"
 
