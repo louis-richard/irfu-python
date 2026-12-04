@@ -209,6 +209,11 @@ Other fixes
 - ``pyrf.fk_power_spectrum_ampere`` and ``mms.fk_power_spectrum_4sc``: an
   odd number of samples with an interval ending on the last one raised
   ``KeyError``.
+- ``pyrf.wavelet`` (in 2.6.6, not listed there): the numba kernels without
+  fast math, so that the coefficients are the same call after call and on
+  every platform; two calls of ``pyrf.fk_power_spectrum_ampere`` on Linux
+  gave maps differing by up to 16 % in 10 % of the bins. Results change at
+  rounding level (8e-16), 5-15 % slower.
 - ``mms.calculate_epsilon`` accepts the HPCA phase-space density and the
   fluxes (converted with ``mms.vdf_convert``), and ``mms.vdf_convert`` the
   HPCA spelling ``"cm^-6 s^3"``.
