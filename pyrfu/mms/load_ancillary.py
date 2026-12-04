@@ -11,7 +11,6 @@ import os
 # 3rd party imports
 import numpy as np
 import pandas as pd
-import requests
 
 # Local imports
 from pyrfu.mms._internal import cache as _cache
@@ -19,7 +18,7 @@ from pyrfu.mms.db_init import _read_config
 from pyrfu.mms.get_data import _resolve_source
 from pyrfu.mms.list_files_ancillary import _sc_name, list_files_ancillary
 from pyrfu.mms.list_files_ancillary_sdc import list_files_ancillary_sdc
-from pyrfu.mms.list_files_sdc import SDC_TIMEOUT, _login_lasp
+from pyrfu.mms.list_files_sdc import _login_lasp, _sdc_get
 from pyrfu.pyrf.datetime642iso8601 import datetime642iso8601
 from pyrfu.pyrf.extend_tint import extend_tint
 from pyrfu.pyrf.iso86012datetime import iso86012datetime
@@ -97,18 +96,7 @@ def _sdc_content(url):
     r"""Content of an ancillary file of the SDC."""
     sdc_session, headers, _ = _login_lasp()
 
-    try:
-        response = sdc_session.get(url, timeout=SDC_TIMEOUT, headers=headers)
-        response.raise_for_status()
-    except requests.RequestException:
-        logger.error("Error retrieving file from %s", url)
-        raise
-
-    # A web page (an error page with status 200), not the text file
-    if response.content.lstrip()[:1] == b"<":
-        raise ValueError(f"The SDC returned a web page instead of the file {url}")
-
-    return response.content
+    return _sdc_get(sdc_session, url, headers)
 
 
 def _sdc_file(file, mms_id, product):

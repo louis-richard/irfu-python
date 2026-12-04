@@ -2,12 +2,10 @@
 # -*- coding: utf-8 -*-
 
 # Built-in imports
-import os
 from typing import Literal
 
 # Local imports
-from pyrfu._core.user_config import atomic_copy
-from pyrfu.mms.db_init import _read_config
+from pyrfu.mms.copy_files import _copy_listed
 from pyrfu.mms.list_files_ancillary import list_files_ancillary
 
 
@@ -39,31 +37,8 @@ def copy_files_ancillary(
 
     """
 
-    # Normalize the target path and make sure it exists.
-    tar_path = os.path.normpath(tar_path)
-
-    if not os.path.exists(tar_path):
-        raise FileNotFoundError(f"{tar_path} doesn't exist!!")
-
-    root_path = os.path.normpath(data_path or _read_config()["local"])
-
-    # Make sure the local path exists.
-    if not os.path.exists(root_path):
-        raise FileNotFoundError(f"{root_path} doesn't exist!!")
-
-    # List files that matches the requirements (instrument, date level,
-    # data type, data rate) in the time interval for the target spacecraft.
-    files = list_files_ancillary(tint, mms_id, product, data_path=root_path)
-
-    for file in files:
-        # Make paths
-        relative_path = os.path.relpath(file, root_path)
-        path = os.path.join(tar_path, os.path.dirname(relative_path))
-        target_file = os.path.join(path, os.path.basename(file))
-
-        # Create directories in target path
-        os.makedirs(path, exist_ok=True)
-
-        # Copy through a temporary file: never a partial file under the
-        # final name, which list_files_ancillary would take for data
-        atomic_copy(file, target_file)
+    _copy_listed(
+        lambda root: list_files_ancillary(tint, mms_id, product, data_path=root),
+        tar_path,
+        data_path,
+    )

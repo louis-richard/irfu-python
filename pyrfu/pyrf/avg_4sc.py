@@ -16,6 +16,19 @@ from pyrfu.pyrf.calc_fs import calc_fs
 from pyrfu.pyrf.resample import resample
 
 
+def _avg_attrs(attrs, frame):
+    r"""Attributes of a spacecraft labelled as the four-spacecraft average,
+    in the common coordinate system frame (a copy; avg_4sc, nanavg_4sc)."""
+
+    out = {**attrs, **_frame_attrs(frame)}
+
+    for key in ["probe", "mms", "MMS", "mmsId"]:
+        if key in out:
+            out[key] = "4sc_avg"
+
+    return out
+
+
 def avg_4sc(b_list: Sequence[DataArray]) -> DataArray:
     r"""Computes the input quantity at the center of mass of the MMS
     tetrahedron.
@@ -82,11 +95,7 @@ def avg_4sc(b_list: Sequence[DataArray]) -> DataArray:
 
     # Attributes of the first spacecraft, labelled as the average, in the
     # common coordinate system (copy)
-    attrs = {**b_list_r[0].attrs, **_frame_attrs(frame)}
-
-    for key in ["probe", "mms", "MMS", "mmsId"]:
-        if key in attrs:
-            attrs[key] = "4sc_avg"
+    attrs = _avg_attrs(b_list_r[0].attrs, frame)
 
     b_avg_data = np.zeros(b_list_r[0].data.shape)
 

@@ -13,7 +13,6 @@ from numbers import Integral
 from typing import Any, cast, overload
 
 # 3rd party imports
-import requests
 from botocore.exceptions import (
     ClientError,
     IncompleteReadError,
@@ -31,7 +30,7 @@ from pyrfu.mms.get_dist import get_dist
 from pyrfu.mms.get_ts import get_ts
 from pyrfu.mms.list_files import list_files
 from pyrfu.mms.list_files_aws import _s3_resource, list_files_aws
-from pyrfu.mms.list_files_sdc import SDC_TIMEOUT, _login_lasp, list_files_sdc
+from pyrfu.mms.list_files_sdc import _login_lasp, _sdc_get, list_files_sdc
 from pyrfu.mms.tokenize import _tokenize, _warn_deprecated_key
 from pyrfu.pyrf.dist_append import dist_append
 from pyrfu.pyrf.time_clip import _time_interval
@@ -318,16 +317,8 @@ def _get_file_content_sources(
         with open(file_path, "rb") as file:
             file_content = file.read()
     elif source == "sdc":
-        try:
-            # The SDC session of _list_files_sources
-            response = cast(Session, sdc_session).get(
-                file_name, timeout=SDC_TIMEOUT, headers=headers
-            )
-            response.raise_for_status()  # Raise an HTTPError for bad responses
-            file_content = response.content
-        except requests.RequestException:
-            logger.error("Error retrieving file from %s", file_name)
-            raise
+        # The SDC session of _list_files_sources
+        file_content = _sdc_get(cast(Session, sdc_session), file_name, headers)
     elif source == "aws":
         file_content = _read_s3_object(file_name)
     else:

@@ -11,6 +11,31 @@ from pyrfu.mms.db_init import _read_config
 from pyrfu.mms.list_files import list_files
 
 
+def _copy_listed(list_func, tar_path, data_path):
+    r"""Copies the files listed by list_func(root), with root the local data
+    path, to the same folders of tar_path (copy_files, copy_files_ancillary)."""
+
+    # Normalize the target path and make sure it exists.
+    tar_path = os.path.normpath(tar_path)
+
+    if not os.path.exists(tar_path):
+        raise FileNotFoundError(f"{tar_path} doesn't exist!!")
+
+    root_path = os.path.normpath(data_path or _read_config()["local"])
+
+    # Make sure the local path exists.
+    if not os.path.exists(root_path):
+        raise FileNotFoundError(f"{root_path} doesn't exist!!")
+
+    for file in list_func(root_path):
+        target_file = os.path.join(tar_path, os.path.relpath(file, root_path))
+        os.makedirs(os.path.dirname(target_file), exist_ok=True)
+
+        # Copy through a temporary file: never a partial file under the
+        # final name, which the listing routines would take for data
+        atomic_copy(file, target_file)
+
+
 def copy_files(
     var: Mapping[str, str],
     tint: list[str],
@@ -42,31 +67,6 @@ def copy_files(
 
     """
 
-    # Normalize the target path and make sure it exists.
-    tar_path = os.path.normpath(tar_path)
-
-    if not os.path.exists(tar_path):
-        raise FileNotFoundError(f"{tar_path} doesn't exist!!")
-
-    normed_path = os.path.normpath(data_path or _read_config()["local"])
-
-    # Make sure the local path exists.
-    if not os.path.exists(normed_path):
-        raise FileNotFoundError(f"{normed_path} doesn't exist!!")
-
-    # List files that matches the requirements (instrument, date level,
-    # data type, data rate) in the time interval for the target spacecraft.
-    files = list_files(tint, mms_id, var, data_path=normed_path)
-
-    for file in files:
-        # Make paths
-        relative_path = os.path.relpath(file, normed_path)
-        directory_path = os.path.join(tar_path, os.path.dirname(relative_path))
-        target_file = os.path.join(directory_path, os.path.basename(file))
-
-        # Create directories in target path
-        os.makedirs(directory_path, exist_ok=True)
-
-        # Copy through a temporary file: never a partial file under the
-        # final name, which list_files would take for data
-        atomic_copy(file, target_file)
+    _copy_listed(
+        lambda root: list_files(tint, mms_id, var, data_path=root), tar_path, data_path
+    )

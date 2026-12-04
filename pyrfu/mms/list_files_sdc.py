@@ -3,6 +3,7 @@
 
 # Built-in imports
 import functools
+import logging
 import re
 import urllib.parse
 import warnings
@@ -22,6 +23,8 @@ from ..pyrf.time_clip import _time_interval
 from .db_init import _config_stamp, _get_credential, _read_config
 from .list_files import _tint_bounds
 
+logger = logging.getLogger(__name__)
+
 LASP_PUBL = "https://lasp.colorado.edu/mms/sdc/public/files/api/v1/"
 LASP_SITL = "https://lasp.colorado.edu/mms/sdc/sitl/files/api/v1/"
 
@@ -33,6 +36,24 @@ TEST_URL = "file_names/science?start_date=2015-04-10&end_date=2015-04-11&sc_id=m
 # Timeouts of the SDC requests [s]: to connect, and between bytes (not for the
 # whole download, so that large files can be downloaded)
 SDC_TIMEOUT = (30, 300)
+
+
+def _sdc_get(session, url, headers):
+    r"""Content of a file of the SDC, the request errors logged and raised; a
+    web page instead of the file (an error page with status 200) raises
+    ValueError (get_data, load_ancillary)."""
+
+    try:
+        response = session.get(url, timeout=SDC_TIMEOUT, headers=headers)
+        response.raise_for_status()
+    except requests.RequestException:
+        logger.error("Error retrieving file from %s", url)
+        raise
+
+    if response.content.lstrip()[:1] == b"<":
+        raise ValueError(f"The SDC returned a web page instead of the file {url}")
+
+    return response.content
 
 
 def _login_lasp():

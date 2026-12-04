@@ -9043,6 +9043,15 @@ class GetDataDownloadTestCase(unittest.TestCase):
         self.assertIsNotNone(timeout)
         self.assertTrue(all(0 < t_ < np.inf for t_ in np.atleast_1d(timeout)))
 
+    def test_get_file_content_sdc_web_page(self):
+        # A web page instead of the file (an error page with status 200) is
+        # refused, as for the ancillary files
+        session = mock.Mock()
+        session.get.return_value = mock.Mock(content=b"<!DOCTYPE html><html></html>")
+
+        with self.assertRaisesRegex(ValueError, "web page"):
+            self.module._get_file_content_sources("sdc", "url", session, {})
+
     @data(
         ([], FileNotFoundError, "No files found"),  # no file
         (["url"], requests.ConnectionError, "connection reset"),  # download error
