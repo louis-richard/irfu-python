@@ -4,6 +4,7 @@
 # Built-in imports
 import logging
 import os
+import re
 import warnings
 from datetime import datetime, timedelta
 
@@ -57,7 +58,10 @@ def _construct_url(tint, var, lasp_url):
 
 
 def _make_path(file, var, lasp_url, data_path: str | None = None):
-    r"""Construct path of the data file using the standard convention."""
+    r"""Construct path of the data file using the standard convention,
+    <data_path>/<inst>/<level>/YYYY/MM, the year and month of the date field
+    of the file name (YYYYMMDD or YYYYMMDDThhmmss, after the descriptor if
+    any, e.g. mvn_kp_insitu_20150101_v26_r01.tab)."""
 
     if data_path:
         data_path = os.path.normpath(data_path)
@@ -67,12 +71,18 @@ def _make_path(file, var, lasp_url, data_path: str | None = None):
     if not os.path.exists(data_path):
         raise FileNotFoundError(f"local data directory {data_path} doesn't exist")
 
+    # The date field, a whole field of the name followed by _ or .
+    date = re.search(r"_(\d{4})(\d{2})\d{2}(?:T\d{6})?(?=[_.])", file["file_name"])
+
+    if date is None:
+        raise ValueError(f"No date in the MAVEN file name {file['file_name']}")
+
     path_list = [
         data_path,  # root path to data
         var["inst"],  # instrument sub-directory
         var["level"],  # data level sub-directory
-        file["file_name"].split("_")[4][:4],  # year sub-directory
-        file["file_name"].split("_")[4][4:6],  # month sub-directory
+        date.group(1),  # year sub-directory
+        date.group(2),  # month sub-directory
     ]
 
     out_path = os.path.join(*path_list)
@@ -138,6 +148,8 @@ def download_data(
         plan and file extension.
     requests.HTTPError
         If the search or a download fails.
+    ValueError
+        If a file name has no date (YYYYMMDD) field.
 
     Notes
     -----
