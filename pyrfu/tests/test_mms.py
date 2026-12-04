@@ -392,6 +392,20 @@ class CalcEpsilonTestCase(unittest.TestCase):
         eps = mms.calculate_epsilon(vdf, model, n_s, sc_pot)
         np.testing.assert_allclose(eps.data, 0.5, rtol=0.01)
 
+    def test_calc_epsilon_feeps_rings(self):
+        # Uneven polar bins (the four FEEPS rings, 0-35, 35-90, 90-145 and
+        # 145-180 deg): the solid angles of the delta_theta widths, so that a
+        # zero model gives 1/2 with the density of psd_moments
+        sky = mms.feeps_skymap(_feeps_skymap_case("brst", 256))
+        sky = pyrf.time_clip(sky, [sky.time.data[0], sky.time.data[0]])
+        sc_pot = pyrf.ts_scalar(sky.time.data, np.zeros(1), {"UNITS": "V"})
+        n_s = mms.psd_moments(sky, sc_pot)[0]
+        model = sky.copy(deep=True)
+        model.data.data[...] = 0.0
+
+        eps = mms.calculate_epsilon(sky, model, n_s, sc_pot)
+        np.testing.assert_allclose(eps.data, 0.5, rtol=1e-10)
+
     def test_calc_epsilon_no_data(self):
         # A time without data: NaN, not 0
         vdf, n_s = self._maxwellian("attrs", False)
@@ -552,7 +566,10 @@ class CalcEpsilonTestCase(unittest.TestCase):
             return _rel_speed(np.clip(e_kin - 25.0, 0.0, None))
 
         w_v = speed(energy) ** 2 * (speed(energy + e_plus) - speed(energy - e_minus))
-        w_ang = np.sin(np.deg2rad(vdf.theta.data)) * np.deg2rad(11.25) ** 2
+        # Solid angles of the 11.25 deg bins, dphi dcos(theta)
+        theta = np.deg2rad(vdf.theta.data)
+        half = np.deg2rad(11.25) / 2
+        w_ang = np.deg2rad(11.25) * (np.cos(theta - half) - np.cos(theta + half))
         # The classical phase-space density, as relativistic (speeds and volumes)
         f_si = vdf.data.data[0] * 1e12 * _rel_factor(energy)[:, None, None]
         expected = np.sum(f_si * w_v[:, None, None] * w_ang[None, None, :]) / 2e6
