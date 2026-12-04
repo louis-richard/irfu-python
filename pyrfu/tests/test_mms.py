@@ -13849,6 +13849,11 @@ class VdfMovmeanTestCase(unittest.TestCase):
                 with self.assertRaises(error):
                     mms.vdf_movmean(*args)
 
+        # Distributions on different energies (alternating tables) in a window
+        vdf = generate_vdf(64.0, 6, [32, 32, 16], energy01=True)
+        with self.assertRaisesRegex(ValueError, "vdf_einterp"):
+            mms.vdf_movmean(vdf, 3)
+
 
 class VdfRemoveNoiseTestCase(unittest.TestCase):
     def test_vdf_remove_noise(self):

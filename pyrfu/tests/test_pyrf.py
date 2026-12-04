@@ -296,6 +296,24 @@ class AverageVDFTestCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             pyrf.average_vdf(generate_vdf(64.0, 100, [32, 32, 16]), 2)
 
+    def test_average_vdf_energy_tables(self):
+        # Distributions on different energies (alternating tables) in a
+        # window refused; a window of one distribution keeps its energies
+        vdf = generate_vdf(64.0, 9, [32, 32, 16], energy01=True)
+
+        for n_pts in [3, None]:
+            with self.subTest(n_pts=n_pts):
+                with self.assertRaisesRegex(ValueError, "vdf_einterp"):
+                    pyrf.average_vdf(vdf, n_pts)
+
+        result = pyrf.average_vdf(vdf, 1)
+        np.testing.assert_array_equal(result.energy.data, vdf.energy.data)
+
+        # A channel without energy (NaN at all times) is on one table
+        vdf = generate_vdf(64.0, 9, [32, 32, 16])
+        vdf.energy.data[:, 0] = np.nan
+        self.assertEqual(len(pyrf.average_vdf(vdf, 3).time), 3)
+
     def test_average_vdf_method_value(self):
         with self.assertRaises(ValueError):
             pyrf.average_vdf(

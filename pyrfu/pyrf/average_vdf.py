@@ -25,6 +25,20 @@ def _average_windows(vdf, bounds, centres, time_avg, method, counts):
     times = vdf.time.data
     func = np.nanmean if method == "mean" else np.nansum
 
+    # The distributions of a window on one energy table (NaN energies equal)
+    energy = vdf.energy.data
+
+    for i_l, i_r in bounds:
+        window = energy[i_l:i_r]
+        if not np.array_equal(
+            window, np.broadcast_to(window[0], window.shape), equal_nan=True
+        ):
+            raise ValueError(
+                "The energies of vdf change within an averaging window "
+                "(alternating energy tables): interpolate vdf onto one table "
+                "first with pyrfu.mms.vdf_einterp"
+            )
+
     # Mean or sum over the samples with data of each bin, NaN without
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", category=RuntimeWarning)
@@ -43,9 +57,7 @@ def _average_windows(vdf, bounds, centres, time_avg, method, counts):
         n_counts = np.nan_to_num(np.asarray(counts.data.data, dtype=np.float64))
         summed = np.stack([np.sum(n_counts[i_l:i_r], axis=0) for i_l, i_r in bounds])
         data_avg[(summed < 1.5) & ~no_data] = 0.0
-    energy_avg = np.stack(
-        [np.nanmean(vdf.energy.data[i_l:i_r], axis=0) for i_l, i_r in bounds]
-    )
+    energy_avg = np.stack([energy[i_l] for i_l, _ in bounds])
     phi_avg = np.stack(
         [np.nanmean(vdf.phi.data[i_l:i_r], axis=0) for i_l, i_r in bounds]
     )
@@ -145,11 +157,17 @@ def average_vdf(
         integer or None.
     ValueError
         If `n_pts` is not odd or not between 1 and the number of
-        distributions, or `counts` does not have the times and the shape of
-        `vdf`.
+        distributions, `counts` does not have the times and the shape of
+        `vdf`, or the energies of `vdf` change within a window.
 
     Notes
     -----
+    The distributions of a window must be on the same energies. FPI burst
+    distributions alternate two energy tables (``energy0`` and ``energy1``,
+    by ``esteptable``), distinct early in the mission (half a channel apart
+    in 2015) and the same later: interpolate distinct tables onto their
+    union first with :func:`pyrfu.mms.vdf_einterp`.
+
     The one-count removal keeps the bins with data only: a bin without data
     in the window stays NaN (see :ref:`api-mms-vdf-nan`). With lossy
     compressed distributions (FPI fast survey, ``compressionloss``), the
