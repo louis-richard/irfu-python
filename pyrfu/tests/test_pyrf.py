@@ -11130,7 +11130,7 @@ class TsAppendTestCase(unittest.TestCase):
         # Skymaps refused, with the routine that appends them
         vdf = generate_vdf(64.0, 4, [32, 32, 16])
 
-        with self.assertRaisesRegex(TypeError, "dist_append"):
+        with self.assertRaisesRegex(TypeError, r"pyrf\.dist_append"):
             pyrf.ts_append(vdf, vdf)
 
     def test_ts_append_spectra(self):

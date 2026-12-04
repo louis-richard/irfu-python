@@ -121,7 +121,7 @@ def ts_append(
     Raises
     ------
     TypeError
-        If an input is a skymap (use `pyrfu.mms.dist_append`).
+        If an input is a skymap (use `pyrfu.pyrf.dist_append`).
     ValueError
         If the inputs have different units (``UNITS``).
 
@@ -138,7 +138,7 @@ def ts_append(
     # Skymaps (time, energy, phi, theta) have their own routine
     for inp in [inp0, inp1]:
         if isinstance(inp, Dataset) and "idx1" in inp.dims:
-            raise TypeError("ts_append does not append skymaps: use mms.dist_append")
+            raise TypeError("ts_append does not append skymaps: use pyrf.dist_append")
 
     # An input without time samples (e.g. from a file without records) is
     # skipped, so that the coordinates of the other one are kept
