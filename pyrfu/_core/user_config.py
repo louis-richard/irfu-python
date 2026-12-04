@@ -11,12 +11,16 @@ import tempfile
 # 3rd party imports
 import platformdirs
 
+# The pyrfu package, whose configuration files are only read
+_PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
 
 def user_config_path(file_name: str, package_cfg_path: str) -> str:
     r"""Path of a configuration file in the user configuration directory (e.g.
     ~/Library/Application Support/pyrfu on macOS, ~/.config/pyrfu on Linux),
     created from the configuration file of the package the first time. The
-    package file is used if the user directory cannot be written.
+    package file is used if the user directory cannot be written (read only:
+    `write_config` refuses it).
 
     Parameters
     ----------
@@ -88,7 +92,27 @@ def read_config(path: str) -> dict:
 
 def write_config(path: str, config: dict) -> None:
     r"""Writes the configuration `config` to `path` at once (a write that
-    fails leaves the previous file)."""
+    fails leaves the previous file).
+
+    Raises
+    ------
+    PermissionError
+        If `path` is in the pyrfu package: its configuration files are
+        defaults, shared by all the users of the installation (and tracked by
+        git in a checkout).
+
+    """
+
+    package_dir = os.path.normcase(_PACKAGE_DIR) + os.sep
+
+    if os.path.normcase(os.path.realpath(path)).startswith(package_dir):
+        raise PermissionError(
+            f"Not writing {display_path(path)}, a configuration of the pyrfu "
+            "package: the user configuration directory "
+            f"{display_path(platformdirs.user_config_dir('pyrfu'))} could not be "
+            "created or written (check its permissions)"
+        )
+
     atomic_write(path, json.dumps(config))
 
 
