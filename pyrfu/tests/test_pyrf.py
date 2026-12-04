@@ -952,7 +952,7 @@ class C4VGuiTestCase(unittest.TestCase):
 
         b_xyz = [generate_ts(64.0, 100, tensor_order=1) for _ in range(4)]
 
-        for component in [3, [1.0, 0.0], [0.0, 0.0, 0.0]]:
+        for component in [3, [1.0, 0.0], [0.0, 0.0, 0.0], [np.nan, 0.0, 1.0]]:
             with self.assertRaises(ValueError):
                 pyrf.c_4_v_gui(b_xyz, gui.r_mms, component=component)
 

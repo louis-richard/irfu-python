@@ -49,11 +49,12 @@ def _signal(inp, component):
         data = inp.data[:, component]
     else:
         direction = np.asarray(component, dtype=np.float64)
+        norm = np.linalg.norm(direction)
 
-        if direction.shape != (3,) or not np.linalg.norm(direction) > 0:
+        if direction.shape != (3,) or np.isnan(norm) or norm == 0:
             raise ValueError("component must be 0, 1, 2 or a non-zero 3D vector")
 
-        data = inp.data[:, :3] @ (direction / np.linalg.norm(direction))
+        data = inp.data[:, :3] @ (direction / norm)
 
     out = ts_scalar(inp.time.data, data, attrs={"UNITS": inp.attrs.get("UNITS", "")})
 
