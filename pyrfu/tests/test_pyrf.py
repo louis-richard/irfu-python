@@ -9201,21 +9201,30 @@ class PsdTestCase(unittest.TestCase):
             pyrf.psd(inp, confidence=1.5)
 
     def test_psd_confidence_short(self):
-        # An input shorter than a segment (200 < 256 samples): a single
-        # periodogram of the whole input (scipy.signal.welch shortens the
-        # segment, with a warning), whose interval has 2 degrees of freedom
-        # (1 at f = 0 and at the Nyquist frequency)
-        time, data = self._sines([1.0], [5.0], n_pts=200)
+        # An input shorter than a segment (100 or 200 < 256 samples, also
+        # below the 128-sample overlap): a single periodogram of the whole
+        # input, without warning, whose interval has 2 degrees of freedom (1
+        # at f = 0 and at the Nyquist frequency)
+        for n_pts in [100, 200]:
+            with self.subTest(n_pts=n_pts):
+                time, data = self._sines([1.0], [5.0], n_pts=n_pts)
+                inp = pyrf.ts_scalar(time, data[:, 0])
 
-        with self.assertWarns(UserWarning):
-            _, conf = pyrf.psd(pyrf.ts_scalar(time, data[:, 0]), confidence=0.9)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error")
+                    result, conf = pyrf.psd(inp, confidence=0.9)
 
-        self.assertEqual(conf.attrs["edf"], 2.0)
-        self.assertTrue(np.all(np.isfinite(conf.data)))
-        ratio = conf.data[:, 1] / conf.data[:, 0]
-        for i_f, nu in [(0, 1.0), (64, 2.0), (128, 1.0)]:
-            expected = stats.chi2.ppf(0.95, nu) / stats.chi2.ppf(0.05, nu)
-            self.assertAlmostEqual(ratio[i_f] / expected, 1.0, places=12)
+                _, expected = signal.periodogram(
+                    data[:, 0], self.F_S, window="hamming", nfft=256
+                )
+                np.testing.assert_allclose(result.data, expected, rtol=1e-12)
+
+                self.assertEqual(conf.attrs["edf"], 2.0)
+                self.assertTrue(np.all(np.isfinite(conf.data)))
+                ratio = conf.data[:, 1] / conf.data[:, 0]
+                for i_f, nu in [(0, 1.0), (64, 2.0), (128, 1.0)]:
+                    width = stats.chi2.ppf(0.95, nu) / stats.chi2.ppf(0.05, nu)
+                    self.assertAlmostEqual(ratio[i_f] / width, 1.0, places=12)
 
     def test_psd_tensor_and_options(self):
         time, data = self._sines([1.0] * 9, [5.0] * 9, n_pts=2048)
