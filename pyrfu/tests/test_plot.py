@@ -1485,6 +1485,36 @@ class PlotProjectionTestCase(unittest.TestCase):
         self.assertIn(caxis, f.axes)
         self.assertEqual(len(f_current.axes), 0)
 
+    def test_plot_projection_log(self):
+        # Polar grid of vdf_projection (speeds 0, 100, 1000 and 10^4 km/s, 4
+        # sectors): radius log10(v / v_min), 0 below v_min; the decades above
+        # v_min labelled up to vlim; no x and y ticks
+        speed = np.array([0.0, 1e2, 1e3, 1e4])
+        angle = np.linspace(0.0, 2.0 * np.pi, 5)
+        v_x = np.outer(speed, np.cos(angle))
+        v_y = np.outer(speed, np.sin(angle))
+        f_mat = np.ones((4, 3))
+        f, ax = plt.subplots(1)
+        plot.plot_projection(ax, v_x, v_y, f_mat, vlim=5e3, v_scale="log")
+
+        vertices = ax.collections[0].get_coordinates()
+        radius = np.hypot(vertices[..., 0], vertices[..., 1])
+        np.testing.assert_allclose(radius[:, 0], [0.0, 0.0, 1.0, 2.0], atol=1e-12)
+        np.testing.assert_allclose(ax.get_xlim(), np.log10(50.0) * np.array([-1, 1]))
+        self.assertEqual(len(ax.patches), 1)  # 10^3 km/s, 10^4 above vlim
+        self.assertEqual([t.get_text() for t in ax.texts], ["$10^{3}$ km/s"])
+        self.assertEqual(list(ax.get_xticks()), [])
+        self.assertEqual(list(ax.get_yticks()), [])
+
+        f, ax = plt.subplots(1)
+        plot.plot_projection(ax, v_x, v_y, f_mat, v_scale="log", v_min=10.0)
+        radius = np.hypot(*np.moveaxis(ax.collections[0].get_coordinates(), -1, 0))
+        np.testing.assert_allclose(radius[:, 0], [0.0, 1.0, 2.0, 3.0], atol=1e-12)
+
+        for options in [{"v_scale": "loglog"}, {"v_scale": "log", "v_min": 0.0}]:
+            with self.assertRaises(ValueError):
+                plot.plot_projection(ax, v_x, v_y, f_mat, **options)
+
 
 class PlotReduced2dTestCase(unittest.TestCase):
     def setUp(self):
