@@ -59,6 +59,12 @@ def dsl2gsm(
         coordinate system than DSL (DMPA, DBCS) for direction 1, or GSM for
         direction -1 (``COORDINATE_SYSTEM``).
 
+    Notes
+    -----
+    The spin axis (precessed from GEI J2000) and the x axis of DSL (from the
+    Earth-Sun line) are those of `pyrfu.mms.dsl2gse`: see its Notes for the
+    differences from the FGM data.
+
     Examples
     --------
     >>> from pyrfu.mms import get_data, load_ancillary, dsl2gsm

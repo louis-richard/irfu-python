@@ -167,6 +167,16 @@ def dsl2gse(
     axis "l", the median difference from the FGM GSE data is 2.2e-4 of B
     without the precession and 5.8e-5 with it).
 
+    DSL has x in the plane of the spin axis and the direction of the Sun,
+    here the direction from the Earth (x of GSE), as in irfu-matlab. The FGM
+    GSE data use the direction from the spacecraft, which differs by about
+    :math:`|r_\perp|/1~\mathrm{AU}` (up to 1e-3 rad at 25 R_E), a rotation
+    about the spin axis: for a day of DMPA survey data with axis "l", the
+    median difference from the FGM GSE data is 5.8e-5, 4.4e-4 and 1.4e-4 of
+    B (MMS1 2017-07-06 at 24 R_E, MMS1 2019-09-14 at 19 R_E, MMS2 2016-01-07
+    at 11 R_E), and 2.0e-5, 2.1e-5 and 7.0e-5 with the direction from the
+    spacecraft.
+
     References
     ----------
     .. [1]  Lieske, J. H., Lederle, T., Fricke, W., & Morando, B. (1977),
