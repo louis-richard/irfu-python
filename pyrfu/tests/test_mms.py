@@ -2676,6 +2676,29 @@ class EisSkymapTestCase(unittest.TestCase):
                 mms.eis_skymap(ang_ang)
             mms.eis_skymap(ang_ang, to_psd=False)
 
+    def test_eis_skymap_angle_widths(self):
+        # Half the 45 degree azimuthal sectors and the 26.7 degree polar
+        # bands of eis_ang_ang, one value per bin (not per time)
+        result = mms.eis_skymap(self._ang_ang([0.0, 20.0]), to_psd=False)
+
+        for key in ["delta_phi_minus", "delta_phi_plus"]:
+            np.testing.assert_array_equal(result.attrs[key], np.full(8, 22.5))
+
+        for key in ["delta_theta_minus", "delta_theta_plus"]:
+            np.testing.assert_allclose(result.attrs[key], np.full(6, 40.0 / 3.0))
+
+    def test_eis_skymap_reduce_widths(self):
+        # reduce takes the azimuthal widths per bin as per (time, bin)
+        vdf = mms.eis_skymap(self._ang_ang([0.0, 20.0]))
+        options = {"n_mc": 20, "verbose": False, "seed": 0}
+        result = mms.reduce(vdf, np.eye(3), "1d", **options)
+
+        for key in ["delta_phi_minus", "delta_phi_plus"]:
+            vdf.attrs[key] = np.tile(vdf.attrs[key], (2, 1))
+
+        expected = mms.reduce(vdf, np.eye(3), "1d", **options)
+        np.testing.assert_array_equal(result.data, expected.data)
+
     def test_eis_skymap_combine_sc_attrs(self):
         # Attributes kept where they are the same on all the spacecraft
         # (different values and arrays dropped)
@@ -17027,6 +17050,22 @@ class VdfProjectionTestCase(unittest.TestCase):
         # sector, averaged with the zeros of the other bands within e_lim
         self.assertTrue(np.all(np.isfinite(f_mat)))
         self.assertTrue(np.all(f_mat > 0.0))
+
+    def test_vdf_projection_n_phi(self):
+        # An isotropic EIS skymap (8 azimuths with their widths) on 32
+        # sectors: all filled, with the same mean of cos(elevation) within
+        # e_lim
+        vdf = mms.eis_skymap(EisSkymapTestCase._ang_ang([0.0, 20.0]), to_psd=False)
+        tint = [pyrf.datetime642iso8601(vdf.time.data[0])]
+        v_x, v_y, f_mat = mms.vdf_projection(vdf, tint, n_phi=32)
+
+        self.assertEqual(f_mat.shape, (32, 2))
+        self.assertEqual(v_x.shape, (3, 33))
+        self.assertEqual(v_y.shape, (3, 33))
+        np.testing.assert_allclose(f_mat, f_mat[0, 0], rtol=1e-12)
+
+        with self.assertRaisesRegex(ValueError, "n_phi must be at least 1"):
+            mms.vdf_projection(vdf, tint, n_phi=0)
 
     @staticmethod
     def _maxwellian(v_kms, n_t=2, alternating=False):

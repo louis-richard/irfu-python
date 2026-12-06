@@ -8,6 +8,7 @@ import numpy as np
 from pyrfu._core.units import _check_units
 
 from ..pyrf.ts_skymap import ts_skymap
+from .eis_ang_ang import _POL_EDGES
 from .vdf_convert import _DPF, vdf_convert
 
 
@@ -27,7 +28,10 @@ def eis_skymap(inp_ang_ang, to_psd: bool = True):
     -------
     out : xarray.Dataset
         EIS skymap distribution, with the energies and their widths
-        (``delta_energy_minus``, ``delta_energy_plus``) in eV.
+        (``delta_energy_minus``, ``delta_energy_plus``) in eV, and the angular
+        widths of the bins of :func:`pyrfu.mms.eis_ang_ang` in degrees
+        (``delta_phi_minus/plus``, half the azimuthal sector, and
+        ``delta_theta_minus/plus``, half the polar band).
 
     Raises
     ------
@@ -73,10 +77,16 @@ def eis_skymap(inp_ang_ang, to_psd: bool = True):
 
     # The global attributes of the files, if any
     glob_attrs = inp_ang_ang.attrs.get("GLOBAL", {})
-    # Energy widths in eV, as the energies
+    # Energy widths in eV, as the energies; angular widths (degrees) of the
+    # azimuthal sectors over [0, 360) and the polar bands of eis_ang_ang
+    n_phi = len(inp_ang_ang.phi)
     glob_attrs = {
         "delta_energy_plus": 1e3 * np.asarray(inp_ang_ang.attrs["delta_energy_plus"]),
         "delta_energy_minus": 1e3 * np.asarray(inp_ang_ang.attrs["delta_energy_minus"]),
+        "delta_phi_minus": np.full(n_phi, 180.0 / n_phi),
+        "delta_phi_plus": np.full(n_phi, 180.0 / n_phi),
+        "delta_theta_minus": np.diff(_POL_EDGES) / 2,
+        "delta_theta_plus": np.diff(_POL_EDGES) / 2,
         "species": inp_ang_ang.attrs["species"],
         **glob_attrs,
     }
