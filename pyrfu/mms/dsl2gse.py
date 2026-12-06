@@ -13,7 +13,8 @@ from xarray import DataArray, Dataset
 from pyrfu._core.frames import _check_frame_is
 
 from ..pyrf.calc_fs import calc_fs
-from ..pyrf.cotrans import cotrans
+from ..pyrf.cotrans import J2000_UT_UNIX, _triang, cotrans
+from ..pyrf.datetime642unix import datetime642unix
 from ..pyrf.resample import resample
 from ..pyrf.ts_vec_xyz import ts_vec_xyz
 
@@ -74,19 +75,42 @@ def _transformation_matrix(spin_axis: np.ndarray, direction: int) -> np.ndarray:
     return out
 
 
+def _precession_j2000(time: np.ndarray) -> np.ndarray:
+    r"""Precession matrices from GEI J2000 to GEI of the mean equinox of date
+    (the GEI of cotrans) at the times time: IAU 1976 angles (Lieske et al.
+    1977)."""
+
+    # Julian centuries since J2000 (TT - UT, about a minute, is negligible)
+    t_c = (datetime642unix(time) - J2000_UT_UNIX) / (86400.0 * 36525.0)
+
+    # Angles zeta_A, z_A and theta_A (deg)
+    zeta = (2306.2181 + (0.30188 + 0.017998 * t_c) * t_c) * t_c / 3600.0
+    z_a = (2306.2181 + (1.09468 + 0.018203 * t_c) * t_c) * t_c / 3600.0
+    theta = (2004.3109 - (0.42665 + 0.041833 * t_c) * t_c) * t_c / 3600.0
+
+    # R3(-z_A) R2(theta_A) R3(-zeta_A), with _triang(a, 1) = R2(-a)
+    out = _triang(-z_a, 2) @ _triang(-theta, 1) @ _triang(-zeta, 2)
+
+    return out
+
+
 def _spin_axis_gei(defatt: Dataset, axis: str) -> DataArray:
-    r"""Time series of the spin axis in GEI from the right ascension and
-    declination of DEFATT: the body z axis (z_ra, z_dec) or the angular
-    momentum (l_ra, l_dec). Shared by dsl2gse and dsl2gsm."""
+    r"""Time series of the spin axis in GEI (of the mean equinox of date, as
+    cotrans) from the right ascension and declination of DEFATT (GEI J2000):
+    the body z axis (z_ra, z_dec) or the angular momentum (l_ra, l_dec).
+    Shared by dsl2gse, dsl2gsm and rotate_tensor."""
 
     if axis not in ("z", "l"):
         raise ValueError(f'axis must be "z" or "l", not {axis!r}')
 
-    r_a = np.deg2rad(defatt[f"{axis}_ra"].data)
-    dec = np.deg2rad(defatt[f"{axis}_dec"].data)
+    r_a = np.deg2rad(np.asarray(defatt[f"{axis}_ra"].data, dtype=np.float64))
+    dec = np.deg2rad(np.asarray(defatt[f"{axis}_dec"].data, dtype=np.float64))
     vec = np.transpose(
         np.vstack([np.cos(dec) * np.cos(r_a), np.cos(dec) * np.sin(r_a), np.sin(dec)])
     )
+
+    # From J2000 to the mean equinox of date
+    vec = np.einsum("kij,kj->ki", _precession_j2000(defatt.time.data), vec)
 
     return ts_vec_xyz(defatt.time.data, vec)
 
@@ -113,10 +137,10 @@ def dsl2gse(
     axis : {"z", "l"}, Optional
         Axis of DEFATT taken as the spin axis: the body z axis ("z", z_ra and
         z_dec), as irfu-matlab mms_dsl2gse, or the angular momentum ("l",
-        l_ra and l_dec), the z axis of DMPA (MMS CMAD): for the FGM DMPA
-        data of MMS1 on 2017-07-06, the largest difference from the GSE data
-        of the files is 1.3e-3 of B with "z" and 2.0e-4 with "l". Default is
-        "z". Not used when `defatt` is a 3-vector.
+        l_ra and l_dec), the z axis of DMPA (MMS CMAD): for a day of FGM
+        DMPA survey data of MMS1 (2017-07-06), the median difference from the
+        GSE data of the files is 1.2e-3 of B with "z" and 5.8e-5 with "l".
+        Default is "z". Not used when `defatt` is a 3-vector.
 
     Returns
     -------
@@ -131,6 +155,24 @@ def dsl2gse(
         If axis is not "z" or "l", or if inp is labelled with another
         coordinate system than DSL (DMPA, DBCS) for direction 1, or GSE for
         direction -1 (``COORDINATE_SYSTEM``).
+
+    Notes
+    -----
+    The right ascension and declination of DEFATT are in GEI J2000: the spin
+    axis is precessed to the mean equinox of date (IAU 1976 [1]_), the GEI of
+    `pyrfu.pyrf.cotrans`, before the transformation to GSE. irfu-matlab
+    mms_dsl2gse does not precess it: its spin axis is off by the precession
+    since 2000 (4.3e-3 rad in 2017) times the sine of the angle between the
+    spin axis and the ecliptic pole, about 2e-4 rad (for the day above with
+    axis "l", the median difference from the FGM GSE data is 2.2e-4 of B
+    without the precession and 5.8e-5 with it).
+
+    References
+    ----------
+    .. [1]  Lieske, J. H., Lederle, T., Fricke, W., & Morando, B. (1977),
+            Expressions for the precession quantities based upon the IAU
+            (1976) system of astronomical constants, Astronomy and
+            Astrophysics, 58, 1-16.
 
     Examples
     --------

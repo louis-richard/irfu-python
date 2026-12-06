@@ -1813,6 +1813,26 @@ class DslFramesTestCase(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "coordinates, not DSL"):
                     func(self._vec("DSL"), spin_axis, -1)
 
+    def test_spin_axis_precession(self):
+        # The RA and Dec of DEFATT are in GEI J2000, cotrans takes GEI of the
+        # mean equinox of date: the J2000 equinox (RA 0, Dec 0) is at the
+        # ecliptic longitude p_A (IAU 1976) of date, 4.3e-3 rad in mid-2017
+        dsl2gse_module = sys.modules["pyrfu.mms.dsl2gse"]
+        t_c = np.array([0.0, 0.175])  # Julian centuries since J2000
+        time = pyrf.unix2datetime64(946728000.0 + t_c * 36525 * 86400)
+        defatt = xr.Dataset(
+            {"l_ra": ("time", np.zeros(2)), "l_dec": ("time", np.zeros(2))},
+            coords={"time": time},
+        )
+
+        out = dsl2gse_module._spin_axis_gei(defatt, "l").data
+
+        eps = np.deg2rad(23.4392911 - 46.8150 / 3600 * t_c)
+        lon = np.arctan2(out[:, 1] * np.cos(eps) + out[:, 2] * np.sin(eps), out[:, 0])
+        p_a = np.deg2rad((5029.0966 * t_c + 1.11113 * t_c**2) / 3600)
+        np.testing.assert_allclose(lon, p_a, rtol=0, atol=1e-8)
+        np.testing.assert_allclose(np.linalg.norm(out, axis=1), 1.0, rtol=1e-15)
+
     def test_rotate_tensor_frames(self):
         time = generate_timeline(1.0, 5)
         p_gse = pyrf.ts_tensor_xyz(
