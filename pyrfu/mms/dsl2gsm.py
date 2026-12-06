@@ -63,7 +63,9 @@ def dsl2gsm(
     -----
     The spin axis (precessed from GEI J2000) and the x axis of DSL (from the
     Earth-Sun line) are those of `pyrfu.mms.dsl2gse`: see its Notes for the
-    differences from the FGM data.
+    differences from the FGM data. The GSM data of the FGM files also use an
+    older dipole (IGRF-12) than `pyrfu.pyrf.cotrans` (IGRF-14): see the Notes
+    of `pyrfu.pyrf.cotrans`.
 
     Examples
     --------
