@@ -162,6 +162,53 @@ class LangmuirProbeTestCase(unittest.TestCase):
             float(np.squeeze(lp.photo_current(1.0, 0.0, 1.0, "tin"))),
         )
 
+    # 10 eV electrons and protons at rest, 1 cm^-3
+    ELECTRONS = {"q": -1, "m": constants.electron_mass, "n": 1e6, "t": 10.0}
+    PROTONS = {"q": 1, "m": constants.proton_mass, "n": 1e6, "t": 10.0}
+
+    def test_langmuir_probe_current(self):
+        # Sphere: photocurrent of the sunlit disk with the double exponential
+        # of its photoemission (25 uA/m^2) at 0.5 AU, electrons collected as
+        # exp(U/T) below 0 V and 1 + U/T above, on the whole sphere
+        probe = lp.LangmuirProbe("sphere", r_sphere=0.04)
+        u = np.array([-5.0, 0.0, 5.0])
+        result = probe.current(u, [self.ELECTRONS], distance_sun=0.5)
+
+        decay = 5.0 / 5.6 * np.exp(-u / 2.74) + 1.2 / 5.6 * np.exp(-(u + 10) / 14.427)
+        decay[u < 0] = 1.0
+        photo = -np.pi * 0.04**2 * 2.5e-5 / 0.5**2 * decay
+        i_e = 4 * np.pi * 0.04**2 * 1e6 * constants.elementary_charge
+        i_e *= np.sqrt(10.0 * constants.elementary_charge)
+        i_e /= np.sqrt(2 * np.pi * constants.electron_mass)
+        electrons = i_e * np.array([np.exp(-0.5), 1.0, 1.5])
+
+        np.testing.assert_allclose(result["photo"], photo, rtol=1e-12)
+        np.testing.assert_allclose(result["plasma"][0], electrons, rtol=1e-12)
+        np.testing.assert_allclose(result["total"], photo + electrons, rtol=1e-12)
+
+        # Without plasma and in shadow
+        result = probe.current(u, uv_factor=0.0)
+        np.testing.assert_array_equal(result["total"], np.zeros(3))
+        self.assertEqual(result["plasma"], [])
+
+    def test_langmuir_probe_floating_potential(self):
+        # Sphere and wire: zero current at the floating potential, minus the
+        # bias current at the biased one; no root without plasma
+        probe = lp.LangmuirProbe("p", r_sphere=0.04, r_wire=1.1e-3, l_wire=50.0)
+        plasma = [self.ELECTRONS, self.PROTONS]
+        u_float = probe.floating_potential(plasma)
+        u_bias = probe.floating_potential(plasma, bias_current=1e-7)
+
+        self.assertGreater(u_float, 0.0)
+        self.assertLess(u_bias, u_float)
+        j_float = probe.current(u_float, plasma)["total"]
+        j_bias = probe.current(u_bias, plasma)["total"]
+        self.assertLess(abs(j_float[0]), 1e-18)
+        self.assertLess(abs(j_bias[0] + 1e-7), 1e-18)
+
+        with self.assertRaisesRegex(ValueError, "does not change sign"):
+            probe.floating_potential()
+
 
 class PhotoCurrentTestCase(unittest.TestCase):
     # Area 2 m^2 at 0.5 AU: 8 times the photocurrent of 1 m^2 at 1 AU
