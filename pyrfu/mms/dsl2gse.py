@@ -158,9 +158,12 @@ def dsl2gse(
 
     Notes
     -----
-    The right ascension and declination of DEFATT are in GEI J2000: the spin
-    axis is precessed to the mean equinox of date (IAU 1976 [1]_), the GEI of
-    `pyrfu.pyrf.cotrans`, before the transformation to GSE. irfu-matlab
+    The right ascension and declination of DEFATT are in GEI J2000 (ECI,
+    [1]_ sections 3.2-3.4), while the transformations of `pyrfu.pyrf.cotrans`
+    hold in GEI of the mean equinox of date [2]_: the spin axis is precessed
+    to the mean equinox of date (IAU 1976 [3]_) before the transformation to
+    GSE, as in the MEC coordinate transformations, whose ECI to GSE rotations
+    agree with those of pyrfu to 4-9e-5 rad (2016-2023). irfu-matlab
     mms_dsl2gse does not precess it: its spin axis is off by the precession
     since 2000 (4.3e-3 rad in 2017) times the sine of the angle between the
     spin axis and the ecliptic pole, about 2e-4 rad (for the day above with
@@ -169,7 +172,8 @@ def dsl2gse(
 
     DSL has x in the plane of the spin axis and the direction of the Sun,
     here the direction from the Earth (x of GSE), as in irfu-matlab. The FGM
-    GSE data use the direction from the spacecraft, which differs by about
+    GSE data use the direction from the spacecraft ([1]_ section 3.4.2),
+    which differs by about
     :math:`|r_\perp|/1~\mathrm{AU}` (up to 1e-3 rad at 25 R_E), a rotation
     about the spin axis: for a day of DMPA survey data with axis "l", the
     median difference from the FGM GSE data is 5.8e-5, 4.4e-4 and 1.4e-4 of
@@ -179,7 +183,16 @@ def dsl2gse(
 
     References
     ----------
-    .. [1]  Lieske, J. H., Lederle, T., Fricke, W., & Morando, B. (1977),
+    .. [1]  Burch, J. L., et al. (2024), Magnetospheric Multiscale (MMS) -
+            Calibration and Measurement Algorithms Document (CMAD),
+            Revision 4, Space Physics Data Facility,
+            doi: https://doi.org/10.48322/VSHD-SV21
+
+    .. [2]  Hapgood, M. A. (1995), Space physics coordinate transformations:
+            the role of precession, Annales Geophysicae, 13, 713-716,
+            doi: https://doi.org/10.1007/s00585-995-0713-8
+
+    .. [3]  Lieske, J. H., Lederle, T., Fricke, W., & Morando, B. (1977),
             Expressions for the precession quantities based upon the IAU
             (1976) system of astronomical constants, Astronomy and
             Astrophysics, 58, 1-16.
