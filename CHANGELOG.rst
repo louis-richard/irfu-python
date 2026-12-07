@@ -1,6 +1,127 @@
 Changelog
 =========
 
+2.6.8 (2026-12-07)
+------------------
+
+This release adds the current balance of a Langmuir probe (currents and
+floating potential), pitch-angle distributions of the EIS and FEEPS fluxes
+integrated over energy, finer sectors and a logarithmic speed axis for the
+projections of distributions, and an example notebook of HPCA O+
+distributions. It fixes the spin axis of the DEFATT attitude in the
+transformations to GSE and GSM, which was not precessed from J2000, the
+current of an attracted species to a wire at large potentials, and Monte
+Carlo particles dropped by ``pyrf.int_sph_dist``.
+
+New features
+^^^^^^^^^^^^
+
+- ``lp.LangmuirProbe``: ``current``, the total, photo and per-species
+  currents (A) of the probe at given potentials, and
+  ``floating_potential``, the potential of zero total current (with an
+  optional bias current), solved to 1e-12 V. irfu-matlab interpolates the
+  currents on its grid of potentials; the currents agree with irfu-matlab
+  ``lp.current`` to 5e-16.
+- ``lp.photo_current``: the ``"default"`` surface, a photoemission of
+  5.6e-5 A/m^2 at 1 AU and 0 V, which irfu-matlab takes when no surface
+  material is given (the default flag of pyrfu stays ``"cluster"``).
+- ``mms.eis_pad`` and ``mms.feeps_pad``: ``method="integral"``, the
+  pitch-angle distribution of the flux integrated over the energy channels
+  of the range (the flux times the channel widths), in 1/(cm^2 s sr) for a
+  flux in 1/(cm^2 s sr keV). A telescope or eye with a NaN channel is left
+  out of the bin. ``mms.eis_pad_spin_avg`` and ``mms.eis_pad_combine_sc``
+  accept it.
+- ``mms.vdf_projection``: ``n_phi`` (keyword-only), the number of azimuthal
+  sectors of the projection plane (default the azimuths of the
+  distribution). With the angular widths of the bins (EIS, FEEPS, HPCA), up
+  to 5 times the azimuths fill the plane: 32 sectors give a round
+  projection of the EIS and FEEPS survey skymaps (8 azimuths) instead of an
+  octagon. It sets how finely the plane is drawn, not the angular
+  resolution.
+- ``plot.plot_projection``: ``v_scale="log"`` and ``v_min`` (keyword-only),
+  the projection on a radius log10(v / v_min) with circles at the powers of
+  10 of the speed. The first ten channels of FPI-DES take 29 % of the radius
+  instead of 6.5 %.
+
+Fixes that change results
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- ``mms.dsl2gse``, ``mms.dsl2gsm`` and ``mms.rotate_tensor`` (``"gse"``,
+  ``"gsm"``) with DEFATT, and ``mms.eis_ang_ang`` in GSE: the right
+  ascension and declination of the spin axis, in GEI J2000, are precessed
+  to the mean equinox of date (IAU 1976) before the transformation, as
+  ``pyrf.cotrans`` takes GEI of date. The spin axis was off by about
+  2e-4 rad; the results change by 1-4e-4 of B. Median difference from the
+  FGM GSE data on a day of DMPA survey data (``axis="l"``): 2.2e-4 -> 5.8e-5
+  of B (MMS1 2017-07-06), 2.6e-4 -> 1.4e-4 (MMS2 2016-01-07), 5.1e-4 ->
+  4.4e-4 (MMS1 2019-09-14, dominated by the direction of the Sun, see
+  Documentation). irfu-matlab ``mms_dsl2gse`` does not precess the angles.
+- ``mms.eis_skymap``: the angular widths of the bins (``delta_phi_*``,
+  ``delta_theta_*``), used by the routines that integrate over the bins:
+  ``mms.reduce`` -0.9 % (the exact solid angle of the polar bands),
+  ``mms.vdf_projection`` +0.45 % (the bands sampled across their extent);
+  ``mms.psd_moments`` unchanged (MMS2 EIS ExTOF survey, 2017-07-23).
+- ``lp.thermal_current`` (and ``lp.LangmuirProbe``): the current of an
+  attracted species to a cylinder with ``scipy.special.erfcx``. The term
+  exp(x) erfc(sqrt(x)), x = ``|qU| / kT``, lost its digits as x grows: off by
+  5e-3 at x = 30, 0 from x = 36 (the total 1.2-1.4 % low), NaN above
+  x = 709. Unchanged to 3e-8 below x = 20. irfu-matlab ``lp.thermal_current``
+  has the same cancellation.
+- ``pyrf.int_sph_dist`` (and ``mms.reduce``): a Monte Carlo particle whose
+  transverse (1d) or out-of-plane (2d, 3d) speed equals its speed to
+  rounding is no longer dropped, also with the default angle limits. On 300
+  FPI-DIS burst distributions (MMS1 2017-07-06), 2 of 19200 bins of a 1d
+  reduction change, the total by 8.1e-8.
+
+Changed behaviour
+^^^^^^^^^^^^^^^^^
+
+- ``pyrf.c_4_v_xcorr``: ``ValueError`` for a constant pattern (the given
+  one, or MMS1 in ``tint`` by default), which has no timing information. It
+  raised ``LinAlgError`` (``fit="scale"``) or gave NaN delays with warnings.
+
+Other fixes
+^^^^^^^^^^^
+
+- ``mms.reduce``: azimuthal widths given once per bin (as the EIS skymaps
+  have) are broadcast over time; they raised ``IndexError``.
+
+Documentation
+^^^^^^^^^^^^^
+
+- Example notebook of HPCA O+ distributions across a magnetotail
+  reconnection exhaust (MMS1 2017-08-04, Kolstø et al. 2021): skymaps per
+  half-spin, a frame built from the data, reduced distributions, and their
+  densities against ``mms.psd_moments`` and the L2 moments.
+- ``example_mms_eis``: the combined H+ skymap in GSE projected onto the GSE
+  (x, y) plane, with ``n_phi`` and the logarithmic speed axis.
+- The example notebooks that transform with DEFATT executed again with the
+  precession: ``quick-overview``, ``example_mms_hpca``,
+  ``example_mms_reduced_ion_dist`` and ``example_mms_hpca_distributions``.
+- ``mms.dsl2gse`` and ``mms.dsl2gsm``: the precession of the spin axis
+  (with references to the MMS coordinate system document, Hapgood 1995 and
+  Lieske et al. 1977), and the direction of the Sun of the DSL x axis, from
+  the Earth in pyrfu and from the spacecraft in the FGM GSE data (up to
+  1e-3 rad at 25 R_E; the median difference from the FGM GSE data would be
+  2.0-7.0e-5 of B with the spacecraft direction).
+- ``pyrf.cotrans`` and ``mms.dsl2gsm``: the FGM GSM data use the IGRF-12
+  dipole, pyrfu IGRF-14; their difference grows from 2e-4 of B in 2016 to
+  1.7e-3 in 2023.
+- ``mms.hpca_skymap``: the differences from SPEDAS that change numbers (the
+  first sample of each half-spin, the He++ energies per charge).
+- ``mms.vdf_projection``: the sectors are not interpolated between the bins;
+  ``n_phi`` does not add angular resolution.
+
+Development
+^^^^^^^^^^^
+
+- ``pyrf.c_4_v_xcorr``: tests of the timing of a round structure (the
+  direction from ``|E|`` within 0.003 deg; the parallel field biases it by 8 to
+  21 deg).
+- ``mms.vdf_projection``: ``coord_sys`` defaults to None (the identity), not
+  an array evaluated at import; ``vdf_projection`` and ``c_4_v_xcorr``
+  without conditional expressions.
+
 2.6.7 (2026-12-04)
 ------------------
 
