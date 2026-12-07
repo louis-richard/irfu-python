@@ -195,6 +195,21 @@ class PhotoCurrentTestCase(unittest.TestCase):
             result = lp.photo_current(self.area, self.u[:2], self.distance, flag)
             np.testing.assert_allclose(result, 8.0 * 2.0 * np.array([1.0, factor]))
 
+    def test_photo_current_default(self):
+        # 5.6e-5 A/m^2 below 0 V, 5.0e-5 exp(-U/2.74) + 1.2e-5 exp(-(U+10)/14.427)
+        # above, as the given photoemissions
+        expected = 8.0 * np.array(
+            [
+                5.6e-5,
+                5.0e-5 + 1.2e-5 * np.exp(-10.0 / 14.427),
+                5.0e-5 * np.exp(-1.0 / 2.74) + 1.2e-5 * np.exp(-11.0 / 14.427),
+            ]
+        )
+
+        for flag in ["default", "Default"]:
+            result = lp.photo_current(self.area, self.u, self.distance, flag)
+            np.testing.assert_allclose(result, expected, rtol=1e-12)
+
     def test_photo_current_listing(self):
         with self.assertLogs("pyrfu.lp.photo_current", level="INFO") as logs:
             self.assertIsNone(lp.photo_current())
