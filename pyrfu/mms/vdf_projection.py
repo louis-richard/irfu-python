@@ -428,7 +428,9 @@ def vdf_projection(
         Flag to correction elevation bins. Default is False.
     n_phi : int, Optional
         Number of azimuthal sectors of the projection plane. Default is None,
-        the number of azimuths of `vdf`.
+        the number of azimuths of `vdf`. It sets how finely the plane is
+        drawn, not the angular resolution, which is that of the bins of `vdf`
+        (see Notes).
 
     Returns
     -------
@@ -466,6 +468,14 @@ def vdf_projection(
     empty (NaN) between them. With the widths, `n_phi` up to 5 times the
     number of azimuths fills the plane, e.g. ``n_phi=32`` on the EIS and FEEPS
     survey skymaps (8 azimuths).
+
+    The sectors are not interpolated between the bins: a sector within the
+    extent of one bin takes its value, a sector across two bins their mean
+    weighted by the number of directions of each in the sector (about their
+    overlap), and a sector that no bin reaches is NaN. A larger `n_phi`
+    therefore draws the same bins on finer sectors, e.g. each 45 deg EIS bin
+    on four sectors of 11.25 deg with ``n_phi=32``, without adding angular
+    resolution.
 
     See Also
     --------
