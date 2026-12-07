@@ -102,7 +102,11 @@ def _angle_widths(vdf: Dataset, i_times: np.ndarray, n_t: int):
 
     for key in keys[:2]:
         width = np.broadcast_to(vdf.attrs[key], (len(vdf.time), n_phi))[i_times]
-        width = width if len(width) == n_t else np.tile(width[:1], (n_t, 1))
+
+        # Rebinned to n_t other times: the widths of the first time
+        if len(width) != n_t:
+            width = np.tile(width[:1], (n_t, 1))
+
         phi_widths.append(np.deg2rad(width))
 
     theta_widths = [np.deg2rad(np.asarray(vdf.attrs[k], float)) for k in keys[2:]]
@@ -213,10 +217,16 @@ def _init(vdf: Dataset, tint: list):
     # The energy tables, else the energies of the first two times (the first
     # one twice for a single time)
     energy = np.atleast_2d(vdf.energy.data)
-    energy0 = vdf.attrs["energy0"] if "energy0" in vdf.attrs else energy[0]
-    energy1 = (
-        vdf.attrs["energy1"] if "energy1" in vdf.attrs else energy[1 % len(energy)]
-    )
+
+    if "energy0" in vdf.attrs:
+        energy0 = vdf.attrs["energy0"]
+    else:
+        energy0 = energy[0]
+
+    if "energy1" in vdf.attrs:
+        energy1 = vdf.attrs["energy1"]
+    else:
+        energy1 = energy[1 % len(energy)]
 
     diff_energ = np.median(np.diff(np.log10(energy0))) / 2
 
@@ -378,7 +388,7 @@ def _azimuthal_means(
 def vdf_projection(
     vdf,
     tint,
-    coord_sys: np.ndarray = np.eye(3),
+    coord_sys: np.ndarray | xr.DataArray | None = None,
     sc_pot: xr.DataArray | None = None,
     e_lim: float = 20,
     bins_correction: bool = False,
@@ -402,8 +412,8 @@ def vdf_projection(
     coord_sys : ndarray or xarray.DataArray, Optional
         3x3 matrix with x, y and z as rows, e.g., ``np.vstack([x, y, z])``.
         z is normal to the projection plane, and x and y are made orthogonal to
-        z and each other if they are not already. Default is np.eye(3)
-        (project onto spacecraft spin plane). A time series of
+        z and each other if they are not already. Default is None, the
+        identity (project onto spacecraft spin plane). A time series of
         `pyrfu.pyrf.xyz_frame` (its unit vectors as columns) is averaged over
         the times of the distributions projected.
     sc_pot : xarray.DataArray, Optional
@@ -488,6 +498,11 @@ def vdf_projection(
         vdf = _output(vdf, data * _relativistic_factor(vdf, data), units)
 
     dist, polar, azimuthal, energy_edges, i_times = _init(vdf, tint)
+
+    # The axes of the distribution by default
+    if coord_sys is None:
+        coord_sys = np.eye(3)
+
     x_vec, y_vec, z_vec, _ = _coord_sys(_frame_rows(coord_sys, vdf.time[i_times]))
 
     if azimuthal.ndim == 1:

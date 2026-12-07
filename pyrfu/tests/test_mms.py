@@ -17051,6 +17051,55 @@ class VdfProjectionTestCase(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(f_mat)))
         self.assertTrue(np.all(f_mat > 0.0))
 
+    def test_vdf_projection_rebinned_widths(self):
+        # Alternating tables rebinned over an interval: the angular widths of
+        # its first time for all the rebinned times. With 96 sectors (3.75
+        # degrees), azimuthal widths of +-1 degree leave a third of them empty
+        vdf = self._maxwellian([400.0, 0.0, 0.0], 6, True)
+        tint = list(pyrf.datetime642iso8601(vdf.time.data[[0, -1]]))
+        vdf.attrs["delta_theta_minus"] = np.full(16, 5.625)
+        vdf.attrs["delta_theta_plus"] = np.full(16, 5.625)
+        widths = np.full((6, 32), 5.625)
+        widths[1:] = 1.0
+
+        for key in ["delta_phi_minus", "delta_phi_plus"]:
+            vdf.attrs[key] = widths
+
+        f_mat = mms.vdf_projection(vdf, tint, n_phi=96)[2]
+        self.assertFalse(np.any(np.isnan(f_mat)))
+
+        # A single time with the narrow widths
+        f_mat = mms.vdf_projection(vdf, tint[1:], n_phi=96)[2]
+        self.assertEqual(np.isnan(f_mat).sum(), 32 * 64)
+
+    def test_vdf_projection_no_energy_tables(self):
+        # Without energy0 and energy1: the energies of the first two times
+        # (here the two tables), and those of the time for a single time (edges
+        # halfway in log(E) without the channel widths)
+        vdf = self._maxwellian([400.0, 0.0, 0.0], 6, True)
+
+        for key in ["delta_energy_minus", "delta_energy_plus"]:
+            del vdf.attrs[key]
+
+        tint = list(pyrf.datetime642iso8601(vdf.time.data[[0, -1]]))
+        single = list(pyrf.datetime642iso8601(vdf.time.data[[3, 3]]))
+        single = pyrf.time_clip(vdf, single)
+        expected = mms.vdf_projection(vdf, tint)
+        del vdf.attrs["energy0"], vdf.attrs["energy1"]
+
+        for res, exp in zip(mms.vdf_projection(vdf, tint), expected):
+            np.testing.assert_array_equal(res, exp)
+
+        del single.attrs["energy0"], single.attrs["energy1"]
+        tint = [pyrf.datetime642iso8601(single.time.data[0])]
+        module = importlib.import_module("pyrfu.mms.vdf_projection")
+        energy_edges = module._init(single, tint)[3]
+        np.testing.assert_allclose(
+            np.sqrt(energy_edges[:-1] * energy_edges[1:]),
+            single.energy.data[0],
+            rtol=1e-6,
+        )
+
     def test_vdf_projection_n_phi(self):
         # An isotropic EIS skymap (8 azimuths with their widths) on 32
         # sectors: all filled, with the same mean of cos(elevation) within
