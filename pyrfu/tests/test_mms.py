@@ -1813,6 +1813,26 @@ class DslFramesTestCase(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "coordinates, not DSL"):
                     func(self._vec("DSL"), spin_axis, -1)
 
+    def test_spin_axis_precession(self):
+        # The RA and Dec of DEFATT are in GEI J2000, cotrans takes GEI of the
+        # mean equinox of date: the J2000 equinox (RA 0, Dec 0) is at the
+        # ecliptic longitude p_A (IAU 1976) of date, 4.3e-3 rad in mid-2017
+        dsl2gse_module = sys.modules["pyrfu.mms.dsl2gse"]
+        t_c = np.array([0.0, 0.175])  # Julian centuries since J2000
+        time = pyrf.unix2datetime64(946728000.0 + t_c * 36525 * 86400)
+        defatt = xr.Dataset(
+            {"l_ra": ("time", np.zeros(2)), "l_dec": ("time", np.zeros(2))},
+            coords={"time": time},
+        )
+
+        out = dsl2gse_module._spin_axis_gei(defatt, "l").data
+
+        eps = np.deg2rad(23.4392911 - 46.8150 / 3600 * t_c)
+        lon = np.arctan2(out[:, 1] * np.cos(eps) + out[:, 2] * np.sin(eps), out[:, 0])
+        p_a = np.deg2rad((5029.0966 * t_c + 1.11113 * t_c**2) / 3600)
+        np.testing.assert_allclose(lon, p_a, rtol=0, atol=1e-8)
+        np.testing.assert_allclose(np.linalg.norm(out, axis=1), 1.0, rtol=1e-15)
+
     def test_rotate_tensor_frames(self):
         time = generate_timeline(1.0, 5)
         p_gse = pyrf.ts_tensor_xyz(
@@ -2656,6 +2676,29 @@ class EisSkymapTestCase(unittest.TestCase):
                 mms.eis_skymap(ang_ang)
             mms.eis_skymap(ang_ang, to_psd=False)
 
+    def test_eis_skymap_angle_widths(self):
+        # Half the 45 degree azimuthal sectors and the 26.7 degree polar
+        # bands of eis_ang_ang, one value per bin (not per time)
+        result = mms.eis_skymap(self._ang_ang([0.0, 20.0]), to_psd=False)
+
+        for key in ["delta_phi_minus", "delta_phi_plus"]:
+            np.testing.assert_array_equal(result.attrs[key], np.full(8, 22.5))
+
+        for key in ["delta_theta_minus", "delta_theta_plus"]:
+            np.testing.assert_allclose(result.attrs[key], np.full(6, 40.0 / 3.0))
+
+    def test_eis_skymap_reduce_widths(self):
+        # reduce takes the azimuthal widths per bin as per (time, bin)
+        vdf = mms.eis_skymap(self._ang_ang([0.0, 20.0]))
+        options = {"n_mc": 20, "verbose": False, "seed": 0}
+        result = mms.reduce(vdf, np.eye(3), "1d", **options)
+
+        for key in ["delta_phi_minus", "delta_phi_plus"]:
+            vdf.attrs[key] = np.tile(vdf.attrs[key], (2, 1))
+
+        expected = mms.reduce(vdf, np.eye(3), "1d", **options)
+        np.testing.assert_array_equal(result.data, expected.data)
+
     def test_eis_skymap_combine_sc_attrs(self):
         # Attributes kept where they are the same on all the spacecraft
         # (different values and arrays dropped)
@@ -3110,6 +3153,58 @@ class EisPadTestCase(unittest.TestCase):
         np.testing.assert_array_equal(
             mms.eis_pad(eis, [0, 0, 1]).energy.data, [100.0, 200.0]
         )
+
+    def test_eis_pad_integral(self):
+        # B along z: t0 and t1 at pitch angle 0, t2 at 180, t3-t5 at 90 (bins
+        # 5 and 6); channels 100 and 200 keV, 20 and 50 keV wide. Integral
+        # of each telescope (zeros count, NaN with a NaN channel), then the
+        # mean of the telescopes, in the units of the flux times keV
+        look = np.array(
+            [[0, 0, -1], [0, 0, -1], [0, 0, 1], [1, 0, 0], [1, 0, 0], [1, 0, 0]]
+        )
+        flux = np.zeros((6, 3, 2))
+        flux[0] = [1.0, 2.0]  # 120
+        flux[2] = [1.0, np.nan]  # NaN
+        flux[3] = [1.0, 1.0]  # 70
+        flux[5] = [2.0, 0.0]  # 40
+        eis = self._eis(
+            flux, look, np.array([100.0, 200.0]), [10.0, 20.0], [10.0, 30.0]
+        )
+        for i in range(6):
+            eis[f"t{i:d}"].attrs["UNITS"] = "1/(cm^2 s sr keV)"
+
+        result = mms.eis_pad(eis, [0, 0, 1], method="integral")
+
+        # One channel from 90 to 230 keV
+        self.assertEqual(result.attrs["UNITS"], "1/(cm^2 s sr)")
+        np.testing.assert_array_equal(result.energy.data, [160.0])
+        np.testing.assert_array_equal(result.attrs["delta_energy_minus"], [70.0])
+        np.testing.assert_array_equal(result.attrs["delta_energy_plus"], [70.0])
+        np.testing.assert_allclose(result.data[:, 0, 0], 60.0)
+        np.testing.assert_allclose(result.data[:, [5, 6], 0], 110.0 / 3.0)
+        self.assertTrue(np.all(np.isnan(result.data[:, 11, 0])))
+
+        # Spin average as the mean (one complete spin, the second sample)
+        spin = xr.DataArray([0, 1, 2], coords=[eis.time.data], dims=["time"])
+        spin_avg = mms.eis_pad_spin_avg(result, spin)
+        np.testing.assert_allclose(spin_avg.data[0, 0, 0], 60.0)
+
+        # Without NaN, the channels of the mean PAD times their widths
+        flux[2, :, 1] = 0.0
+        eis["t2"].data[:] = flux[2]
+        mean_pad = mms.eis_pad(eis, [0, 0, 1])
+        np.testing.assert_allclose(
+            mms.eis_pad(eis, [0, 0, 1], method="integral").data[..., 0],
+            (mean_pad * xr.DataArray([20.0, 50.0], dims="energy")).sum(
+                "energy", skipna=False
+            ),
+        )
+
+        # Counts or no units: no integral
+        for units in ["counts", None]:
+            eis["t0"].attrs["UNITS"] = units
+            with self.assertRaisesRegex(ValueError, "flux per keV"):
+                mms.eis_pad(eis, [0, 0, 1], method="integral")
 
     def test_eis_pad_errors(self):
         eis = generate_eis(64.0, 100, "brst", "extof", "l2", "proton", "flux", 1)
@@ -7391,6 +7486,60 @@ class FeepsPadTestCase(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "method"):
             mms.feeps_pad(feeps_alle, b_bcs, method="median")
+
+    def test_feeps_pad_integral(self):
+        feeps_alle = _feeps_split("brst", "electron", 1)
+        energy = feeps_alle.energy.data
+
+        # top-1 at 10 and top-2 at 30 degrees, the other eyes are filled; 14
+        # channels from 80 keV, 20 keV wide for top-1, 30 keV for top-2
+        pitch_angle = np.full((feeps_alle.sizes["time"], 18), -2147483648.0)
+        pitch_angle[:, :2] = [10.0, 30.0]
+        feeps_alle["pitch_angle"] = (["time", "eye"], pitch_angle)
+        eyes = [k for k in feeps_alle if k.startswith(("top", "bottom"))]
+        for eye in eyes:
+            upper = energy + 10.0 + 10.0 * (eye == "top-2")
+            feeps_alle = feeps_alle.assign_coords(
+                {
+                    f"energy_lower_bound_{eye}": ("energy", energy - 10.0),
+                    f"energy_upper_bound_{eye}": ("energy", upper),
+                }
+            )
+            feeps_alle[eye].attrs["UNITS"] = "1/(cm^2 s sr keV)"
+        feeps_alle["top-1"].data[:] = 2.0
+        feeps_alle["top-2"].data[:] = 4.0
+        feeps_alle["top-2"].data[0, :] = np.nan
+        feeps_alle["top-2"].data[1, :] = 0.0
+        b_bcs = generate_ts(64.0, 100, tensor_order=1)
+
+        result = mms.feeps_pad(feeps_alle, b_bcs, method="integral")
+
+        # 2 x 20 x 14 = 560 (top-1, bins 0-1), 4 x 30 x 14 = 1680 (top-2,
+        # bins 0-3); top-2 NaN at the first time, 0 at the second (counted)
+        expected = np.full((100, 11), np.nan)
+        expected[:, :2], expected[:, 2:4] = 1120.0, 1680.0
+        expected[0, :2], expected[0, 2:4] = 560.0, np.nan
+        expected[1, :2], expected[1, 2:4] = 280.0, 0.0
+        np.testing.assert_allclose(result.data, expected)
+        self.assertEqual(result.attrs["UNITS"], "1/(cm^2 s sr)")
+
+        # No channel in the range: NaN, not 0
+        with self.assertWarns(UserWarning):
+            empty = mms.feeps_pad(
+                feeps_alle, b_bcs, energy=[700.0, 800.0], method="integral"
+            )
+        self.assertTrue(np.all(np.isnan(empty.data)))
+
+        with self.assertRaisesRegex(ValueError, "energy bounds"):
+            mms.feeps_pad(
+                feeps_alle.drop_vars("energy_upper_bound_top-1"),
+                b_bcs,
+                method="integral",
+            )
+
+        feeps_alle["top-1"].attrs["UNITS"] = "counts"
+        with self.assertRaisesRegex(ValueError, "flux per keV"):
+            mms.feeps_pad(feeps_alle, b_bcs, method="integral")
 
     def test_feeps_pad_nan_energies(self):
         feeps_alle = generate_feeps(64.0, 20, "brst", "electron", "l2", "flux", 1)
@@ -16901,6 +17050,71 @@ class VdfProjectionTestCase(unittest.TestCase):
         # sector, averaged with the zeros of the other bands within e_lim
         self.assertTrue(np.all(np.isfinite(f_mat)))
         self.assertTrue(np.all(f_mat > 0.0))
+
+    def test_vdf_projection_rebinned_widths(self):
+        # Alternating tables rebinned over an interval: the angular widths of
+        # its first time for all the rebinned times. With 96 sectors (3.75
+        # degrees), azimuthal widths of +-1 degree leave a third of them empty
+        vdf = self._maxwellian([400.0, 0.0, 0.0], 6, True)
+        tint = list(pyrf.datetime642iso8601(vdf.time.data[[0, -1]]))
+        vdf.attrs["delta_theta_minus"] = np.full(16, 5.625)
+        vdf.attrs["delta_theta_plus"] = np.full(16, 5.625)
+        widths = np.full((6, 32), 5.625)
+        widths[1:] = 1.0
+
+        for key in ["delta_phi_minus", "delta_phi_plus"]:
+            vdf.attrs[key] = widths
+
+        f_mat = mms.vdf_projection(vdf, tint, n_phi=96)[2]
+        self.assertFalse(np.any(np.isnan(f_mat)))
+
+        # A single time with the narrow widths
+        f_mat = mms.vdf_projection(vdf, tint[1:], n_phi=96)[2]
+        self.assertEqual(np.isnan(f_mat).sum(), 32 * 64)
+
+    def test_vdf_projection_no_energy_tables(self):
+        # Without energy0 and energy1: the energies of the first two times
+        # (here the two tables), and those of the time for a single time (edges
+        # halfway in log(E) without the channel widths)
+        vdf = self._maxwellian([400.0, 0.0, 0.0], 6, True)
+
+        for key in ["delta_energy_minus", "delta_energy_plus"]:
+            del vdf.attrs[key]
+
+        tint = list(pyrf.datetime642iso8601(vdf.time.data[[0, -1]]))
+        single = list(pyrf.datetime642iso8601(vdf.time.data[[3, 3]]))
+        single = pyrf.time_clip(vdf, single)
+        expected = mms.vdf_projection(vdf, tint)
+        del vdf.attrs["energy0"], vdf.attrs["energy1"]
+
+        for res, exp in zip(mms.vdf_projection(vdf, tint), expected):
+            np.testing.assert_array_equal(res, exp)
+
+        del single.attrs["energy0"], single.attrs["energy1"]
+        tint = [pyrf.datetime642iso8601(single.time.data[0])]
+        module = importlib.import_module("pyrfu.mms.vdf_projection")
+        energy_edges = module._init(single, tint)[3]
+        np.testing.assert_allclose(
+            np.sqrt(energy_edges[:-1] * energy_edges[1:]),
+            single.energy.data[0],
+            rtol=1e-6,
+        )
+
+    def test_vdf_projection_n_phi(self):
+        # An isotropic EIS skymap (8 azimuths with their widths) on 32
+        # sectors: all filled, with the same mean of cos(elevation) within
+        # e_lim
+        vdf = mms.eis_skymap(EisSkymapTestCase._ang_ang([0.0, 20.0]), to_psd=False)
+        tint = [pyrf.datetime642iso8601(vdf.time.data[0])]
+        v_x, v_y, f_mat = mms.vdf_projection(vdf, tint, n_phi=32)
+
+        self.assertEqual(f_mat.shape, (32, 2))
+        self.assertEqual(v_x.shape, (3, 33))
+        self.assertEqual(v_y.shape, (3, 33))
+        np.testing.assert_allclose(f_mat, f_mat[0, 0], rtol=1e-12)
+
+        with self.assertRaisesRegex(ValueError, "n_phi must be at least 1"):
+            mms.vdf_projection(vdf, tint, n_phi=0)
 
     @staticmethod
     def _maxwellian(v_kms, n_t=2, alternating=False):

@@ -99,8 +99,12 @@ def hpca_skymap(
     conversions and the moments) are those of the ions in proton masses: 1
     (H+), 3.9726 (He++), 3.9732 (He+), 15.883 (O+). IDL SPEDAS
     ``mms_get_hpca_dist`` uses 1.0013 times the mass number (1, 4, 16) for
-    every charge state, 0.13 % (H+), 0.8 % (He) and 0.9 % (O+) heavier: the
-    moments differ from those of SPEDAS by this alone.
+    every charge state, 0.13 % (H+), 0.8 % (He) and 0.9 % (O+) heavier. IDL
+    SPEDAS and pySPEDAS also start each half-spin one sample earlier (see
+    :func:`pyrfu.mms.get_hpca_dist`), and take the He++ energies per charge
+    as kinetic energies: on MMS1 burst data of 2017-08-04, their He++
+    density is 1.4 times and their speed 0.71 times those of pyrfu
+    (sqrt(2)), while the H+ and O+ moments agree within 1 %.
 
     """
 

@@ -102,7 +102,11 @@ def _angle_widths(vdf: Dataset, i_times: np.ndarray, n_t: int):
 
     for key in keys[:2]:
         width = np.broadcast_to(vdf.attrs[key], (len(vdf.time), n_phi))[i_times]
-        width = width if len(width) == n_t else np.tile(width[:1], (n_t, 1))
+
+        # Rebinned to n_t other times: the widths of the first time
+        if len(width) != n_t:
+            width = np.tile(width[:1], (n_t, 1))
+
         phi_widths.append(np.deg2rad(width))
 
     theta_widths = [np.deg2rad(np.asarray(vdf.attrs[k], float)) for k in keys[2:]]
@@ -213,10 +217,16 @@ def _init(vdf: Dataset, tint: list):
     # The energy tables, else the energies of the first two times (the first
     # one twice for a single time)
     energy = np.atleast_2d(vdf.energy.data)
-    energy0 = vdf.attrs["energy0"] if "energy0" in vdf.attrs else energy[0]
-    energy1 = (
-        vdf.attrs["energy1"] if "energy1" in vdf.attrs else energy[1 % len(energy)]
-    )
+
+    if "energy0" in vdf.attrs:
+        energy0 = vdf.attrs["energy0"]
+    else:
+        energy0 = energy[0]
+
+    if "energy1" in vdf.attrs:
+        energy1 = vdf.attrs["energy1"]
+    else:
+        energy1 = energy[1 % len(energy)]
 
     diff_energ = np.median(np.diff(np.log10(energy0))) / 2
 
@@ -264,13 +274,14 @@ def _init(vdf: Dataset, tint: list):
     return dist, polar, azimuthal, energy_edges, i_times
 
 
-def _cotrans(dist, polar, azimuthal, x_vec, y_vec, z_vec, e_lim, bin_corr, widths=None):
+def _cotrans(dist, polar, azimuthal, xyz, e_lim, bin_corr, edges_az, widths=None):
+    x_vec, y_vec, z_vec = xyz
+
     # Construct polar and azimuthal angle matrices
     polar = np.ones((len(dist), 1)) * polar
 
-    f_mat = np.zeros((len(dist), dist.shape[2], dist.shape[1]))  #
-    # azimuthal, energy
-    edges_az = np.linspace(0, 2 * np.pi, azimuthal.shape[1] + 1)
+    # in-plane azimuthal sector, energy
+    f_mat = np.zeros((len(dist), len(edges_az) - 1, dist.shape[1]))
 
     # With angular widths, each bin is sampled at n_sub x n_sub directions
     # across its extent, so that a bin crossing the elevation limit or two
@@ -377,10 +388,12 @@ def _azimuthal_means(
 def vdf_projection(
     vdf,
     tint,
-    coord_sys: np.ndarray = np.eye(3),
+    coord_sys: np.ndarray | xr.DataArray | None = None,
     sc_pot: xr.DataArray | None = None,
     e_lim: float = 20,
     bins_correction: bool = False,
+    *,
+    n_phi: int | None = None,
 ):
     r"""Compute the projection of the velocity distribution onto a specified plane.
 
@@ -399,8 +412,8 @@ def vdf_projection(
     coord_sys : ndarray or xarray.DataArray, Optional
         3x3 matrix with x, y and z as rows, e.g., ``np.vstack([x, y, z])``.
         z is normal to the projection plane, and x and y are made orthogonal to
-        z and each other if they are not already. Default is np.eye(3)
-        (project onto spacecraft spin plane). A time series of
+        z and each other if they are not already. Default is None, the
+        identity (project onto spacecraft spin plane). A time series of
         `pyrfu.pyrf.xyz_frame` (its unit vectors as columns) is averaged over
         the times of the distributions projected.
     sc_pot : xarray.DataArray, Optional
@@ -413,6 +426,11 @@ def vdf_projection(
         include in projection. Default is e_lim = 20.
     bins_correction : bool, Optional
         Flag to correction elevation bins. Default is False.
+    n_phi : int, Optional
+        Number of azimuthal sectors of the projection plane. Default is None,
+        the number of azimuths of `vdf`. It sets how finely the plane is
+        drawn, not the angular resolution, which is that of the bins of `vdf`
+        (see Notes).
 
     Returns
     -------
@@ -428,6 +446,11 @@ def vdf_projection(
         files times 2 gamma^5 / (gamma + 1) (+5 % for electrons at 5 keV,
         +27 % at 27 keV).
 
+    Raises
+    ------
+    ValueError
+        If `n_phi` is smaller than 1.
+
     Notes
     -----
     As irfu-matlab mms.plot_projection, each in-plane azimuthal sector and
@@ -441,7 +464,23 @@ def vdf_projection(
     FEEPS, HPCA), each bin is sampled at 5 x 5 directions across its extent,
     so that a bin crossing the elevation limit or two sectors counts in
     proportion; without them (e.g. FPI), the bins are placed by their
-    centres.
+    centres, so that sectors finer than the azimuths of `vdf` (`n_phi`) are
+    empty (NaN) between them. With the widths, `n_phi` up to 5 times the
+    number of azimuths fills the plane, e.g. ``n_phi=32`` on the EIS and FEEPS
+    survey skymaps (8 azimuths).
+
+    The sectors are not interpolated between the bins: a sector within the
+    extent of one bin takes its value, a sector across two bins their mean
+    weighted by the number of directions of each in the sector (about their
+    overlap), and a sector that no bin reaches is NaN. A larger `n_phi`
+    therefore draws the same bins on finer sectors, e.g. each 45 deg EIS bin
+    on four sectors of 11.25 deg with ``n_phi=32``, without adding angular
+    resolution.
+
+    See Also
+    --------
+    pyrfu.mms.reduce : Reduced distributions, e.g. on a Cartesian grid of the
+        plane ("2d", "cart"), integrated over the normal velocity.
 
     """
     # Mass and charge of the species (electrons without species attribute)
@@ -469,6 +508,11 @@ def vdf_projection(
         vdf = _output(vdf, data * _relativistic_factor(vdf, data), units)
 
     dist, polar, azimuthal, energy_edges, i_times = _init(vdf, tint)
+
+    # The axes of the distribution by default
+    if coord_sys is None:
+        coord_sys = np.eye(3)
+
     x_vec, y_vec, z_vec, _ = _coord_sys(_frame_rows(coord_sys, vdf.time[i_times]))
 
     if azimuthal.ndim == 1:
@@ -476,15 +520,23 @@ def vdf_projection(
 
     widths = _angle_widths(vdf, i_times, len(dist))
 
+    # Edges of the azimuthal sectors of the plane (radians)
+    if n_phi is None:
+        n_phi = azimuthal.shape[1]
+
+    if n_phi < 1:
+        raise ValueError(f"n_phi must be at least 1, not {n_phi}")
+
+    edges_az = np.linspace(0, 2 * np.pi, n_phi + 1)
+
     f_mat = _cotrans(
         dist,
         polar,
         azimuthal,
-        x_vec,
-        y_vec,
-        z_vec,
+        (x_vec, y_vec, z_vec),
         e_lim,
         bins_correction,
+        edges_az,
         widths,
     )
     if len(dist) == 1:
@@ -513,14 +565,8 @@ def vdf_projection(
     speed_table = _energy_to_speed(energy_corr, mass) * 1e-3
 
     r_en = speed_table
-    v_x = np.matmul(
-        r_en[:, None],
-        np.cos(np.linspace(0, 2 * np.pi, azimuthal.shape[1] + 1) + np.pi)[None, :],
-    )
-    v_y = np.matmul(
-        r_en[:, None],
-        np.sin(np.linspace(0, 2 * np.pi, azimuthal.shape[1] + 1) + np.pi)[None, :],
-    )
+    v_x = np.matmul(r_en[:, None], np.cos(edges_az + np.pi)[None, :])
+    v_y = np.matmul(r_en[:, None], np.sin(edges_az + np.pi)[None, :])
 
     f_mat[f_mat <= 0] = np.nan
 

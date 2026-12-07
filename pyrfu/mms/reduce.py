@@ -58,8 +58,11 @@ def _angle_widths(vdf, theta, tint):
 
     # azimuthal widths and shifts of the bin centres (time, phi)
     in_tint = np.isin(vdf.time.data, time_clip(vdf.time, tint).time.data)
-    phi_m = np.asarray(vdf.attrs["delta_phi_minus"], dtype=np.float64)[in_tint]
-    phi_p = np.asarray(vdf.attrs["delta_phi_plus"], dtype=np.float64)[in_tint]
+    shape = (len(vdf.time), vdf.phi.shape[-1])
+    phi_m = np.asarray(vdf.attrs["delta_phi_minus"], dtype=np.float64)
+    phi_m = np.broadcast_to(phi_m, shape)[in_tint]
+    phi_p = np.asarray(vdf.attrs["delta_phi_plus"], dtype=np.float64)
+    phi_p = np.broadcast_to(phi_p, shape)[in_tint]
 
     return {
         "theta": elev_c,

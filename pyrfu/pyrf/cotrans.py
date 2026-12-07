@@ -215,6 +215,14 @@ def cotrans(inp, flag, hapgood: bool = True):
     dipole direction (used for GSM and SM) is always computed with the Hapgood
     sidereal time.
 
+    The dipole direction is that of IGRF-14 at the time of inp. The GSM data of
+    the MMS FGM L2 files use the IGRF-12 dipole (the 2015 model and the secular
+    variation predicted for 2015-2020, extrapolated after 2020), which differs
+    by a rotation about the x axis with a period of a day: on FGM survey data,
+    cotrans of the FGM GSE data differs from the FGM GSM data by a median of
+    2.1e-4 of B on 2016-01-07, 7.5e-4 on 2019-09-14 and 1.7e-3 on 2023-01-15
+    (up to 3e-3 in 2023-2025), and by 1-3e-6 with the IGRF-12 coefficients.
+
 
     Examples
     --------

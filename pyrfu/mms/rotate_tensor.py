@@ -13,12 +13,11 @@ from xarray import DataArray, Dataset
 # Local imports
 from pyrfu._core.frames import _check_frame_is, _check_frames
 from pyrfu._core.typing import FloatArray, TimeArray
-from pyrfu.mms.dsl2gse import _transformation_matrix
+from pyrfu.mms.dsl2gse import _spin_axis_gei, _transformation_matrix
 from pyrfu.pyrf.calc_fs import calc_fs
 from pyrfu.pyrf.cotrans import cotrans
 from pyrfu.pyrf.resample import resample
 from pyrfu.pyrf.ts_tensor_xyz import ts_tensor_xyz
-from pyrfu.pyrf.ts_vec_xyz import ts_vec_xyz
 
 logger = logging.getLogger(__name__)
 
@@ -278,17 +277,9 @@ def rotate_tensor(
                 "vec must be a xarray.Dataset when rot_flag is 'gse' or 'gsm'"
             )
 
-        z_ra: NDArray[np.float64] = np.deg2rad(vec.z_ra.data.astype(np.float64))
-        z_dec: NDArray[np.float64] = np.deg2rad(vec.z_dec.data.astype(np.float64))
-
-        # Compute the spin axis direction in Geocentric equatorial inertial
-        # (GEI) coordinates
-        x: NDArray[np.float64] = np.cos(z_dec) * np.cos(z_ra)
-        y: NDArray[np.float64] = np.cos(z_dec) * np.sin(z_ra)
-        z: NDArray[np.float64] = np.sin(z_dec)
-        sax_gei: DataArray = ts_vec_xyz(
-            vec.time.data, np.transpose(np.vstack([x, y, z]))
-        )
+        # Spin axis (body z) in Geocentric equatorial inertial (GEI)
+        # coordinates
+        sax_gei: DataArray = _spin_axis_gei(vec, "z")
 
         # Compute the spin axis direction in the new coordinate system
         sax_rot: DataArray = cotrans(sax_gei, f"gei>{rot_flag.lower()}")

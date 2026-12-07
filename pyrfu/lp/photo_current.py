@@ -24,6 +24,7 @@ surface_materials = [
     "1eV",
     "TiN",
     "elgiloy",
+    "default",
 ]
 
 j_zeros = {
@@ -57,8 +58,9 @@ def photo_current(
     distance_sun : float
         Distance form the Sun [AU].
     flag : str or float, Optional
-        Surface materials or surface photoemission in [A/m^2].
-        Default is "cluster".
+        Surface materials or surface photoemission in [A/m^2]. "default" is
+        the photoemission of 5.6e-5 A/m^2 with the double exponential decay
+        above 0 V of the given photoemissions. Default is "cluster".
 
     Returns
     -------
@@ -74,7 +76,9 @@ def photo_current(
 
     Notes
     -----
-    Estimates are done for the solar minimum conditions.
+    Estimates are done for the solar minimum conditions. Without a surface
+    material, irfu-matlab lp.photocurrent takes "default" (5.6e-5 A/m^2 at
+    1 AU and 0 V), pyrfu "cluster" (25e-6 A/m^2).
 
     """
 
@@ -103,6 +107,10 @@ def photo_current(
 
     # Assert than u is an array
     u = np.atleast_1d(u)
+
+    # The default surface: a photoemission of 5.6e-5 A/m^2
+    if isinstance(flag, str) and flag.lower() == "default":
+        flag = 5.6e-5
 
     if isinstance(flag, (float, int)):
         photoemisson = flag

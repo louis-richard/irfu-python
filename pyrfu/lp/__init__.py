@@ -1,9 +1,12 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
+# Built-in imports
+from typing import cast
 
 # 3rd party imports
 import numpy as np
+from scipy import constants, optimize
 
 # Local imports
 from ..pyrf import estimate
@@ -167,6 +170,144 @@ class LangmuirProbe:
                 )
 
         self.capacitance = c_sphere + c_wire
+
+    def current(
+        self,
+        u,
+        plasma: list | None = None,
+        *,
+        distance_sun: float = 1.0,
+        uv_factor: float = 1.0,
+    ) -> dict:
+        r"""Computes the current of the probe: the photocurrent of the sunlit
+        area and the thermal currents of the plasma species to the sphere and
+        to the wire.
+
+        Parameters
+        ----------
+        u : float or numpy.ndarray
+            Probe potential [V].
+        plasma : list of dict, Optional
+            Plasma species, each a dict with the charge ``q`` [e], the mass
+            ``m`` [kg], the density ``n`` [m^-3], the temperature ``t`` [eV]
+            and the velocity of the probe with respect to the plasma ``v``
+            [m/s] (0 if not given). Default is None (photocurrent only).
+        distance_sun : float, Optional
+            Distance from the Sun [AU]. Default is 1.
+        uv_factor : float, Optional
+            Factor of the photocurrent (e.g. 0 in shadow). Default is 1.
+
+        Returns
+        -------
+        out : dict
+            Currents [A] at the potentials `u`: ``total``, ``photo`` and
+            ``plasma`` (a list, one per species), positive away from the probe
+            (negative photocurrent, positive current of collected electrons).
+
+        Notes
+        -----
+        The photocurrent is that of the photoemission of the probe at 0 V and
+        1 AU (`s_photoemission`) with the double exponential decay above 0 V
+        of `pyrfu.lp.photo_current`, whatever the surface material.
+
+        """
+
+        # The photoemission is set at initialisation
+        s_photo = cast(float, self.s_photoemission)
+        j_photo = cast(
+            np.ndarray, photo_current(self.area["sunlit"], u, distance_sun, s_photo)
+        )
+        j_photo = -uv_factor * j_photo
+        j_plasma = []
+
+        if plasma is None:
+            plasma = []
+
+        for species in plasma:
+            # Temperature in K for thermal_current
+            t_k = species["t"] * constants.elementary_charge / constants.Boltzmann
+            args = (species["n"], t_k, species["m"], species.get("v", 0.0))
+            j_sphere = thermal_current(
+                *args, species["q"], u, self.area["sphere"], "sphere"
+            )
+            j_wire = thermal_current(
+                *args, species["q"], u, self.area["wire"], "cylinder"
+            )
+            j_plasma.append(-species["q"] * (j_sphere + j_wire))
+
+        out = {
+            "total": j_photo + np.sum(j_plasma, axis=0),
+            "photo": j_photo,
+            "plasma": j_plasma,
+        }
+
+        return out
+
+    def floating_potential(
+        self,
+        plasma: list | None = None,
+        *,
+        bias_current: float = 0.0,
+        distance_sun: float = 1.0,
+        uv_factor: float = 1.0,
+    ) -> float:
+        r"""Computes the floating potential of the probe, where its current is
+        zero, or the potential where it is minus the bias current.
+
+        Parameters
+        ----------
+        plasma : list of dict, Optional
+            Plasma species, as in `current`. Default is None.
+        bias_current : float, Optional
+            Bias current [A], added to the current of the probe: the probe
+            current is minus the bias current, so that a positive bias lowers
+            the potential. Default is 0.
+        distance_sun : float, Optional
+            Distance from the Sun [AU]. Default is 1.
+        uv_factor : float, Optional
+            Factor of the photocurrent. Default is 1.
+
+        Returns
+        -------
+        u_float : float
+            Floating potential [V].
+
+        Raises
+        ------
+        ValueError
+            If the current does not change sign between -10240 and 10240 V,
+            e.g. without plasma.
+
+        Notes
+        -----
+        The current increases with the potential, so that the root is unique:
+        it is found by `scipy.optimize.brentq` (to 1e-12 V) between the
+        potentials of opposite currents, searched from +-10 V doubling up to
+        +-10240 V. irfu-matlab interpolates the current on a grid of
+        potentials (lp.ui).
+
+        """
+
+        def residual(u):
+            j_total = self.current(
+                u, plasma, distance_sun=distance_sun, uv_factor=uv_factor
+            )["total"]
+            return float(j_total[0]) + bias_current
+
+        # Smallest symmetric interval of potentials of opposite currents
+        u_maxs = 10.0 * 2.0 ** np.arange(11)
+        u_max = next((u for u in u_maxs if residual(-u) < 0.0 < residual(u)), None)
+
+        if u_max is None:
+            raise ValueError(
+                "the current of the probe does not change sign between -10240 "
+                "and 10240 V"
+            )
+
+        u_float = optimize.brentq(residual, -u_max, u_max, xtol=1e-12)
+        u_float = float(u_float)
+
+        return u_float
 
     def get_probe_surface_photoemission(self):
         r"""Computes (or get) surface photo emission (A/m^2): the one given,

@@ -13,6 +13,7 @@ from ..pyrf.nanavg_4sc import _without_gaps
 from ..pyrf.normalize import normalize
 from ..pyrf.resample import resample
 from ..pyrf.ts_vec_xyz import ts_vec_xyz
+from ._internal.epd import _energy_integral_units
 
 
 def _calc_angle(look_, vec):
@@ -68,7 +69,7 @@ def eis_pad(
     vec: xr.DataArray | None = None,
     energy: list | None = None,
     pa_width: int = 15,
-    method: Literal["mean", "sum"] = "mean",
+    method: Literal["mean", "sum", "integral"] = "mean",
 ):
     r"""Calculates Pitch Angle Distributions (PADs) using data from the MMS
     Energetic Ion Spectrometer (EIS)
@@ -89,11 +90,13 @@ def eis_pad(
     pa_width : int, Optional
         Size of the pitch angle bins, in degrees, a divisor of 180. Default is
         15.
-    method : {"mean", "sum"}, Optional
+    method : {"mean", "sum", "integral"}, Optional
         "mean" (default): the mean of the telescopes whose field of view
         overlaps the bin, as IDL SPEDAS, for every unit. "sum": the sum of the
         telescopes whose centre pitch angle is in the bin, for counts (each
-        telescope in one bin, see Notes).
+        telescope in one bin, see Notes). "integral": the integral of the
+        flux over the channels of the `energy` range, then the mean of the
+        telescopes as "mean", for a flux per keV (see Notes).
 
     Returns
     -------
@@ -102,13 +105,20 @@ def eis_pad(
         `energy` range, with the units (``UNITS``, ``LABLAXIS``), species,
         energy widths of these channels (``delta_energy_minus``,
         ``delta_energy_plus``), ``pa_width`` and ``method`` in its attributes.
+        With ``method="integral"``, the pitch-angle distribution of the
+        integral over these channels, as one channel (``energy`` the middle of
+        the range covered, ``delta_energy_minus`` and ``delta_energy_plus``
+        to its edges, so that it goes through `pyrfu.mms.eis_pad_spin_avg`
+        and `pyrfu.mms.eis_pad_combine_sc`), in the units of the flux times
+        keV (``1/(cm^2 s sr)`` for ``1/(cm^2 s sr keV)``).
 
     Raises
     ------
     ValueError
         If `vec` is not given, is neither a time series nor a direction, if
         no channel is in the `energy` range, if `pa_width` doesn't divide
-        180, or if `method` is not "mean" or "sum".
+        180, if `method` is not "mean", "sum" or "integral", or if the units
+        of the telescopes are not per keV with ``method="integral"``.
 
     Notes
     -----
@@ -130,9 +140,45 @@ def eis_pad(
     hold all the counts once. A bin without telescope, or with NaN only, is
     NaN.
 
+    ``method="integral"`` sums the flux times the width of each channel
+    (``delta_energy_minus + delta_energy_plus``) over the channels of the
+    `energy` range, whole channels from the lower edge of the first to the
+    upper edge of the last, and averages these integrals as "mean". A
+    telescope with a NaN channel has a NaN integral, left out of the mean;
+    zeros count. The gaps between the channels (up to 2 % of their energy on
+    the EIS survey L2 data of 2017-07-23, 2019-09-14 and 2023-01-15) are not
+    covered. IDL SPEDAS ``mms_eis_pad`` gives instead the mean of the
+    channels (with ``pad.mean("energy")`` here), whose units remain those of
+    the flux.
+
     See Also
     --------
-    pyrfu.mms.get_eis_allt
+    pyrfu.mms.get_eis_allt, pyrfu.pyrf.movmean
+
+    Examples
+    --------
+    >>> from pyrfu import mms, pyrf
+
+    Define spacecraft index and time interval
+
+    >>> tint = ["2017-07-23T16:00:00", "2017-07-23T18:00:00"]
+    >>> ic = 2
+
+    Load the EIS ExTOF proton fluxes of the 6 telescopes and the magnetic field
+
+    >>> extof_allt = mms.get_eis_allt("flux_extof_proton_srvy_l2", tint, ic)
+    >>> b_gse = mms.get_data("b_gse_fgm_srvy_l2", tint, ic)
+
+    Pitch-angle distribution of each channel, and of the integral flux from
+    50 to 300 keV
+
+    >>> pad = mms.eis_pad(extof_allt, b_gse)
+    >>> pad_int = mms.eis_pad(extof_allt, b_gse, [50, 300], method="integral")
+
+    Leave out a telescope (here t3), or average over 1 minute
+
+    >>> pad_5 = mms.eis_pad(extof_allt.drop_vars(["t3", "look_t3"]), b_gse)
+    >>> pad_1min = pyrf.movmean(pad, int(60 * pyrf.calc_fs(pad)))
 
     """
 
@@ -141,8 +187,8 @@ def eis_pad(
     if not np.isclose(180.0 / pa_width, round(180.0 / pa_width)):
         raise ValueError(f"pa_width must divide 180, not {pa_width}")
 
-    if method not in ["mean", "sum"]:
-        raise ValueError(f"method must be 'mean' or 'sum', not {method!r}")
+    if method not in ["mean", "sum", "integral"]:
+        raise ValueError(f"method must be 'mean', 'sum' or 'integral', not {method!r}")
 
     if vec is None:
         raise ValueError(
@@ -194,6 +240,20 @@ def eis_pad(
         # get energy range of interest
         flux_file[:, i_s, :] = inp_allt[scope][:, ener_idx]
 
+    energy_out = inp_allt.energy.data[ener_idx]
+    d_minus = np.broadcast_to(e_minu_w, e_minu.shape)[ener_idx]
+    d_plus = np.broadcast_to(e_plus_w, e_plus.shape)[ener_idx]
+
+    if method == "integral":
+        # Integral over the channels of each telescope (NaN with a NaN
+        # channel), as one channel from the lower edge of the first to the
+        # upper edge of the last
+        flux_file = np.sum(flux_file * (d_minus + d_plus), axis=2, keepdims=True)
+        bounds = [energy_out[0] - d_minus[0], energy_out[-1] + d_plus[-1]]
+        energy_out = np.array([(bounds[0] + bounds[1]) / 2.0])
+        d_minus = energy_out - bounds[0]
+        d_plus = bounds[1] - energy_out
+
     # The zero fluxes are kept, as IDL and pySPEDAS
     if method == "sum":
         pa_flux = _pad_sum(pa_file, flux_file, pa_width, n_pabins)
@@ -202,8 +262,8 @@ def eis_pad(
 
     attrs = {
         "species": inp_allt.attrs.get("species", ""),
-        "delta_energy_minus": np.broadcast_to(e_minu_w, e_minu.shape)[ener_idx],
-        "delta_energy_plus": np.broadcast_to(e_plus_w, e_plus.shape)[ener_idx],
+        "delta_energy_minus": d_minus,
+        "delta_energy_plus": d_plus,
         "pa_width": pa_width,
         "method": method,
     }
@@ -213,9 +273,12 @@ def eis_pad(
         if key in inp_allt[scopes[0]].attrs:
             attrs[key] = inp_allt[scopes[0]].attrs[key]
 
+    if method == "integral":
+        attrs["UNITS"] = _energy_integral_units(attrs.get("UNITS"))
+
     pa_flux = xr.DataArray(
         pa_flux,
-        coords=[time_, pa_label, inp_allt.energy.data[ener_idx]],
+        coords=[time_, pa_label, energy_out],
         dims=["time", "theta", "energy"],
         attrs=attrs,
     )

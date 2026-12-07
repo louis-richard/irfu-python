@@ -1514,6 +1514,7 @@ class C4VXcorrTestCase(unittest.TestCase):
         s_nan[1].data[1024] = np.nan
         s_gap = [s_mms[0], s_mms[1].drop_isel(time=1024), *s_mms[2:]]
         r_far = [r[:1] for r in r_mms]
+        s_flat = [s_mms[0].copy(data=np.ones(len(s_mms[0]))), *s_mms[1:]]
         for kwargs, message in [
             ({"tau": [0.0, 0.0]}, "tau"),
             ({"max_lag": 1e-4}, "extend beyond tint"),
@@ -1523,6 +1524,10 @@ class C4VXcorrTestCase(unittest.TestCase):
             ({"r_mms": r_far}, "middle of tint"),
             ({"tint": self._tint(1e-4)}, "5 samples"),
             ({"pattern": s_mms[0][1100:1110]}, "pattern"),
+            # A constant pattern, given or MMS1 in tint: no timing information
+            ({"pattern": s_mms[0] * 0.0, "fit": "scale"}, "constant"),
+            ({"pattern": s_mms[0] * 0.0 + 1.0, "fit": "scale"}, "constant"),
+            ({"s_mms": s_flat}, "constant"),
         ]:
             inputs = {"tint": tint, "s_mms": s_mms, "r_mms": r_mms, "max_lag": 0.03}
             inputs.update(kwargs)
@@ -1558,6 +1563,64 @@ class C4VXcorrTestCase(unittest.TestCase):
             tint, s_mms, r_mms, max_lag=0.03, fit="scale", pattern=s_mms[0]
         )
         np.testing.assert_allclose(res["tau"], mms_1["tau"], atol=1e-9)
+
+    def test_c_4_v_xcorr_zero_fits(self):
+        # The guards against 0/0: a zero pattern fits with a zero scale, no
+        # residuals and the misfit 1; a constant signal correlates 0
+        module = sys.modules["pyrfu.pyrf.c_4_v_xcorr"]
+        time = np.arange(256) / self.F_S
+        s_sc = module._BandLimited(
+            time, np.sin(2 * np.pi * 300.0 * time), time[0], time[-1], "s"
+        )
+        grid = (time[100], 1 / self.F_S, 32)
+
+        for fit in ["scale", "scale_offset"]:
+            misfit, (scale, _, h_res) = module._msd_ts(
+                np.zeros(1), s_sc, np.zeros(32), grid, fit
+            )
+            np.testing.assert_array_equal(misfit, 1.0)
+            self.assertEqual(scale, 0.0)
+            self.assertIsNone(h_res)
+
+        self.assertEqual(module._corr(np.ones(32), np.arange(32.0)), 0.0)
+
+    def test_c_4_v_xcorr_round_structure(self):
+        # A round structure (Gaussian potential, E = -grad phi) moving at
+        # 500 km/s oblique to B = z through a ~10 km tetrahedron, of scale 6
+        # km: each spacecraft sees |E| symmetric about its crossing time, so
+        # the timing of |E| gives the direction; E parallel adds the
+        # unipolar (p . b) exp(-s^2 / 2 l^2) of the offset p of the spacecraft
+        # from the path, different for each, which biases the delays (8 and 21
+        # degrees here)
+        r_xyz = self.R_XYZ - np.mean(self.R_XYZ, axis=0)
+        t_r = self.T_0 + np.array([-60, 0, 60, 120], dtype="timedelta64[s]")
+        r_mms = [pyrf.ts_vec_xyz(t_r, np.tile(r_sc, (4, 1))) for r_sc in self.R_XYZ]
+        tint = list(
+            pyrf.datetime642iso8601(self.T_0 + np.array([77, 173], "timedelta64[ms]"))
+        )
+
+        for theta, error_par in [(12.5, 8.0), (30.0, 20.0)]:
+            angle = np.deg2rad(theta)
+            n_vec = [
+                np.sin(angle) * np.cos(0.7),
+                np.sin(angle) * np.sin(0.7),
+                np.cos(angle),
+            ]
+            e_abs = []
+            e_par = []
+
+            for r_sc, offset in zip(r_xyz, [0.0, 0.31, 0.62, 0.87]):
+                t_s = (np.arange(2048) + offset) / self.F_S
+                rel = r_sc - np.outer(500.0 * (t_s - 0.125), n_vec)
+                e_xyz = rel * np.exp(-0.5 * np.sum(rel**2, axis=1) / 36.0)[:, None]
+                time = self.T_0 + np.round(t_s * 1e9).astype("timedelta64[ns]")
+                e_abs.append(pyrf.ts_scalar(time, np.linalg.norm(e_xyz, axis=1)))
+                e_par.append(pyrf.ts_scalar(time, e_xyz[:, 2]))
+
+            for e_sc, low, high in [(e_abs, 0.0, 0.01), (e_par, error_par, 90.0)]:
+                res = pyrf.c_4_v_xcorr(tint, e_sc, r_mms, max_lag=0.03, fit="scale")
+                error = np.rad2deg(np.arccos(min(res["n"] @ n_vec, 1.0)))
+                self.assertTrue(low <= error < high, f"{theta}: {error}")
 
 
 class UnitsTestCase(unittest.TestCase):
@@ -5834,6 +5897,33 @@ class IntSphDistTestCase(unittest.TestCase):
         )
         result = pyrf.int_sph_dist(*args, n_mc=2, seed=11, **value)["f"]
         self.assertTrue(np.all(np.isnan(result)))
+
+    def test_int_sph_dist_boundary_particle(self):
+        # A particle perpendicular to the projection axis, whose transverse
+        # speed rounds above its speed (ratio 1 + 2.2e-16): counted, not
+        # dropped. One particle at the centre of a single bin
+        speed = 1.5
+        theta = -1.393
+        args = (
+            np.ones((1, 1, 1)),
+            np.array([speed]),
+            np.array([np.pi / 2]),
+            np.array([theta]),
+            np.linspace(-1, 1, 21),
+            None,
+        )
+        options = {
+            "n_mc": 1,
+            "d_v_m": np.array([0.1]),
+            "d_v_p": np.array([0.1]),
+            "d_phi": np.array([0.2]),
+            "d_theta": np.array([0.1]),
+        }
+        result = pyrf.int_sph_dist(*args, **options)["f"]
+
+        # The integral over the grid (0.1 wide bins) is the bin's volume
+        volume = speed**2 * np.cos(theta) * 0.2 * 0.2 * 0.1
+        np.testing.assert_allclose(result.sum() * 0.1, volume, rtol=1e-12)
 
     @data(
         {"projection_base": "pol", "projection_dim": "1d"},
@@ -10884,19 +10974,20 @@ class FkPowerSpectrumAmpereTestCase(unittest.TestCase):
         # 2 B) instead of B the same maps; a k_max below |k| leaves the wave
         # out of the wave-number maps;
         # B and J in different coordinate systems refused; no wave, no map
-        # (a given k_max: the frequencies without power give large |k|)
+        # (a given k_max: the frequencies without power give large |k|); 201
+        # bins, so that the wave is not on an edge of the bins, where rounding
+        # moves it to the next bin
         k_xyz = 2e-6 * np.array([0.6, -0.48, 0.64])
         j_xyz, b_xyz, b_bgd, tint = self._plane_wave(k_xyz, [0.8, 1.0, 0.0], [0.0] * 3)
-        options = {"num_k": 200, "k_max": 1e-5}
+        options = {"num_k": 201, "k_max": 1e-5}
         ref = pyrf.fk_power_spectrum_ampere(j_xyz, b_xyz, b_bgd, tint, **options)
 
-        # The current in A/m^2: the power-weighted averages to a bin (the
-        # rounding of the conversion moves samples at the edges of the bins)
+        # The current in A/m^2: the same power-weighted averages
         j_si = (1e-9 * j_xyz).assign_attrs(UNITS="A/m^2")
         result = pyrf.fk_power_spectrum_ampere(j_si, b_xyz, b_bgd, tint, **options)
 
         for name, value in ref.attrs.items():
-            self.assertAlmostEqual(result.attrs[name], value, delta=1e-7)
+            self.assertAlmostEqual(result.attrs[name], value, delta=1e-12 * abs(value))
 
         result = pyrf.fk_power_spectrum_ampere(
             j_xyz, b_xyz, b_bgd, tint, e_xyz=2.0 * b_xyz, **options
@@ -10924,20 +11015,24 @@ class FkPowerSpectrumAmpereTestCase(unittest.TestCase):
     def test_fk_power_spectrum_ampere_odd_length(self):
         # An odd number of samples (the wavelet transform leaves the last
         # out) and an interval of an even number of times ending on the last:
-        # the spectrum of the interval ending a sample earlier
+        # the spectrum of the interval ending a sample earlier, to rounding
+        # (the wavelet transforms of two calls can differ in the last bits)
         k_xyz = 2e-6 * np.array([0.6, -0.48, 0.64])
         j_xyz, b_xyz, b_bgd, _ = self._plane_wave(
             k_xyz, [0.8, 1.0, 0.0], [0.0] * 3, n_t=1001
         )
         time = j_xyz.time.data
-        options = {"num_k": 200, "k_max": 1e-5}
+        options = {"num_k": 201, "k_max": 1e-5}
         result = pyrf.fk_power_spectrum_ampere(
             j_xyz, b_xyz, b_bgd, [str(time[251]), str(time[-1])], **options
         )
         expected = pyrf.fk_power_spectrum_ampere(
             j_xyz, b_xyz, b_bgd, [str(time[251]), str(time[-2])], **options
         )
-        xr.testing.assert_identical(result, expected)
+        xr.testing.assert_allclose(result, expected, rtol=1e-12)
+
+        for name, value in expected.attrs.items():
+            self.assertAlmostEqual(result.attrs[name], value, delta=1e-12 * abs(value))
 
 
 class StDiffTestCase(unittest.TestCase):

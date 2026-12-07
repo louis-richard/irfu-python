@@ -41,6 +41,20 @@ def _nan_reduce(data, axis, method: str = "mean"):
         return np.nanmean(data, axis=axis)
 
 
+def _energy_integral_units(units):
+    r"""Units of the integral over energy of a flux per keV ("1/(cm^2 s sr
+    keV)" gives "1/(cm^2 s sr)"); ValueError for other units (counts, count
+    rates), whose integral over energy has no meaning."""
+
+    if not isinstance(units, str) or not units.endswith(" keV)"):
+        raise ValueError(
+            "method='integral' needs a flux per keV, e.g. '1/(cm^2 s sr keV)', "
+            f"not units {units!r}"
+        )
+
+    return f"{units[:-5]})"
+
+
 def _spin_reduce(data, starts, stops, method: str = "mean"):
     r"""Mean, sum or quadrature (sqrt of the sum of the squares over the
     number of samples, the error of the mean of independent errors) of `data`
