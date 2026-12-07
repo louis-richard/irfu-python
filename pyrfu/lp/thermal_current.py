@@ -25,18 +25,20 @@ def _cylindrical_body(z, u, x, i_p):
 
     sq[u < 0] = np.sqrt(abs(-x[u < 0]))
     sq[u >= 0] = np.sqrt(abs(+x[u >= 0]))
-    erfv = special.erf(sq)
+
+    # exp(x) (1 - erf(sqrt(x))) without cancellation at large x
+    erfcx = special.erfcx(sq)
 
     if z > 0:
         j_thermal[u >= 0] = i_p * np.exp(-x[u >= 0])
         c_0 = (2.0 / np.sqrt(np.pi)) * sq[u < 0]
-        c_1 = np.exp(-x[u < 0]) * (1.0 - erfv[u < 0])
+        c_1 = erfcx[u < 0]
         j_thermal[u < 0] = i_p * (c_0 + c_1)
     elif z < 0:
         j_thermal[u < 0] = i_p * np.exp(x[u < 0])
 
         c_0 = (2.0 / np.sqrt(np.pi)) * sq[u >= 0]
-        c_1 = np.exp(x[u >= 0]) * (1.0 - erfv[u >= 0])
+        c_1 = erfcx[u >= 0]
         j_thermal[u >= 0] = i_p * (c_0 + c_1)
 
     return j_thermal

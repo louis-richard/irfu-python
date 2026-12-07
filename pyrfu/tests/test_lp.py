@@ -73,6 +73,26 @@ class ThermalCurrentTestCase(unittest.TestCase):
             result = lp.thermal_current(1e6, 1e5, 9.109e-31, v, z, u, 0.1, p_type)
             np.testing.assert_allclose(result, expected, rtol=1e-12)
 
+    def test_thermal_current_cylinder_large_potential(self):
+        # Attracted species on a cylinder at |eU/kT| = 40 and 1000: 2 sqrt(x/pi)
+        # + exp(x) erfc(sqrt(x)), the second term from its asymptotic series
+        # 1/sqrt(pi x) (1 - 1/(2x) + 3/(4x^2) - 15/(8x^3) + 105/(16x^4)), error
+        # below 1e-8
+        t_k = 1e5
+        x = np.array([40.0, 1000.0])
+        i_p = 0.1 * 1e6 * constants.elementary_charge
+        i_p *= np.sqrt(constants.Boltzmann * t_k / (2 * np.pi * 9.109e-31))
+        series = 1 - 1 / (2 * x) + 3 / (4 * x**2) - 15 / (8 * x**3)
+        series += 105 / (16 * x**4)
+        expected = i_p * (2 * np.sqrt(x / np.pi) + series / np.sqrt(np.pi * x))
+        u = x * constants.Boltzmann * t_k / constants.elementary_charge
+
+        for z in [-1, 1]:
+            result = lp.thermal_current(
+                1e6, t_k, 9.109e-31, 0.0, z, -z * u, 0.1, "cylinder"
+            )
+            np.testing.assert_allclose(result, expected, rtol=1e-8)
+
     def test_thermal_current_no_plasma(self):
         # No density or temperature: no current, as irfu-matlab; no charge: no
         # current
