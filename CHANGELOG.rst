@@ -96,8 +96,8 @@ Documentation
 - ``example_mms_eis``: the combined H+ skymap in GSE projected onto the GSE
   (x, y) plane, with ``n_phi`` and the logarithmic speed axis.
 - The example notebooks that transform with DEFATT executed again with the
-  precession: ``quick-overview``, ``example_mms_hpca``,
-  ``example_mms_reduced_ion_dist`` and ``example_mms_hpca_distributions``.
+  precession: ``example_mms_hpca``, ``example_mms_reduced_ion_dist`` and
+  ``example_mms_hpca_distributions``.
 - ``mms.dsl2gse`` and ``mms.dsl2gsm``: the precession of the spin axis
   (with references to the MMS coordinate system document, Hapgood 1995 and
   Lieske et al. 1977), and the direction of the Sun of the DSL x axis, from
