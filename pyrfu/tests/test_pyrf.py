@@ -1514,6 +1514,7 @@ class C4VXcorrTestCase(unittest.TestCase):
         s_nan[1].data[1024] = np.nan
         s_gap = [s_mms[0], s_mms[1].drop_isel(time=1024), *s_mms[2:]]
         r_far = [r[:1] for r in r_mms]
+        s_flat = [s_mms[0].copy(data=np.ones(len(s_mms[0]))), *s_mms[1:]]
         for kwargs, message in [
             ({"tau": [0.0, 0.0]}, "tau"),
             ({"max_lag": 1e-4}, "extend beyond tint"),
@@ -1523,6 +1524,10 @@ class C4VXcorrTestCase(unittest.TestCase):
             ({"r_mms": r_far}, "middle of tint"),
             ({"tint": self._tint(1e-4)}, "5 samples"),
             ({"pattern": s_mms[0][1100:1110]}, "pattern"),
+            # A constant pattern, given or MMS1 in tint: no timing information
+            ({"pattern": s_mms[0] * 0.0, "fit": "scale"}, "constant"),
+            ({"pattern": s_mms[0] * 0.0 + 1.0, "fit": "scale"}, "constant"),
+            ({"s_mms": s_flat}, "constant"),
         ]:
             inputs = {"tint": tint, "s_mms": s_mms, "r_mms": r_mms, "max_lag": 0.03}
             inputs.update(kwargs)
@@ -1558,6 +1563,64 @@ class C4VXcorrTestCase(unittest.TestCase):
             tint, s_mms, r_mms, max_lag=0.03, fit="scale", pattern=s_mms[0]
         )
         np.testing.assert_allclose(res["tau"], mms_1["tau"], atol=1e-9)
+
+    def test_c_4_v_xcorr_zero_fits(self):
+        # The guards against 0/0: a zero pattern fits with a zero scale, no
+        # residuals and the misfit 1; a constant signal correlates 0
+        module = sys.modules["pyrfu.pyrf.c_4_v_xcorr"]
+        time = np.arange(256) / self.F_S
+        s_sc = module._BandLimited(
+            time, np.sin(2 * np.pi * 300.0 * time), time[0], time[-1], "s"
+        )
+        grid = (time[100], 1 / self.F_S, 32)
+
+        for fit in ["scale", "scale_offset"]:
+            misfit, (scale, _, h_res) = module._msd_ts(
+                np.zeros(1), s_sc, np.zeros(32), grid, fit
+            )
+            np.testing.assert_array_equal(misfit, 1.0)
+            self.assertEqual(scale, 0.0)
+            self.assertIsNone(h_res)
+
+        self.assertEqual(module._corr(np.ones(32), np.arange(32.0)), 0.0)
+
+    def test_c_4_v_xcorr_round_structure(self):
+        # A round structure (Gaussian potential, E = -grad phi) moving at
+        # 500 km/s oblique to B = z through a ~10 km tetrahedron, of scale 6
+        # km: each spacecraft sees |E| symmetric about its crossing time, so
+        # the timing of |E| gives the direction; E parallel adds the
+        # unipolar (p . b) exp(-s^2 / 2 l^2) of the offset p of the spacecraft
+        # from the path, different for each, which biases the delays (8 and 21
+        # degrees here)
+        r_xyz = self.R_XYZ - np.mean(self.R_XYZ, axis=0)
+        t_r = self.T_0 + np.array([-60, 0, 60, 120], dtype="timedelta64[s]")
+        r_mms = [pyrf.ts_vec_xyz(t_r, np.tile(r_sc, (4, 1))) for r_sc in self.R_XYZ]
+        tint = list(
+            pyrf.datetime642iso8601(self.T_0 + np.array([77, 173], "timedelta64[ms]"))
+        )
+
+        for theta, error_par in [(12.5, 8.0), (30.0, 20.0)]:
+            angle = np.deg2rad(theta)
+            n_vec = [
+                np.sin(angle) * np.cos(0.7),
+                np.sin(angle) * np.sin(0.7),
+                np.cos(angle),
+            ]
+            e_abs = []
+            e_par = []
+
+            for r_sc, offset in zip(r_xyz, [0.0, 0.31, 0.62, 0.87]):
+                t_s = (np.arange(2048) + offset) / self.F_S
+                rel = r_sc - np.outer(500.0 * (t_s - 0.125), n_vec)
+                e_xyz = rel * np.exp(-0.5 * np.sum(rel**2, axis=1) / 36.0)[:, None]
+                time = self.T_0 + np.round(t_s * 1e9).astype("timedelta64[ns]")
+                e_abs.append(pyrf.ts_scalar(time, np.linalg.norm(e_xyz, axis=1)))
+                e_par.append(pyrf.ts_scalar(time, e_xyz[:, 2]))
+
+            for e_sc, low, high in [(e_abs, 0.0, 0.01), (e_par, error_par, 90.0)]:
+                res = pyrf.c_4_v_xcorr(tint, e_sc, r_mms, max_lag=0.03, fit="scale")
+                error = np.rad2deg(np.arccos(min(res["n"] @ n_vec, 1.0)))
+                self.assertTrue(low <= error < high, f"{theta}: {error}")
 
 
 class UnitsTestCase(unittest.TestCase):

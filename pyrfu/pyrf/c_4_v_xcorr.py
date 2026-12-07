@@ -195,14 +195,21 @@ def _msd_ts(taus, s_sc, p_pat, grid, fit="none"):
     if fit == "none":
         return misfit, (1.0, np.zeros(p_pat.shape[1:]), h_res[-1])
 
-    scale = sp_cov[-1] / p_var if p_var > 0 else 0.0
+    if p_var > 0:
+        scale = sp_cov[-1] / p_var
+    else:
+        scale = 0.0
 
     if centred:
         offset = s_mean[-1, 0] - scale * np.mean(p_pat, axis=0)
     else:
         offset = np.zeros(p_pat.shape[1:])
 
-    h_res = (s_c[-1].reshape(p_pat.shape) - scale * p_c) / scale if scale else None
+    # Residuals in units of the pattern, none without a fitted scale
+    if scale:
+        h_res = (s_c[-1].reshape(p_pat.shape) - scale * p_c) / scale
+    else:
+        h_res = None
 
     return misfit, (scale, offset, h_res)
 
@@ -244,7 +251,12 @@ def _corr(x, y):
     y = y.ravel() - np.mean(y)
     norm = np.sqrt(np.sum(x**2) * np.sum(y**2))
 
-    return float(np.sum(x * y) / norm) if norm > 0 else 0.0
+    if norm > 0:
+        out = float(np.sum(x * y) / norm)
+    else:
+        out = 0.0
+
+    return out
 
 
 def _lagged_mean(x, y):
@@ -501,11 +513,11 @@ def c_4_v_xcorr(
         If fit is not "none", "scale" or "scale_offset", if f_max is not
         positive, if frame is not "spacecraft" or "positions", if a signal
         does not cover tint extended by the search window, has NaN or a gap
-        there, if the pattern does not cover tint, if the positions do not
-        cover the middle of tint, or if the signals, or the positions, of the
-        spacecraft are in different coordinate systems (``COORDINATE_SYSTEM``),
-        or if the signals (and the pattern), or the positions, have different
-        units (``UNITS``).
+        there, if the pattern does not cover tint or is constant (MMS1 in
+        tint by default), if the positions do not cover the middle of tint, or
+        if the signals, or the positions, of the spacecraft are in different
+        coordinate systems (``COORDINATE_SYSTEM``), or if the signals (and the
+        pattern), or the positions, have different units (``UNITS``).
 
     Warns
     -----
@@ -722,10 +734,27 @@ def c_4_v_xcorr(
         for i, (s_sc, tau_a) in enumerate(zip(s_mms, start_tau))
     ]
 
+    # The pattern: the signal of MMS1 in tint, or the given one
+    if pattern is None:
+        p_pat = s_1(grid, 0.0)[0]
+    else:
+        p_in = _BandLimited(
+            _seconds(pattern.time.data, t_ref),
+            pattern.data,
+            t_start,
+            t_start + (grid[2] - 1) * t_samp,
+            "pattern",
+            f_max=f_max,
+        )
+        p_pat = p_in(grid, 0.0)[0]
+
+    # A constant pattern has no timing information (and P' = 0 in eq. 52)
+    if np.all(p_pat == p_pat[0]):
+        raise ValueError("the pattern (MMS1 in tint by default) is constant")
+
     # %% If no pattern in input -> fit to S1 and then construct average pattern
     if pattern is None:
         # Time differences with the first spacecraft as reference
-        p_pat = s_1(grid, 0.0)[0]
         tau_12 = _get_tau(s_2, p_pat, grid, start_tau[1], max_lag, fit)[0]
         tau_13 = _get_tau(s_3, p_pat, grid, start_tau[2], max_lag, fit)[0]
         tau_14 = _get_tau(s_4, p_pat, grid, start_tau[3], max_lag, fit)[0]
@@ -748,16 +777,6 @@ def c_4_v_xcorr(
                     a2_sum += scale**2
 
         p_pat = p_sum / a2_sum
-    else:
-        p_in = _BandLimited(
-            _seconds(pattern.time.data, t_ref),
-            pattern.data,
-            t_start,
-            t_start + (grid[2] - 1) * t_samp,
-            "pattern",
-            f_max=f_max,
-        )
-        p_pat = p_in(grid, 0.0)[0]
 
     # %% Get time differences using the pattern
     tau_1, tau_2, tau_3, tau_4 = [
