@@ -699,7 +699,10 @@ def _mc_project(
                         if n_dim == 1:
                             v_z_p = sqrt(v_y_p**2 + v_z_p**2)
 
-                        alpha = asin(v_z_p / v_mc)
+                        # The ratio rounds above 1 for a particle perpendicular to
+                        # the axis (1d) or to the plane
+                        sin_alpha = min(max(v_z_p / v_mc, -1.0), 1.0)
+                        alpha = asin(sin_alpha)
 
                         use_point = v_lim[0] <= v_z_p < v_lim[1]
                         use_point = use_point and (a_lim[0] <= alpha < a_lim[1])

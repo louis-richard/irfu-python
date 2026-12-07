@@ -5835,6 +5835,33 @@ class IntSphDistTestCase(unittest.TestCase):
         result = pyrf.int_sph_dist(*args, n_mc=2, seed=11, **value)["f"]
         self.assertTrue(np.all(np.isnan(result)))
 
+    def test_int_sph_dist_boundary_particle(self):
+        # A particle perpendicular to the projection axis, whose transverse
+        # speed rounds above its speed (ratio 1 + 2.2e-16): counted, not
+        # dropped. One particle at the centre of a single bin
+        speed = 1.5
+        theta = -1.393
+        args = (
+            np.ones((1, 1, 1)),
+            np.array([speed]),
+            np.array([np.pi / 2]),
+            np.array([theta]),
+            np.linspace(-1, 1, 21),
+            None,
+        )
+        options = {
+            "n_mc": 1,
+            "d_v_m": np.array([0.1]),
+            "d_v_p": np.array([0.1]),
+            "d_phi": np.array([0.2]),
+            "d_theta": np.array([0.1]),
+        }
+        result = pyrf.int_sph_dist(*args, **options)["f"]
+
+        # The integral over the grid (0.1 wide bins) is the bin's volume
+        volume = speed**2 * np.cos(theta) * 0.2 * 0.2 * 0.1
+        np.testing.assert_allclose(result.sum() * 0.1, volume, rtol=1e-12)
+
     @data(
         {"projection_base": "pol", "projection_dim": "1d"},
         {"projection_base": "cart", "projection_dim": "2d"},
